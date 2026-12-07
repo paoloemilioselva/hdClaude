@@ -102,7 +102,7 @@ CompiledPending CompileMaterial(HdClaudeRenderParam* param,
             .fetch_add(1, std::memory_order_relaxed);
     }
     if (compiled.reused) {
-        HdClaudeTrace("material <%s>: same network as one already compiled",
+        HdClaudeTrace("material <%s>: same program as one already compiled",
                       id.GetText());
     }
     result.entry.compiled = std::move(compiled.material);

@@ -10,6 +10,7 @@
 #include "hdclaude/core/texture_compression.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -1669,7 +1670,10 @@ void PathTracer::SetScene(const Scene& publishedScene,
     // the defaults otherwise. Rebuilt only when that changes, or when a scene
     // brings new ones; the descriptor sets are rewritten below with everything
     // else, because the generation is bumped for every publication.
+    _traversalPipelinesCreated = 0;
+    _traversalPipelineMilliseconds = 0.0;
     if (traversal.Valid() || _traversalFromScene) {
+        const auto traversalStart = std::chrono::steady_clock::now();
         const std::vector<BindingDescription> bindings = KernelBindings();
         const bool fromScene = traversal.Valid();
         _extend = ComputePipeline(
@@ -1679,6 +1683,11 @@ void PathTracer::SetScene(const Scene& publishedScene,
             _context, fromScene ? traversal.shadowSpirv : _defaultShadowSpirv,
             bindings, 0, "shadow.comp.glsl");
         _traversalFromScene = fromScene;
+        _traversalPipelinesCreated = 2;
+        _traversalPipelineMilliseconds =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - traversalStart)
+                .count();
     }
     _traversalTextureSlots =
         traversal.Valid() ? traversal.textureSlots : std::vector<std::uint32_t>();
@@ -2385,6 +2394,7 @@ void PathTracer::SetScene(const Scene& publishedScene,
     _materialDispersion.reserve(materials.size());
     _materialThinWalled.clear();
     _materialThinWalled.reserve(materials.size());
+    const auto pipelinesStart = std::chrono::steady_clock::now();
     for (const CompiledMaterial& material : materials) {
         _shade.push_back(ComputePipeline(_context, material.spirv, bindings,
                                          sizeof(ShadePush),
@@ -2393,6 +2403,10 @@ void PathTracer::SetScene(const Scene& publishedScene,
         _materialDispersion.push_back(material.dispersionAbbe);
         _materialThinWalled.push_back(material.thinWalled ? 1u : 0u);
     }
+    _shadePipelinesCreated = static_cast<std::uint32_t>(materials.size());
+    _shadePipelineMilliseconds = std::chrono::duration<double, std::milli>(
+                                     std::chrono::steady_clock::now() - pipelinesStart)
+                                     .count();
 
     // --- The sort's tables ---------------------------------------------------
     // Sized here rather than with the path state, because their stride is the

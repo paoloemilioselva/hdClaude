@@ -1255,6 +1255,14 @@ void HdClaudeRenderPass::_Execute(
                                                std::memory_order_relaxed);
             stages.texturesAuthoredCompressed.store(
                 tracer->TexturesAuthoredCompressed(), std::memory_order_relaxed);
+            stages.shadePipelines.fetch_add(tracer->ShadePipelinesCreated(),
+                                            std::memory_order_relaxed);
+            HdClaudeAddMilliseconds(stages.shadePipelineMilliseconds,
+                                    tracer->ShadePipelineMilliseconds());
+            stages.traversalPipelines.fetch_add(tracer->TraversalPipelinesCreated(),
+                                                std::memory_order_relaxed);
+            HdClaudeAddMilliseconds(stages.traversalPipelineMilliseconds,
+                                    tracer->TraversalPipelineMilliseconds());
             _renderDelegate->RecordPublication(
                 scene, *tracer, _renderDelegate->SceneStore()->LastInstancing());
             // Reported, never left for the placeholder colour to explain:

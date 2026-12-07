@@ -186,6 +186,29 @@ struct HdClaudeStageStats {
     /// given its program rather than compiled again.
     std::atomic<std::uint64_t> materialsReused{0};
 
+    /// What a material costs to compile, by part, so a scene that recompiles
+    /// says which part it pays for. MaterialX generations count every program
+    /// generated: a surface, a displacement, and the traversal library. SPIR-V
+    /// compiles are glslang runs; cache hits are modules the SPIR-V cache
+    /// already held, which skip glslang but not generation.
+    std::atomic<std::uint64_t> materialGenerations{0};
+    std::atomic<double> materialGenerationMilliseconds{0.0};
+    std::atomic<std::uint64_t> materialSpirvCompiles{0};
+    std::atomic<std::uint64_t> materialSpirvCacheHits{0};
+    /// The traversal library -- every cut-out and volume material's opacity
+    /// and medium, generated together and spliced into the extend and shadow
+    /// kernels -- built again because a publication's set of them changed.
+    std::atomic<std::uint64_t> traversalBuilds{0};
+    std::atomic<double> traversalMilliseconds{0.0};
+    /// Shading pipelines the path tracer created, one per material of each
+    /// publication, and the time that took.
+    std::atomic<std::uint64_t> shadePipelines{0};
+    std::atomic<double> shadePipelineMilliseconds{0.0};
+    /// The extend and shadow pipelines, created again with each new traversal
+    /// library. Large kernels: a new library costs seconds of driver compile.
+    std::atomic<std::uint64_t> traversalPipelines{0};
+    std::atomic<double> traversalPipelineMilliseconds{0.0};
+
     // --- Textures ----------------------------------------------------------
     std::atomic<double> textureMilliseconds{0.0};
     std::atomic<std::uint64_t> texturesLoaded{0};
@@ -263,6 +286,16 @@ struct HdClaudeStageStats {
         materialMilliseconds.store(0.0, std::memory_order_relaxed);
         materialsCompiled.store(0, std::memory_order_relaxed);
         materialsReused.store(0, std::memory_order_relaxed);
+        materialGenerations.store(0, std::memory_order_relaxed);
+        materialGenerationMilliseconds.store(0.0, std::memory_order_relaxed);
+        materialSpirvCompiles.store(0, std::memory_order_relaxed);
+        materialSpirvCacheHits.store(0, std::memory_order_relaxed);
+        traversalBuilds.store(0, std::memory_order_relaxed);
+        traversalMilliseconds.store(0.0, std::memory_order_relaxed);
+        shadePipelines.store(0, std::memory_order_relaxed);
+        shadePipelineMilliseconds.store(0.0, std::memory_order_relaxed);
+        traversalPipelines.store(0, std::memory_order_relaxed);
+        traversalPipelineMilliseconds.store(0.0, std::memory_order_relaxed);
         textureMilliseconds.store(0.0, std::memory_order_relaxed);
         texturesLoaded.store(0, std::memory_order_relaxed);
         textureBytes.store(0, std::memory_order_relaxed);

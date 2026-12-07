@@ -393,6 +393,36 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << "materialsReused "
                 << stages.materialsReused.load(std::memory_order_relaxed)
                 << '\n'
+                << "materialGenerations "
+                << stages.materialGenerations.load(std::memory_order_relaxed)
+                << '\n'
+                << "materialGenerationMs "
+                << stages.materialGenerationMilliseconds.load(std::memory_order_relaxed)
+                << '\n'
+                << "materialSpirvCompiles "
+                << stages.materialSpirvCompiles.load(std::memory_order_relaxed)
+                << '\n'
+                << "materialSpirvCacheHits "
+                << stages.materialSpirvCacheHits.load(std::memory_order_relaxed)
+                << '\n'
+                << "traversalBuilds "
+                << stages.traversalBuilds.load(std::memory_order_relaxed)
+                << '\n'
+                << "traversalMs "
+                << stages.traversalMilliseconds.load(std::memory_order_relaxed)
+                << '\n'
+                << "shadePipelines "
+                << stages.shadePipelines.load(std::memory_order_relaxed)
+                << '\n'
+                << "shadePipelineMs "
+                << stages.shadePipelineMilliseconds.load(std::memory_order_relaxed)
+                << '\n'
+                << "traversalPipelines "
+                << stages.traversalPipelines.load(std::memory_order_relaxed)
+                << '\n'
+                << "traversalPipelineMs "
+                << stages.traversalPipelineMilliseconds.load(std::memory_order_relaxed)
+                << '\n'
                 << "textureMs "
                 << stages.textureMilliseconds.load(std::memory_order_relaxed)
                 << '\n'
@@ -558,6 +588,7 @@ void HdClaudeRenderDelegate::Initialize(const HdRenderSettingsMap& settingsMap)
             _pathTracer->DisplaceKernelSource(),
             _pathTracer->ExtendKernelSource(),
             _pathTracer->ShadowKernelSource());
+        _materialCompiler->SetStageStats(&_stageStats);
         const auto fallbackStart = std::chrono::steady_clock::now();
         HdClaudeAddMilliseconds(
             _stageStats.startupMaterialXMs,
@@ -1452,6 +1483,26 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         double(_stageStats.materialsCompiled.load(std::memory_order_relaxed)));
     stats["materialsReused"] = VtValue(
         double(_stageStats.materialsReused.load(std::memory_order_relaxed)));
+    stats["materialGenerations"] = VtValue(
+        double(_stageStats.materialGenerations.load(std::memory_order_relaxed)));
+    stats["materialGenerationMs"] = VtValue(
+        _stageStats.materialGenerationMilliseconds.load(std::memory_order_relaxed));
+    stats["materialSpirvCompiles"] = VtValue(
+        double(_stageStats.materialSpirvCompiles.load(std::memory_order_relaxed)));
+    stats["materialSpirvCacheHits"] = VtValue(
+        double(_stageStats.materialSpirvCacheHits.load(std::memory_order_relaxed)));
+    stats["traversalBuilds"] = VtValue(
+        double(_stageStats.traversalBuilds.load(std::memory_order_relaxed)));
+    stats["traversalMs"] = VtValue(
+        _stageStats.traversalMilliseconds.load(std::memory_order_relaxed));
+    stats["shadePipelines"] = VtValue(
+        double(_stageStats.shadePipelines.load(std::memory_order_relaxed)));
+    stats["shadePipelineMs"] = VtValue(
+        _stageStats.shadePipelineMilliseconds.load(std::memory_order_relaxed));
+    stats["traversalPipelines"] = VtValue(
+        double(_stageStats.traversalPipelines.load(std::memory_order_relaxed)));
+    stats["traversalPipelineMs"] = VtValue(
+        _stageStats.traversalPipelineMilliseconds.load(std::memory_order_relaxed));
     stats["textureMs"] =
         VtValue(_stageStats.textureMilliseconds.load(std::memory_order_relaxed));
     stats["texturesLoaded"] =

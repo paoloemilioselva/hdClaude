@@ -3,6 +3,7 @@
 #include "hdclaude/core/environment.h"
 #include "hdclaude/core/hash.h"
 
+#include "stage_stats.h"
 #include "trace.h"
 
 #include "hdclaude/materialx/pathtracer_generator.h"
@@ -27,6 +28,7 @@
 #include "pxr/imaging/hdMtlx/hdMtlx.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -139,6 +141,134 @@ std::string NetworkContentKey(const HdMaterialNetworkMap& networkMap,
         value(setting);
     }
     return hdclaude::ToHex(hash.Finish());
+}
+
+// --- One program for every material that differs only in its texture files --
+//
+// A generated program does not contain its texture paths. An image is a handle
+// into the material's own slots, numbered in the order the generator met the
+// images (pathtracer_generator.cpp), and the files behind the slots are bound
+// on the host. So materials whose networks differ only in which files they name
+// -- a set of cards, one atlas each; a shader ball in four finishes -- generate
+// byte-identical code, and generating it again for each is pure cost: about
+// half a second of MaterialX a material.
+//
+// Each such material is compiled from its network with every file replaced by a
+// numbered placeholder, and the program is keyed on *that* network. Identical
+// code is then the same key by construction rather than by inspection, and
+// each material binds its own files to the placeholders afterwards
+// (BindTextureFiles).
+//
+// Two kinds of file stay as they are, because they do change the code. An
+// empty one: an image with no file returns its default, which the generator
+// writes into the handle. And a `<UDIM>` set, whose tiles the generator lays out
+// in the program's tile table.
+
+constexpr char kTexturePlaceholder[] = "hdclaude:texture:";
+
+/// `networkMap` with each texture file replaced by `hdclaude:texture:<k>:`, and
+/// the files in `files`, in placeholder order.
+HdMaterialNetworkMap WithTexturePlaceholders(const HdMaterialNetworkMap& networkMap,
+                                             std::vector<std::string>* files)
+{
+    HdMaterialNetworkMap program = networkMap;
+    for (auto& [type, network] : program.map) {
+        for (HdMaterialNode& node : network.nodes) {
+            for (auto& [name, value] : node.parameters) {
+                if (!value.IsHolding<SdfAssetPath>()) {
+                    continue;
+                }
+                const SdfAssetPath& asset = value.UncheckedGet<SdfAssetPath>();
+                if (asset.GetAssetPath().empty() ||
+                    asset.GetAssetPath().find("<UDIM>") != std::string::npos) {
+                    continue;
+                }
+                // The file as the uncompiled path would have used it: resolved
+                // when USD resolved it, else as authored (ResolvedTexturePaths).
+                const std::string& resolved = asset.GetResolvedPath();
+                files->push_back(resolved.empty() ? asset.GetAssetPath() : resolved);
+                value = VtValue(SdfAssetPath(kTexturePlaceholder +
+                                             std::to_string(files->size() - 1) + ":"));
+            }
+        }
+    }
+    return program;
+}
+
+/// `text` with every placeholder replaced by its file, XML-escaped when the
+/// text is a MaterialX document (a cut-out opacity, a volume).
+std::string BindTextureFiles(const std::string& text,
+                             const std::vector<std::string>& files, bool xml)
+{
+    static const std::string kToken = kTexturePlaceholder;
+    if (files.empty() || text.find(kToken) == std::string::npos) {
+        return text;
+    }
+    const auto escape = [](const std::string& path) {
+        std::string out;
+        out.reserve(path.size());
+        for (const char c : path) {
+            switch (c) {
+                case '&': out += "&amp;"; break;
+                case '<': out += "&lt;"; break;
+                case '>': out += "&gt;"; break;
+                case '"': out += "&quot;"; break;
+                case '\'': out += "&apos;"; break;
+                default: out += c; break;
+            }
+        }
+        return out;
+    };
+    std::string bound;
+    bound.reserve(text.size());
+    std::size_t at = 0;
+    while (true) {
+        const std::size_t found = text.find(kToken, at);
+        if (found == std::string::npos) {
+            bound.append(text, at, std::string::npos);
+            break;
+        }
+        bound.append(text, at, found - at);
+        const std::size_t digits = found + kToken.size();
+        const std::size_t end = text.find(':', digits);
+        std::size_t index = files.size();
+        if (end != std::string::npos && end > digits) {
+            try {
+                index = std::stoul(text.substr(digits, end - digits));
+            } catch (const std::exception&) {
+                index = files.size();
+            }
+        }
+        if (index >= files.size()) {
+            // Not one of this material's placeholders. Kept as it is; it then
+            // fails to load and shows the missing-texture colour.
+            bound.append(kToken);
+            at = digits;
+            continue;
+        }
+        bound += xml ? escape(files[index]) : files[index];
+        at = end + 1;
+    }
+    return bound;
+}
+
+/// A compiled program given one material's files.
+HdClaudeMaterialCompiler::Result BindTextureFiles(
+    HdClaudeMaterialCompiler::Result result, const std::vector<std::string>& files)
+{
+    if (files.empty()) {
+        return result;
+    }
+    for (auto* requests : {&result.texturePaths, &result.displacementTexturePaths}) {
+        for (HdClaudeMaterialCompiler::TextureRequest& request : *requests) {
+            request.path = BindTextureFiles(request.path, files, /*xml=*/false);
+        }
+    }
+    result.material.cutoutOpacity =
+        BindTextureFiles(result.material.cutoutOpacity, files, /*xml=*/true);
+    result.material.volume =
+        BindTextureFiles(result.material.volume, files, /*xml=*/true);
+    return result;
 }
 
 /// Compile a generated material, with its kernel, through the process-wide
@@ -1110,6 +1240,40 @@ void CollectTexturePaths(
 
 }  // namespace
 
+mx::ShaderPtr HdClaudeMaterialCompiler::Generate(mx::ShaderGenerator& generator,
+                                                const std::string& name,
+                                                mx::ElementPtr element,
+                                                mx::GenContext& context)
+{
+    const auto start = std::chrono::steady_clock::now();
+    mx::ShaderPtr shader = generator.generate(name, element, context);
+    if (_stats) {
+        _stats->materialGenerations.fetch_add(1, std::memory_order_relaxed);
+        HdClaudeAddMilliseconds(
+            _stats->materialGenerationMilliseconds,
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start)
+                .count());
+    }
+    return shader;
+}
+
+hdclaude::GlslCompileResult HdClaudeMaterialCompiler::CompileSource(
+    const std::string& source, const hdclaude::GlslCompileOptions& options)
+{
+    // Every compile runs under _mutex, so the cache's hit count moving across
+    // this call is this call's hit.
+    const std::uint64_t hitsBefore = hdclaude::ProcessShaderCache().HitCount();
+    hdclaude::GlslCompileResult compiled =
+        CompileMaterialSource(_compiler, source, options);
+    if (_stats) {
+        const bool hit = hdclaude::ProcessShaderCache().HitCount() != hitsBefore;
+        (hit ? _stats->materialSpirvCacheHits : _stats->materialSpirvCompiles)
+            .fetch_add(1, std::memory_order_relaxed);
+    }
+    return compiled;
+}
+
 HdClaudeMaterialCompiler::HdClaudeMaterialCompiler(std::string shadeKernel,
                                                    std::string displaceKernel,
                                                    std::string extendKernel,
@@ -1219,7 +1383,7 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
         }
 
         mx::ShaderPtr shader =
-            generator->generate(name, renderable.front(), context);
+            Generate(*generator, name, renderable.front(), context);
         if (!shader) {
             if (error) *error = "MaterialX generated no shader";
             return result;
@@ -1253,8 +1417,7 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
         hdclaude::GlslCompileOptions options;
         options.moduleName = name;
         options.label = label.empty() ? name : label;
-        const hdclaude::GlslCompileResult compiled =
-            CompileMaterialSource(_compiler, source, options);
+        const hdclaude::GlslCompileResult compiled = CompileSource(source, options);
         if (!compiled.ok) {
             if (error) *error = "shader compilation failed: " + compiled.log;
             return result;
@@ -1326,7 +1489,7 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         // answers with surfaces, and a material that only displaces is not
         // one -- which is precisely the case this exists for.
         mx::ShaderPtr shader =
-            generator->generate(name + "_displace", terminal.terminal, context);
+            Generate(*generator, name + "_displace", terminal.terminal, context);
         if (!shader) {
             if (error) *error = "MaterialX generated no displacement shader";
             return false;
@@ -1348,8 +1511,8 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         hdclaude::GlslCompileOptions options;
         options.moduleName = name + "_displace";
         options.label = label.empty() ? options.moduleName : label;
-        const hdclaude::GlslCompileResult compiled = CompileMaterialSource(
-            _compiler, generated + _displaceKernel, options);
+        const hdclaude::GlslCompileResult compiled =
+            CompileSource(generated + _displaceKernel, options);
         if (!compiled.ok) {
             if (error) {
                 *error = "displacement compilation failed: " + compiled.log;
@@ -1478,13 +1641,22 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDiffuse(
 HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::Compile(
     const HdMaterialNetworkMap& networkMap, const SdfPath& path)
 {
-    const std::string key = NetworkContentKey(networkMap, path);
+    // The program is keyed on the network with its files replaced, so every
+    // material that differs only in its files shares it; the content key, which
+    // decides whether two materials are the *same* material in the snapshot,
+    // still covers the files.
+    std::vector<std::string> files;
+    const HdMaterialNetworkMap program = WithTexturePlaceholders(networkMap, &files);
+    const std::string programKey = NetworkContentKey(program, path);
+    const std::string contentKey =
+        files.empty() ? programKey : NetworkContentKey(networkMap, path);
     {
         std::lock_guard<std::mutex> lock(_mutex);
-        const auto found = _compiled.find(key);
+        const auto found = _compiled.find(programKey);
         if (found != _compiled.end()) {
-            Result reused = found->second;
+            Result reused = BindTextureFiles(found->second, files);
             reused.reused = true;
+            reused.contentKey = contentKey;
             reused.material.debugName = "hdclaude_" + HdMtlxCreateNameFromPath(path);
             return reused;
         }
@@ -1494,12 +1666,13 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::Compile(
     // lock for the generator and glslang, and a second request for this key
     // arriving meanwhile compiles it again rather than waiting -- wasted work,
     // never a wrong result.
-    Result result = CompileUncached(networkMap, path);
-    result.contentKey = key;
+    Result result = CompileUncached(program, path);
     {
         std::lock_guard<std::mutex> lock(_mutex);
-        _compiled.emplace(key, result);
+        _compiled.emplace(programKey, result);
     }
+    result = BindTextureFiles(std::move(result), files);
+    result.contentKey = contentKey;
     return result;
 }
 
@@ -1845,6 +2018,7 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
 
     Traversal result;
     const std::string name = "hdclaude_opacity_library";
+    const auto buildStart = std::chrono::steady_clock::now();
     if (!Ready() || _extendKernel.empty() || _shadowKernel.empty()) {
         result.error = "the traversal kernels or the MaterialX libraries are "
                        "not available";
@@ -1881,7 +2055,7 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
                                               (name + ".mtlx")).string());
             }
 
-            mx::ShaderPtr shader = generator->generate(name, output, context);
+            mx::ShaderPtr shader = Generate(*generator, name, output, context);
             if (!shader) {
                 throw std::runtime_error("MaterialX generated no opacity library");
             }
@@ -1908,7 +2082,7 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
                     "material(s)",
                     module, cutout.size(), volumes.size());
                 const hdclaude::GlslCompileResult compiled =
-                    CompileMaterialSource(_compiler, source, options);
+                    CompileSource(source, options);
                 if (!compiled.ok) {
                     throw std::runtime_error(std::string(module) +
                                              " did not compile: " + compiled.log);
@@ -1936,6 +2110,13 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
                 "medium of %zu volume(s) could not be compiled into traversal, so "
                 "the surfaces are rendered opaque and the volumes not at all: %s",
                 cutout.size(), volumes.size(), result.error.c_str());
+    }
+    if (_stats) {
+        _stats->traversalBuilds.fetch_add(1, std::memory_order_relaxed);
+        HdClaudeAddMilliseconds(_stats->traversalMilliseconds,
+                                std::chrono::duration<double, std::milli>(
+                                    std::chrono::steady_clock::now() - buildStart)
+                                    .count());
     }
     _traversalKey = key;
     _traversal = result;

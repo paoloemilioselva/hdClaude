@@ -207,6 +207,7 @@ if(HDCLAUDE_ENABLE_MATERIALX)
             "usd_incremental_sync|incremental_sync"
             "usd_render_stats|render_stats"
             "usd_material_edits|material_edits"
+            "usd_material_programs|material_programs"
             "usd_purposes|purposes"
             "usd_unusable_materials|unusable_materials"
             "usd_ribbon_curves|ribbon_curves"

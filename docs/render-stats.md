@@ -124,6 +124,12 @@ The alternatives were considered and set aside for now (2026-11-17):
 | `texturesOverBudget`, `textureBytesOverBudget` | textures that did not fit in device memory and sample the placeholder, and the bytes they needed |
 | `texturesCompressed`, `texturesNotCompressed` | textures the last publication block-compressed, and those compression could not take |
 | `texturesAuthoredCompressed` | textures the last publication uploaded as the blocks they arrived in (a DDS file's BC1 to BC7), under either compression setting |
+| `materialsCompiled`, `materialsReused` | materials generated and compiled, and those given an earlier compile's program because their networks differ from it only in texture files |
+| `materialGenerations`, `materialGenerationMs` | MaterialX generations, of every kind: surface, displacement, traversal library |
+| `materialSpirvCompiles`, `materialSpirvCacheHits` | glslang runs for those, and the modules the SPIR-V cache already held |
+| `traversalBuilds`, `traversalMs` | builds of the traversal library (every cut-out and volume material, spliced into the extend and shadow kernels) |
+| `traversalPipelines`, `traversalPipelineMs` | the extend and shadow pipelines, created again with each new traversal library; large kernels, so a new library costs seconds |
+| `shadePipelines`, `shadePipelineMs` | shading pipelines created, one per material of each publication. Fast for a program the driver has seen; a new one is compiled to the device's code here, which for a large material takes seconds |
 | `hud` | the viewport overlay's lines, as text |
 | `gpuMemoryUsed`, `primvar`, `topology`, `textureMemory`, `numCompletedSamples` | Storm's names, for usdview's HUD |
 | `percentDone`, `totalClockTime`, `peakMemory`, `totalMemory`, `rendererStage` | Houdini's names |

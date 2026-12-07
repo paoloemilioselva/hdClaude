@@ -20,6 +20,8 @@
 
 #include <MaterialXCore/Document.h>
 #include <MaterialXFormat/File.h>
+#include <MaterialXGenShader/GenContext.h>
+#include <MaterialXGenShader/Shader.h>
 
 #include "pxr/imaging/hd/material.h"
 #include "pxr/usd/sdf/assetPath.h"
@@ -31,6 +33,8 @@
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+struct HdClaudeStageStats;
 
 class HdClaudeMaterialCompiler {
   public:
@@ -86,12 +90,15 @@ class HdClaudeMaterialCompiler {
         /// the surface, and the mesh is simply not displaced.
         std::string displacementReason;
         /// What this material compiled from: its network, with node paths
-        /// relative to the material and every input value. Two materials with
-        /// the same key compile to the same program -- copies of an asset with
-        /// its material embedded, or elements sharing a look -- so the second
-        /// is not compiled at all, and the scene shades both with one.
+        /// relative to the material and every input value, its texture files
+        /// included. Two materials with the same key are the same material --
+        /// copies of an asset with its material embedded, or elements sharing
+        /// a look -- and the scene shades both with one entry.
         std::string contentKey;
-        /// True when this result is an earlier compile of the same key.
+        /// True when this result is an earlier compile of the same *program*:
+        /// the same network up to its texture files, which the program does not
+        /// contain. Such a material is not generated or compiled at all; it
+        /// takes the program and binds its own files (WithTexturePlaceholders).
         bool reused = false;
     };
 
@@ -137,7 +144,22 @@ class HdClaudeMaterialCompiler {
     /// they did not, rather than crashing on a null document.
     bool Ready() const { return _libraries != nullptr; }
 
+    /// Where to count what compiling costs, by part (MaterialX generations,
+    /// glslang runs, SPIR-V cache hits, traversal builds). Null counts nothing.
+    void SetStageStats(HdClaudeStageStats* stats) { _stats = stats; }
+
   private:
+    /// MaterialX generation, timed and counted.
+    MaterialX::ShaderPtr Generate(MaterialX::ShaderGenerator& generator,
+                                  const std::string& name,
+                                  MaterialX::ElementPtr element,
+                                  MaterialX::GenContext& context);
+    /// CompileMaterialSource, counted: a glslang run, or a SPIR-V cache hit.
+    hdclaude::GlslCompileResult CompileSource(
+        const std::string& source, const hdclaude::GlslCompileOptions& options);
+
+    HdClaudeStageStats* _stats = nullptr;
+
     /// Generate and compile one MaterialX document.
     ///
     /// `resolvedTextures` maps a generated sampler's uniform name to the

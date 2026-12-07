@@ -9109,3 +9109,66 @@ background, a red surface stays red, and one light turns it off.
 **Not done.** A host's default light counts as a light, because it arrives as
 an ordinary light sprim. usdview's default camera light and usdrecord without
 `--disableCameraLight` therefore still get a lit render.
+
+## 2026-12-06 -- DDS blocks uploaded as authored, and one program for materials that differ only in files
+
+**What was seen.** A set of five flipbook cards took 40 s to record one frame,
+and each further frame took about 8 s more. The cards use twenty 4096-square
+DDS textures: BC6H colour atlases and BC4 alpha masks. Each card has its own
+Material with an identical graph, and the graph picks the atlas tile with an
+input driven by time.
+
+**Textures.** Every DDS file was decoded to half floats or bytes (2 GB for the
+twenty) and then block-compressed again by hdClaude's own encoder, back into
+the formats the files were already in. That accounted for 32 s of the 35 s
+publication, and the re-encode was a second lossy pass. A deferred image now
+keeps the file's blocks (`HdClaudeReadDdsBlocks`) and they are uploaded
+unchanged, under either compression setting. That covers BC1 to BC7, with the
+colour space chosen by the same rule the decode path uses. Where that rule asks
+for an sRGB BC4 or BC5, which no format holds, the file is decoded instead.
+Under a texture-quality cap the file's own mip level is used, and a file
+without that level is decoded and halved as before.
+
+DDS stores rows top-down, and a BC6H or BC7 block cannot in general be flipped
+in place. Partition shapes are not closed under a vertical flip, and BC6H's
+endpoint deltas may not survive the endpoint swap that a flipped anchor needs.
+So the image carries `topDown`, and the material and traversal sets get a bit
+per texture slot (binding 41) telling `hdclaude_sample_image` to read v as
+1 - v. Publication went from 34.7 s to 6.7 s, and the textures from 335 MB to
+252 MB. `render_tests` checks that a top-down image samples like its
+bottom-up twin. `hydra_tests` checks:
+
+- the blocks are kept byte for byte;
+- the format and colour space are right;
+- the right mip level is chosen under a cap;
+- the cases that must still be decoded are decoded.
+
+**Materials.** The five generated programs were byte-identical. A program
+holds no texture paths, because an image is a handle into the material's own
+slots. Yet each card was generated and compiled separately, because the
+program's key hashed the resolved file paths. Now a material is compiled from
+its network with every file replaced by `hdclaude:texture:<k>:`, and the
+program is keyed on that network. Each material then binds its own files: its
+texture requests, and the paths baked into its cut-out opacity and volume
+documents. The content key, which makes two materials one snapshot entry,
+still includes the files. Empty files and `<UDIM>` sets keep their real
+values, because both change the generated code.
+
+**What a frame costs.** New render stats break compilation into parts
+(docs/render-stats.md). On the cards, a frame not rendered before still costs
+about 7 s, all of it from the time-driven value baked as a literal:
+
+| Part | Time a frame |
+| --- | --- |
+| Extend and shadow pipelines, rebuilt around the new traversal library | 4.3 s |
+| Shade pipeline, compiled by the driver | 1.7 s |
+| One MaterialX generation and its glslang run | 0.55 s |
+| The traversal library | 0.13 s |
+
+A frame rendered before costs almost nothing: the SPIR-V cache and the
+driver's pipeline cache already hold its programs. A program the driver has
+seen costs about 0.5 ms a pipeline, so sharing pipeline objects between
+materials would gain nothing. `usd_material_programs` (four cards, a gain with
+time samples) reports these per frame. The fix is to move the values that vary
+into a parameter buffer (docs/roadmap.md, phase 21).
+

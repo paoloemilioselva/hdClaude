@@ -816,6 +816,18 @@ class PathTracer {
         return _texturesAuthoredCompressed;
     }
 
+    /// Shading pipelines the last SetScene created, and the milliseconds that
+    /// took: what a publication pays per material on the device side.
+    std::uint32_t ShadePipelinesCreated() const { return _shadePipelinesCreated; }
+    double ShadePipelineMilliseconds() const { return _shadePipelineMilliseconds; }
+    /// The same for the extend and shadow kernels, rebuilt when the scene's
+    /// traversal library changed: two, or none.
+    std::uint32_t TraversalPipelinesCreated() const { return _traversalPipelinesCreated; }
+    double TraversalPipelineMilliseconds() const
+    {
+        return _traversalPipelineMilliseconds;
+    }
+
     /// What the last SetScene could not upload: how many textures, and the
     /// bytes they needed. Zero when everything fitted.
     std::uint32_t TexturesOverBudget() const { return _texturesOverBudget; }
@@ -1095,6 +1107,10 @@ class PathTracer {
     std::uint32_t _texturesCompressed = 0;
     std::uint32_t _texturesNotCompressed = 0;
     std::uint32_t _texturesAuthoredCompressed = 0;
+    std::uint32_t _shadePipelinesCreated = 0;
+    double _shadePipelineMilliseconds = 0.0;
+    std::uint32_t _traversalPipelinesCreated = 0;
+    double _traversalPipelineMilliseconds = 0.0;
     std::uint32_t _texturesDecoded = 0;
     std::uint64_t _textureBytesDecoded = 0;
     /// The device bytes each slot of _texturePool holds.
