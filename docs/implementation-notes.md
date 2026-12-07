@@ -9172,3 +9172,58 @@ materials would gain nothing. `usd_material_programs` (four cards, a gain with
 time samples) reports these per frame. The fix is to move the values that vary
 into a parameter buffer (docs/roadmap.md, phase 21).
 
+## 2026-12-07 -- MaterialX `frame` and `time` follow the host's time, and BC5S normal maps
+
+**Time.** A flipbook picks its atlas tile from the frame, and the frame is
+the one input that changes every frame. MaterialX's `frame` and `time` nodes
+compile to reads of the `u_frame` and `u_time` uniforms. hdClaude's generator
+emitted every uniform as a global at its default value, so both read 0 on
+every frame, with no warning. Now the generator turns them into
+`hdclaude_frame` and `hdclaude_time` and defines `HDCLAUDE_READS_TIME`. The
+shade, extend and shadow kernels set both from the frame block before running
+material code, and the displacement kernel sets them from its push constants.
+
+One detail cost a test run: the uniform's variable is still MaterialX's token
+(`$frame`, `$time`) when uniforms are emitted, and becomes `u_frame` only when
+the finished source is substituted. So the match is on `HW::T_FRAME` and
+`HW::T_TIME`.
+
+The host's time comes from Hydra's scene globals (`HdSceneGlobalsSchema`).
+UsdImagingGL sets `currentFrame` on every render, and the stage's data source
+publishes `timeCodesPerSecond`. A host that publishes neither renders frame 0
+at 24 per second. `time` is `currentFrame / timeCodesPerSecond`. A
+publication records whether any of its materials, or its traversal library,
+reads time. When one does, a new frame restarts the film with nothing
+republished or recompiled (`Framing::currentFrame`). Otherwise a new frame
+changes nothing hdClaude draws.
+
+A displacement is evaluated when the scene is published, so it reads the time
+at that publication. It is not re-displaced on every frame.
+
+`usd_material_time` has three cards: one coloured by `frame`, one by `time`,
+and one cut out by `frame > 2`. It checks that each follows the frame and that
+a new frame compiles nothing: no material, no generation, no traversal build.
+Writing it found a separate hazard. A shader prim named like its Material
+(`/Looks/Frame/Frame`) gives HdMtlx's document two elements of one name, and
+the generated code is then invalid. That is a property of HdMtlx's naming, not
+of the time support.
+
+Not checked: whether Houdini publishes the current frame through the scene
+globals.
+
+**BC5S.** A DDS file's signed BC5 (FourCC `BC5S`, DXGI 84) holds a
+tangent-space normal's X and Y, from -1 to 1, with Z left for the reader. A
+production character's normal map arrives this way, read by an
+`ND_image_vector3` into `ND_normalmap_float`, which expects the 0 to 1
+encoding of an ordinary normal map. So BC5S is read as that normal map. The
+blocks are uploaded as authored (`Bc5Snorm`), and a second plane in the
+per-slot flags table (binding 41, which carried only the top-down bit before)
+marks them `signedNormal`. For such a slot, `hdclaude_sample_image` returns
+`(x, y, sqrt(1 - x^2 - y^2)) * 0.5 + 0.5`, after filtering so the result
+stays unit length. Where the file has to be decoded instead, the same
+reconstruction is done on the host, with a small signed BC4 decoder: bcdec
+has one only in its precise build, which changes the signatures of the
+decoders the other formats use. A normal is data, so the material's declared
+colour space is not applied. Signed BC4 has no settled meaning and is still
+refused.
+

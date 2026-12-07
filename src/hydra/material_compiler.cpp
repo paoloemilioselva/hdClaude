@@ -1388,6 +1388,10 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
             if (error) *error = "MaterialX generated no shader";
             return result;
         }
+        if (const auto* pt = dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
+                generator.get())) {
+            result.readsTime = pt->ReadsTime();
+        }
 
         const std::string generated = shader->getSourceCode(mx::Stage::PIXEL);
 
@@ -1493,6 +1497,10 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         if (!shader) {
             if (error) *error = "MaterialX generated no displacement shader";
             return false;
+        }
+        if (const auto* pt = dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
+                generator.get())) {
+            material->readsTime = material->readsTime || pt->ReadsTime();
         }
 
         const std::string generated = shader->getSourceCode(mx::Stage::PIXEL);
@@ -2060,6 +2068,11 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
                 throw std::runtime_error("MaterialX generated no opacity library");
             }
             const std::string library = shader->getSourceCode(mx::Stage::PIXEL);
+            if (const auto* pt =
+                    dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
+                        generator.get())) {
+                result.programs.readsTime = pt->ReadsTime();
+            }
             if (!dumpDir.empty()) {
                 std::ofstream out(std::filesystem::path(dumpDir) / (name + ".glsl"));
                 out << library;

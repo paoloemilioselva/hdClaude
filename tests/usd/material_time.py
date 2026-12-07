@@ -1,0 +1,266 @@
+"""MaterialX's `frame` and `time` nodes follow the host's time, compiled once.
+
+A flipbook reads the frame to pick its tile, and the frame is the one input that
+changes every frame by definition. So hdClaude does not bake it: the generated
+program reads it from the frame block, which the host's current time code
+fills (HdSceneGlobalsSchema), and a new frame is a new picture with nothing
+recompiled. This stage has three cards, one material each:
+
+  frame     base_color = frame / 4         (ND_frame_float)
+  time      base_color = time              (ND_time_float, 24 codes a second)
+  cut-out   opacity    = frame > 2 ? 1 : 0 (traversal reads the frame too)
+
+rendered at frames 1 and 3 (time 1/24 and 3/24 for the second card scaled by
+24 below, so it reads as frame / 4 as well). What is checked:
+
+  the frame card is brighter at frame 3 than at frame 1, by about 3x
+  the time card likewise
+  the cut-out card is absent at frame 1 (the bright dome shows) and present,
+  and dark, at frame 3
+  frame 3 compiles nothing: no material, no MaterialX generation, no
+  traversal library -- the time is a value, not code
+
+Usage: python material_time.py <output directory>
+Runs in the OpenUSD environment, like material_programs.py.
+"""
+
+import os
+import sys
+
+os.environ["HDCLAUDE_SAMPLES_PER_PIXEL"] = "8"
+os.environ["HDCLAUDE_RECONSTRUCTION"] = "off"
+
+from pxr import Gf, Sdf, Usd, UsdAppUtils, UsdGeom, UsdImagingGL, UsdLux, UsdShade
+
+WIDTH = 240
+HEIGHT = 160
+# Card centres along the middle row: x = -3, 0, 3 at 25.9 pixels a unit.
+CENTRES = [(42, 80), (120, 80), (198, 80)]
+
+
+def shader(stage, path, identifier):
+    node = UsdShade.Shader.Define(stage, path)
+    node.CreateIdAttr(identifier)
+    return node
+
+
+def card(stage, index, x):
+    mesh = UsdGeom.Mesh.Define(stage, "/World/Card%d" % index)
+    mesh.CreatePointsAttr([(x - 1.0, -1.0, 0), (x + 1.0, -1.0, 0),
+                           (x + 1.0, 1.0, 0), (x - 1.0, 1.0, 0)])
+    mesh.CreateFaceVertexCountsAttr([4])
+    mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    return mesh
+
+
+def surface(stage, root, colour_source=None, opacity_source=None, grey=0.8):
+    node = shader(stage, root + "/Surface", "ND_standard_surface_surfaceshader")
+    node.CreateInput("base", Sdf.ValueTypeNames.Float).Set(1.0)
+    node.CreateInput("specular", Sdf.ValueTypeNames.Float).Set(0.0)
+    colour = node.CreateInput("base_color", Sdf.ValueTypeNames.Color3f)
+    if colour_source is not None:
+        colour.ConnectToSource(colour_source.ConnectableAPI(), "out")
+    else:
+        colour.Set(Gf.Vec3f(grey, grey, grey))
+    if opacity_source is not None:
+        node.CreateInput("opacity", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+            opacity_source.ConnectableAPI(), "out")
+    node.CreateOutput("out", Sdf.ValueTypeNames.Token)
+    material = UsdShade.Material(stage.GetPrimAtPath(root))
+    material.CreateSurfaceOutput("mtlx").ConnectToSource(node.ConnectableAPI(), "out")
+
+
+def grey_of(stage, root, source, scale):
+    """convert(source * scale) as a colour."""
+    product = shader(stage, root + "/Scale", "ND_multiply_float")
+    product.CreateInput("in1", Sdf.ValueTypeNames.Float).ConnectToSource(
+        source.ConnectableAPI(), "out")
+    product.CreateInput("in2", Sdf.ValueTypeNames.Float).Set(scale)
+    product.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    colour = shader(stage, root + "/Grey", "ND_convert_float_color3")
+    colour.CreateInput("in", Sdf.ValueTypeNames.Float).ConnectToSource(
+        product.ConnectableAPI(), "out")
+    colour.CreateOutput("out", Sdf.ValueTypeNames.Color3f)
+    return colour
+
+
+def make_stage(path):
+    stage = Usd.Stage.CreateNew(path)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    stage.SetTimeCodesPerSecond(24.0)
+    stage.SetStartTimeCode(1)
+    stage.SetEndTimeCode(3)
+    camera = UsdGeom.Camera.Define(stage, "/camera")
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 9))
+    camera.CreateFocalLengthAttr(35.0)
+    camera.CreateHorizontalApertureAttr(36.0)
+    camera.CreateVerticalApertureAttr(24.0)
+    camera.CreateClippingRangeAttr(Gf.Vec2f(0.1, 100.0))
+    UsdLux.DomeLight.Define(stage, "/World/Sky").CreateIntensityAttr(1.0)
+
+    # frame / 4
+    root = "/World/Looks/Frame"
+    UsdShade.Material.Define(stage, root)
+    frame = shader(stage, root + "/FrameNode", "ND_frame_float")
+    frame.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    surface(stage, root, colour_source=grey_of(stage, root, frame, 0.25))
+    UsdShade.MaterialBindingAPI.Apply(card(stage, 0, -3.0).GetPrim()).Bind(
+        UsdShade.Material(stage.GetPrimAtPath(root)))
+
+    # time * 24 / 4, which is frame / 4 at 24 codes a second
+    root = "/World/Looks/Time"
+    UsdShade.Material.Define(stage, root)
+    time = shader(stage, root + "/TimeNode", "ND_time_float")
+    time.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    surface(stage, root, colour_source=grey_of(stage, root, time, 6.0))
+    UsdShade.MaterialBindingAPI.Apply(card(stage, 1, 0.0).GetPrim()).Bind(
+        UsdShade.Material(stage.GetPrimAtPath(root)))
+
+    # opacity = frame > 2 ? 1 : 0
+    root = "/World/Looks/Cutout"
+    UsdShade.Material.Define(stage, root)
+    frame = shader(stage, root + "/FrameNode", "ND_frame_float")
+    frame.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    gate = shader(stage, root + "/Gate", "ND_ifgreater_float")
+    gate.CreateInput("value1", Sdf.ValueTypeNames.Float).ConnectToSource(
+        frame.ConnectableAPI(), "out")
+    gate.CreateInput("value2", Sdf.ValueTypeNames.Float).Set(2.0)
+    gate.CreateInput("in1", Sdf.ValueTypeNames.Float).Set(1.0)
+    gate.CreateInput("in2", Sdf.ValueTypeNames.Float).Set(0.0)
+    gate.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    opacity = shader(stage, root + "/Opacity", "ND_convert_float_color3")
+    opacity.CreateInput("in", Sdf.ValueTypeNames.Float).ConnectToSource(
+        gate.ConnectableAPI(), "out")
+    opacity.CreateOutput("out", Sdf.ValueTypeNames.Color3f)
+    # Dark, so it is told from the white dome behind it.
+    surface(stage, root, opacity_source=opacity, grey=0.05)
+    UsdShade.MaterialBindingAPI.Apply(card(stage, 2, 3.0).GetPrim()).Bind(
+        UsdShade.Material(stage.GetPrimAtPath(root)))
+    return stage
+
+
+def gl_context():
+    """An offscreen OpenGL context, as usdrecord makes one."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QOffscreenSurface, QOpenGLContext, QSurfaceFormat
+    from PySide6.QtOpenGL import (QOpenGLFramebufferObject,
+                                  QOpenGLFramebufferObjectFormat)
+    from PySide6.QtWidgets import QApplication
+
+    application = QApplication.instance() or QApplication(sys.argv)
+    surface_ = QOffscreenSurface()
+    surface_.setFormat(QSurfaceFormat())
+    surface_.create()
+    surface_._application = application
+    surface_._context = QOpenGLContext()
+    surface_._context.setFormat(QSurfaceFormat())
+    surface_._context.create()
+    surface_._context.makeCurrent(surface_)
+    surface_._fbo = QOpenGLFramebufferObject(QSize(1, 1),
+                                             QOpenGLFramebufferObjectFormat())
+    surface_._fbo.bind()
+    return surface_
+
+
+KEYS = ("materialsCompiled", "materialsReused", "materialGenerations",
+        "traversalBuilds", "shadePipelines")
+
+
+def stats_at(engine, stage, frame):
+    params = UsdImagingGL.RenderParams()
+    params.enableLighting = True
+    params.frame = Usd.TimeCode(frame)
+    for _ in range(200):
+        engine.Render(stage.GetPseudoRoot(), params)
+        if engine.IsConverged():
+            break
+    stats = engine.GetRenderStats()
+    return {key: float(stats.get(key, 0.0)) for key in KEYS}
+
+
+def colours_at(recorder, stage, directory, frame):
+    from PySide6.QtGui import QImage
+    path = os.path.join(directory, "frame_%d.png" % frame)
+    camera = UsdGeom.Camera(stage.GetPrimAtPath("/camera"))
+    if not recorder.Record(stage, camera, Usd.TimeCode(frame), path):
+        raise SystemExit("FAIL: the frame was not recorded")
+    image = QImage(path)
+    result = []
+    for cx, cy in CENTRES:
+        total = 0
+        count = 0
+        for y in range(cy - 6, cy + 7):
+            for x in range(cx - 6, cx + 7):
+                colour = image.pixelColor(x, y)
+                total += colour.red() + colour.green() + colour.blue()
+                count += 3
+        result.append(total / count)
+    return result
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, "material_time.usda")
+    if os.path.exists(path):
+        os.remove(path)
+    context = gl_context()
+    stage = make_stage(path)
+
+    failures = []
+
+    def expect(label, ok, detail=""):
+        print("  %-5s %s%s" % ("ok" if ok else "FAIL", label,
+                                (": " + detail) if detail else ""))
+        if not ok:
+            failures.append(label)
+
+    # One recorder across both frames, as a viewport scrubbing would be.
+    recorder = UsdAppUtils.FrameRecorder("HdClaudeRendererPlugin", True)
+    recorder.SetImageWidth(WIDTH)
+    recorder.SetColorCorrectionMode("disabled")
+    first = colours_at(recorder, stage, out, 1)
+    third = colours_at(recorder, stage, out, 3)
+    del recorder
+    print("  frame 1: %s; frame 3: %s" % (["%.0f" % c for c in first],
+                                          ["%.0f" % c for c in third]))
+    # Encoded 8-bit values of a linear grey 0.25 and 0.75, roughly; the ratio
+    # is what says the value moved, not its exact encoding.
+    for index, label in ((0, "frame"), (1, "time")):
+        expect("the %s card follows the %s" % (label, label),
+               first[index] > 5 and third[index] > 1.4 * first[index],
+               "%.0f at frame 1, %.0f at frame 3" % (first[index], third[index]))
+    expect("the cut-out card appears when frame > 2",
+           first[2] > third[2] + 80,
+           "%.0f at frame 1, %.0f at frame 3" % (first[2], third[2]))
+
+    engine = UsdImagingGL.Engine()
+    if not engine.SetRendererPlugin("HdClaudeRendererPlugin"):
+        raise SystemExit("FAIL: the hdClaude renderer plugin did not load")
+    engine.SetCameraPath(Sdf.Path("/camera"))
+    engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, HEIGHT))
+    before = stats_at(engine, stage, 1)
+    after = stats_at(engine, stage, 3)
+    delta = {key: after[key] - before[key] for key in KEYS}
+    print("  frame 1 -> 3: %d compiled, %d reused, %d generated, %d traversal "
+          "builds, %d shade pipelines"
+          % (delta["materialsCompiled"], delta["materialsReused"],
+             delta["materialGenerations"], delta["traversalBuilds"],
+             delta["shadePipelines"]))
+    expect("a new frame compiles nothing",
+           delta["materialsCompiled"] == 0 and delta["materialGenerations"] == 0
+           and delta["traversalBuilds"] == 0,
+           "%d compiled, %d generated, %d traversal builds"
+           % (delta["materialsCompiled"], delta["materialGenerations"],
+              delta["traversalBuilds"]))
+
+    del engine
+    del context
+    print("usd material time: " +
+          ("passed" if not failures else "%d failed" % len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

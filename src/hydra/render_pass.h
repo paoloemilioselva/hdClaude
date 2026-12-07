@@ -64,6 +64,11 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
         /// on or off changes what is drawn while no prim republishes, so it
         /// is a reason of its own to publish and restart.
         std::size_t selection = 0;
+        /// The host's time code, when the published scene reads it (a
+        /// material's `frame` or `time` node), and zero otherwise: then a new
+        /// frame is a new picture with nothing republished, and otherwise it
+        /// changes nothing this renderer draws.
+        double currentFrame = 0.0;
 
         bool operator==(const Framing& other) const;
         bool operator!=(const Framing& other) const { return !(*this == other); }
@@ -72,6 +77,12 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     HdClaudeRenderDelegate* _renderDelegate;
 
     Framing _framing;
+    /// The host's time, from the scene globals (HdSceneGlobalsSchema) at each
+    /// Execute, and whether the last published scene reads it.
+    double _currentFrame = 0.0;
+    double _timeCodesPerSecond = 24.0;
+    bool _sceneReadsTime = false;
+    double _tracedFrame = -1.0e300;
     /// The last frame written, its image exposed, for a buffer the host
     /// binds after it finished (HdClaudeRenderBuffer::HoldsNoFrame).
     hdclaude::FrameResult _shown;

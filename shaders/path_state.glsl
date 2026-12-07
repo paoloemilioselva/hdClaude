@@ -121,6 +121,11 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // every path at the surface it reaches, and `environmentColor` holds the
     // background. See RenderSettings::fallbackLighting.
     uint  facingRatio;
+    // The host's time code and the time in seconds, which a material's
+    // `frame` and `time` nodes read (HDCLAUDE_READS_TIME). See
+    // RenderSettings::currentFrame.
+    float currentFrame;
+    float currentTime;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;

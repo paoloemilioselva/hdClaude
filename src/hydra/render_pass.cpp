@@ -28,6 +28,7 @@
 #include "pxr/imaging/hd/changeTracker.h"
 #include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/renderPassState.h"
+#include "pxr/imaging/hd/sceneGlobalsSchema.h"
 #include "pxr/imaging/hd/tokens.h"
 
 #include <algorithm>
@@ -389,6 +390,7 @@ bool HdClaudeRenderPass::Framing::operator==(const Framing& other) const
            sceneRevision == other.sceneRevision &&
            cullRevision == other.cullRevision &&
            settingsVersion == other.settingsVersion &&
+           currentFrame == other.currentFrame &&
            cameraExposureScale == other.cameraExposureScale &&
            selection == other.selection &&
            std::memcmp(camera.cameraToWorld, other.camera.cameraToWorld,
@@ -981,8 +983,39 @@ void HdClaudeRenderPass::_Execute(
         store->SetStageUnits(metersPerUnit, metersExplicit, zUp, upExplicit);
     }
 
+    // The host's time, for MaterialX's `frame` and `time` nodes. Hydra
+    // publishes it as scene globals: UsdImagingGL sets the current frame each
+    // render, and the stage's data source the time codes per second. A host
+    // that publishes neither renders frame 0 at 24 per second.
+    _currentFrame = 0.0;
+    _timeCodesPerSecond = 24.0;
+    if (HdSceneIndexBaseRefPtr terminal = GetRenderIndex()->GetTerminalSceneIndex()) {
+        const HdSceneGlobalsSchema globals =
+            HdSceneGlobalsSchema::GetFromSceneIndex(terminal);
+        if (HdDoubleDataSourceHandle frameSource = globals.GetCurrentFrame()) {
+            const double value = frameSource->GetTypedValue(0.0f);
+            if (std::isfinite(value)) {
+                _currentFrame = value;
+            }
+        }
+        if (HdDoubleDataSourceHandle rateSource = globals.GetTimeCodesPerSecond()) {
+            const double value = rateSource->GetTypedValue(0.0f);
+            if (std::isfinite(value) && value > 0.0) {
+                _timeCodesPerSecond = value;
+            }
+        }
+    }
+
+    if (_currentFrame != _tracedFrame) {
+        _tracedFrame = _currentFrame;
+        HdClaudeTrace("time: frame %g at %g codes a second%s", _currentFrame,
+                      _timeCodesPerSecond,
+                      _sceneReadsTime ? "; the scene reads it" : "");
+    }
+
     Framing framing;
     framing.camera = cameraResult.camera;
+    framing.currentFrame = _sceneReadsTime ? _currentFrame : 0.0;
     framing.width = width;
     framing.height = height;
     framing.sceneRevision = store->Revision();
@@ -1220,6 +1253,13 @@ void HdClaudeRenderPass::_Execute(
                         "cannot sample block-compressed images; textures are "
                         "uploaded uncompressed.");
             }
+            // Whether this scene reads the host's time, so a new frame alone
+            // restarts the film (Framing::currentFrame).
+            _sceneReadsTime = traversal.readsTime;
+            for (const hdclaude::CompiledMaterial& material : materials) {
+                _sceneReadsTime = _sceneReadsTime || material.readsTime;
+            }
+            tracer->SetSceneTime(_currentFrame, _timeCodesPerSecond);
             tracer->SetScene(scene, materials, traversal);
             HdClaudeAddMilliseconds(
                 stages.publishMilliseconds,
@@ -1423,6 +1463,8 @@ void HdClaudeRenderPass::_Execute(
     settings.reconstructionQuality = reconstruction.quality;
     settings.reconstructionPreset = preset;
     settings.reconstructionModel = model;
+    settings.currentFrame = _currentFrame;
+    settings.timeCodesPerSecond = _timeCodesPerSecond;
     settings.lightGeometry = _renderDelegate->GetRenderSetting<bool>(
         _tokens->lightGeometry, false);
     // Named rather than numbered, and matched exactly: anything that is not

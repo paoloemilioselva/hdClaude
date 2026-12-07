@@ -223,6 +223,13 @@ bool shadow_occluded(ShadowRay ray, float tMin, float tMax, uint cullMask,
 
 void main()
 {
+#ifdef HDCLAUDE_READS_TIME
+    // The host's time, for a `frame` or `time` node in the material code
+    // above (pathtracer_generator.cpp): set here, every frame, because it is
+    // the one input the program is never compiled with.
+    hdclaude_frame = frame.currentFrame;
+    hdclaude_time = frame.currentTime;
+#endif
     uint index = gl_GlobalInvocationID.x;
     if (index >= counters.shadowCount)
     {

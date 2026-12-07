@@ -273,6 +273,13 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     /// no file occupies none: its handle says so, and it reads its default.
     const std::vector<TextureSlot>& TextureOrder() const { return _textureOrder; }
 
+    /// Whether the last generated program reads the host's time: MaterialX's
+    /// `frame` or `time` node, whose `u_frame` and `u_time` uniforms are
+    /// emitted as globals the kernels set each frame (`hdclaude_frame`,
+    /// `hdclaude_time`) rather than as constants. A program that does gives a
+    /// new picture when only the frame changes, with nothing recompiled.
+    bool ReadsTime() const { return _readsTime; }
+
     /// The UDIM tiles each filename uniform resolves to, keyed by the uniform
     /// name MaterialX will give it.
     ///
@@ -317,6 +324,7 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     /// interface is. One generator serves one generate() call, so this is the
     /// texture order of the material just produced.
     mutable std::vector<TextureSlot> _textureOrder;
+    mutable bool _readsTime = false;
 
     /// Set by the caller before generation; see SetUdimTiles.
     mutable std::map<std::string, std::vector<int>> _udimTiles;

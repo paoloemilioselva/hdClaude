@@ -52,10 +52,19 @@ layout(push_constant) uniform DisplaceParams {
     /// program was compiled from, which is the only thing that says what its
     /// three floats mean; see include/hdclaude/gpu/scene.h.
     uint space;
+    /// The host's time code and time in seconds at the publication, for a
+    /// `frame` or `time` node. A displacement runs when the scene is
+    /// published, not every frame.
+    float currentFrame;
+    float currentTime;
 } displaceParams;
 
 void main()
 {
+#ifdef HDCLAUDE_READS_TIME
+    hdclaude_frame = displaceParams.currentFrame;
+    hdclaude_time = displaceParams.currentTime;
+#endif
     const uint vertex = gl_GlobalInvocationID.x;
     if (vertex >= displaceParams.vertexCount)
     {

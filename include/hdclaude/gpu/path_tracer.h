@@ -164,6 +164,12 @@ struct RenderSettings {
     /// `SunSky` here, so a direct user of `PathTracer` -- the test suite --
     /// keeps the lighting it was written against. The Hydra delegate defaults
     /// to `FacingRatio`.
+    /// The host's current time code, and how many make a second: what
+    /// MaterialX's `frame` node returns, and `time` as their ratio, read by
+    /// every program that uses either without being compiled into it.
+    double currentFrame = 0.0;
+    double timeCodesPerSecond = 24.0;
+
     enum class FallbackLighting : std::uint8_t { SunSky, FacingRatio };
     FallbackLighting fallbackLighting = FallbackLighting::SunSky;
     float fallbackBackground[3] = {0.18f, 0.18f, 0.18f};
@@ -309,6 +315,10 @@ struct CompiledMaterial {
     /// dielectric that transmits without refracting. Read from the document,
     /// like `dispersionAbbe`; see `AuthoredThinWalled`.
     bool thinWalled = false;
+    /// Whether the program -- its surface or its displacement -- reads the
+    /// host's time through MaterialX's `frame` or `time` node. A scene holding
+    /// such a material gives a new picture when only the frame changes.
+    bool readsTime = false;
 
     /// The material's cutout opacity, as the MaterialX document
     /// `AuthoredCutoutOpacity` extracts, or empty when the surface is opaque.
@@ -392,6 +402,8 @@ struct TraversalPrograms {
     /// is a fog boundary: it leaves every ray's mask but the fog's, and the
     /// traversal kernels walk the medium it encloses (docs/fog-volumes.md).
     std::vector<std::uint32_t> volumeMaterials;
+    /// Whether any opacity or medium in the library reads the host's time.
+    bool readsTime = false;
 
     bool Valid() const { return !extendSpirv.empty() && !shadowSpirv.empty(); }
 };
@@ -802,6 +814,15 @@ class PathTracer {
     /// a NaN, or an alpha other than one, has no BC6H form and stays as it
     /// is. Changing it uploads every texture again.
     void SetTextureCompression(bool compress) { _textureCompression = compress; }
+    /// The host's time at the next SetScene, for a displacement that reads
+    /// MaterialX's `frame` or `time`: a displacement runs at publication, so
+    /// it takes the time then. Shading reads RenderSettings::currentFrame.
+    void SetSceneTime(double frame, double timeCodesPerSecond)
+    {
+        _sceneFrame = frame;
+        _sceneTimeCodesPerSecond = timeCodesPerSecond;
+    }
+
     /// Whether the device can sample block-compressed images at all.
     bool SupportsTextureCompression() const;
     /// Of those uploaded by the last SetScene, how many were compressed, and
@@ -1109,6 +1130,8 @@ class PathTracer {
     std::uint32_t _texturesCompressed = 0;
     std::uint32_t _texturesNotCompressed = 0;
     std::uint32_t _texturesAuthoredCompressed = 0;
+    double _sceneFrame = 0.0;
+    double _sceneTimeCodesPerSecond = 24.0;
     std::uint32_t _shadePipelinesCreated = 0;
     double _shadePipelineMilliseconds = 0.0;
     std::uint32_t _traversalPipelinesCreated = 0;

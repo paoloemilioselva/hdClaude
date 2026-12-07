@@ -17,6 +17,8 @@ struct DisplaceParams {
     VkDeviceAddress displaced = 0;
     std::uint32_t vertexCount = 0;
     std::uint32_t space = 0;
+    float currentFrame = 0.0f;
+    float currentTime = 0.0f;
 };
 
 constexpr std::uint32_t kWorkgroupSize = 64;
@@ -143,6 +145,8 @@ std::vector<float> DisplacementPass::Displace(VulkanAllocator& allocator,
     params.displaced = result.DeviceAddress();
     params.vertexCount = static_cast<std::uint32_t>(vertexCount);
     params.space = static_cast<std::uint32_t>(_space);
+    params.currentFrame = _frame;
+    params.currentTime = _seconds;
 
     const std::uint32_t groups =
         (params.vertexCount + kWorkgroupSize - 1) / kWorkgroupSize;

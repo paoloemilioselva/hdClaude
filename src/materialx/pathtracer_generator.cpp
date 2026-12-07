@@ -473,6 +473,7 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
                                              ShaderStage& stage) const
 {
     _textureOrder.clear();
+    _readsTime = false;
 
     // The array is declared here, in the material itself, rather than in
     // path_state.glsl. The shade kernel is *appended* to the generated
@@ -632,6 +633,34 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
                              " HdclaudeTexture(" + std::to_string(index) + ", " +
                              std::to_string(range->second.first) + ", " +
                              std::to_string(range->second.second) + ")",
+                         stage, false);
+                continue;
+            }
+
+            // The host's time, which MaterialX's `frame` and `time` nodes read
+            // through these two uniforms and which nothing can bake: it is
+            // the one input that changes every frame by definition. Each
+            // becomes a global the kernel sets from the frame block before it
+            // runs the material (HDCLAUDE_READS_TIME), so a flipbook advances
+            // with the frame and is compiled once. Left as a default-valued
+            // global, as these used to be, every frame read frame 0.
+            //
+            // Compared as MaterialX's tokens, `$frame` and `$time`: the
+            // variable still carries them here, and they become `u_frame` and
+            // `u_time` only when the finished source is substituted.
+            const std::string& variable = uniform->getVariable();
+            const bool isFrame = variable == HW::T_FRAME;
+            if (isFrame || variable == HW::T_TIME)
+            {
+                if (!_readsTime)
+                {
+                    emitLine("#define HDCLAUDE_READS_TIME 1", stage, false);
+                    emitLine("float hdclaude_frame = 0.0", stage);
+                    emitLine("float hdclaude_time = 0.0", stage);
+                    _readsTime = true;
+                }
+                emitLine("#define " + variable + " " +
+                             (isFrame ? "hdclaude_frame" : "hdclaude_time"),
                          stage, false);
                 continue;
             }

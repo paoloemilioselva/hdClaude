@@ -73,6 +73,14 @@ class DisplacementPass {
     void SetTextures(const std::vector<VkDescriptorImageInfo>& textures,
                      VulkanBuffer flags);
 
+    /// The host's time code and time in seconds, for a program that reads
+    /// MaterialX's `frame` or `time`. Taken at the publication that displaces.
+    void SetTime(float frame, float seconds)
+    {
+        _frame = frame;
+        _seconds = seconds;
+    }
+
     /// Displace `prototype` and return its object-space positions.
     ///
     /// `frames` must be `ComputeVertexFrames(prototype)`; it is taken rather
@@ -92,6 +100,8 @@ class DisplacementPass {
     ComputePipeline _pipeline;
     VkDescriptorSet _set = VK_NULL_HANDLE;
     VulkanBuffer _flags;
+    float _frame = 0.0f;
+    float _seconds = 0.0f;
     DisplacementSpace _space = DisplacementSpace::AlongNormal;
     std::string _debugName;
 };

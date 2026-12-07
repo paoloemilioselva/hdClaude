@@ -149,6 +149,12 @@ void main()
     // model that does not work rather than like an input that was never
     // connected.
     hdclaude_wavelengths = lambda;
+#ifdef HDCLAUDE_READS_TIME
+    // The host's time, for a `frame` or `time` node: never compiled into the
+    // program, so a flipbook advances without a recompile.
+    hdclaude_frame = frame.currentFrame;
+    hdclaude_time = frame.currentTime;
+#endif
     hdclaude_dispersion_abbe = shadeParams.dispersionAbbe;
     hdclaude_thin_walled = float(shadeParams.thinWalled);
     // The true geometric normal, so a closure can tell which side of the

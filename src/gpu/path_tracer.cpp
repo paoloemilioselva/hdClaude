@@ -388,6 +388,10 @@ struct FrameBlock {
     /// 1 when a scene with no lights is shaded by facing ratio. See
     /// RenderSettings::fallbackLighting.
     std::uint32_t facingRatio;
+    /// The host's time code and the time in seconds, for MaterialX's `frame`
+    /// and `time` nodes. See RenderSettings::currentFrame.
+    float currentFrame;
+    float currentTime;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -1612,6 +1616,11 @@ const Scene& PathTracer::ApplyDisplacement(
         // Written every publication rather than once at creation: the texture
         // pool is rebuilt with the scene, so a pass kept from the last one
         // holds image views that no longer exist.
+        pass->second.SetTime(
+            static_cast<float>(_sceneFrame),
+            static_cast<float>(_sceneTimeCodesPerSecond > 0.0
+                                   ? _sceneFrame / _sceneTimeCodesPerSecond
+                                   : 0.0));
         pass->second.SetTextures(
             TextureBindings(&material.displaceTextureSlots),
             TextureFlags(&material.displaceTextureSlots,
@@ -3687,6 +3696,11 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.domeShadowLink = _domeShadowLink;
     block.denoiseGuides =
         settings.accumulateDenoiseGuides && _denoiseGuidesPixels == paths ? 1u : 0u;
+    block.currentFrame = static_cast<float>(settings.currentFrame);
+    block.currentTime = static_cast<float>(
+        settings.timeCodesPerSecond > 0.0
+            ? settings.currentFrame / settings.timeCodesPerSecond
+            : 0.0);
 
     // A scene with no light of its own, shaded by facing ratio: the background
     // takes the environment's place, which is what a ray that misses returns,

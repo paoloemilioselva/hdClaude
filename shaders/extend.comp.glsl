@@ -343,6 +343,13 @@ void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
 
 void main()
 {
+#ifdef HDCLAUDE_READS_TIME
+    // The host's time, for a `frame` or `time` node in the material code
+    // above (pathtracer_generator.cpp): set here, every frame, because it is
+    // the one input the program is never compiled with.
+    hdclaude_frame = frame.currentFrame;
+    hdclaude_time = frame.currentTime;
+#endif
     if (extendParams.mode == 1u)
     {
         hdclaude_fog_build_majorant(gl_GlobalInvocationID.x);
