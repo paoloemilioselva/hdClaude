@@ -85,5 +85,14 @@ vec4 hdclaude_sample_image(HdclaudeTexture handle, vec2 uv, vec4 fallback)
         uv = clamp(uv, 0.5 / texels, 1.0 - 0.5 / texels);
     }
 
+    // An image stored top row first -- a DDS file's own blocks, uploaded as
+    // authored (TextureImage::topDown) -- is read upside down. A reflection
+    // about the middle, so it commutes with REPEAT: 1 - v and 1 - fract(v)
+    // land on the same texel, and a tile's clamp above is symmetric.
+    if (((hdclaude_texture_orientation.words[slot >> 5] >> (slot & 31)) & 1u) != 0u)
+    {
+        uv.y = 1.0 - uv.y;
+    }
+
     return texture(hdclaude_textures[slot], uv);
 }

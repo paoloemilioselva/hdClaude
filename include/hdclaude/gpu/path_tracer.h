@@ -808,6 +808,13 @@ class PathTracer {
     /// how many compression could not take.
     std::uint32_t TexturesCompressed() const { return _texturesCompressed; }
     std::uint32_t TexturesNotCompressed() const { return _texturesNotCompressed; }
+    /// Of those uploaded by the last SetScene, how many arrived already
+    /// block-compressed -- a DDS file's own blocks -- and were uploaded as
+    /// authored, under either compression setting.
+    std::uint32_t TexturesAuthoredCompressed() const
+    {
+        return _texturesAuthoredCompressed;
+    }
 
     /// What the last SetScene could not upload: how many textures, and the
     /// bytes they needed. Zero when everything fitted.
@@ -957,6 +964,13 @@ class PathTracer {
     std::vector<VkDescriptorImageInfo> TextureBindings(
         const std::vector<std::uint32_t>* slots) const;
 
+    /// The orientation table for the same slots: one bit a slot, set where
+    /// the pool image there is stored top row first (TextureImage::topDown),
+    /// which the image function reads upside down. Binding 41, beside the
+    /// image array at 16. A null table is all zeros.
+    VulkanBuffer TextureOrientation(const std::vector<std::uint32_t>* slots,
+                                    const char* name) const;
+
     /// Displace the prototypes whose material says where the surface is.
     ///
     /// Returns `scene` unchanged when nothing in it displaces, which is every
@@ -974,6 +988,8 @@ class PathTracer {
     /// negative index means a kernel that never samples, which gets
     /// placeholders throughout.
     std::vector<VkDescriptorImageInfo> TextureBindingsFor(int material) const;
+    /// The orientation table that goes with TextureBindingsFor(material).
+    const VulkanBuffer& TextureOrientationFor(int material) const;
     void WriteDescriptors(VkDescriptorSet set, const ComputePipeline& pipeline,
                           const FrameSlot& slot, int material = -1);
 
@@ -1078,10 +1094,19 @@ class PathTracer {
     bool _uploadedCompressed = false;
     std::uint32_t _texturesCompressed = 0;
     std::uint32_t _texturesNotCompressed = 0;
+    std::uint32_t _texturesAuthoredCompressed = 0;
     std::uint32_t _texturesDecoded = 0;
     std::uint64_t _textureBytesDecoded = 0;
     /// The device bytes each slot of _texturePool holds.
     std::vector<std::uint64_t> _textureSlotBytes;
+    /// Whether each slot of _texturePool holds a top-down image.
+    std::vector<std::uint8_t> _textureTopDown;
+    /// Orientation tables (TextureOrientation): one per compiled material, one
+    /// for the traversal kernels, and one of zeros for every kernel that
+    /// samples nothing. Rebuilt with every published scene.
+    std::vector<VulkanBuffer> _materialOrientation;
+    VulkanBuffer _traversalOrientation;
+    VulkanBuffer _noOrientation;
     /// Per slot, an image that was not uploaded and why: the bytes it needed
     /// when it did not fit, or zero when it could not be decoded. So a slot
     /// still holding that image is not decoded again only to be dropped.

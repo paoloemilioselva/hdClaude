@@ -1253,6 +1253,8 @@ void HdClaudeRenderPass::_Execute(
                                             std::memory_order_relaxed);
             stages.texturesNotCompressed.store(tracer->TexturesNotCompressed(),
                                                std::memory_order_relaxed);
+            stages.texturesAuthoredCompressed.store(
+                tracer->TexturesAuthoredCompressed(), std::memory_order_relaxed);
             _renderDelegate->RecordPublication(
                 scene, *tracer, _renderDelegate->SceneStore()->LastInstancing());
             // Reported, never left for the placeholder colour to explain:

@@ -554,6 +554,119 @@ void TestDdsDecodesBc4AsLinearGrey()
     CHECK(image.format == hdclaude::TexelFormat::Rgba8Unorm);
 }
 
+HdClaudeDdsBlocks ReadDdsBlocks(
+    const std::vector<std::uint8_t>& bytes, hdclaude::TextureImage* image,
+    HdClaudeTextureColorSpace colorSpace = HdClaudeTextureColorSpace::Auto,
+    std::uint32_t maxEdge = 0)
+{
+    std::string ignored;
+    return HdClaudeReadDdsBlocks(bytes.data(), bytes.size(), colorSpace, maxEdge,
+                                 image, &ignored);
+}
+
+/// A block-compressed file is kept as its blocks: exactly the file's bytes,
+/// top row first and saying so, in the encoding decoding would have given it.
+/// Anything else, or an encoding no block format holds, is decoded instead.
+void TestDdsBlocksAreKeptAsAuthored()
+{
+    using hdclaude::TexelFormat;
+
+    // BC7 (DXGI 98), 8x4: two blocks, each with distinct bytes so the order is
+    // checked as well as the content.
+    std::vector<std::uint8_t> bc7 = Dx10Dds(8, 4, 98);
+    const std::size_t header = bc7.size();
+    for (int i = 0; i < 32; ++i) {
+        bc7.push_back(static_cast<std::uint8_t>(i * 7 + 1));
+    }
+    hdclaude::TextureImage image;
+    CHECK(ReadDdsBlocks(bc7, &image) == HdClaudeDdsBlocks::Kept);
+    CHECK(image.format == TexelFormat::Bc7Srgb);   // eight-bit colour, Auto
+    CHECK(image.topDown);
+    CHECK_EQ(image.width, 8u);
+    CHECK_EQ(image.height, 4u);
+    CHECK(image.Valid());
+    CHECK(std::equal(image.texels.begin(), image.texels.end(),
+                     bc7.begin() + static_cast<std::ptrdiff_t>(header)));
+    image = {};
+    CHECK(ReadDdsBlocks(bc7, &image, HdClaudeTextureColorSpace::Raw) ==
+          HdClaudeDdsBlocks::Kept);
+    CHECK(image.format == TexelFormat::Bc7Unorm);
+
+    // BC1 from a legacy FourCC, eight bytes a block.
+    std::vector<std::uint8_t> bc1 = LegacyDds(4, 4, kDdsFourCCFlag, DdsFourCC("DXT1"));
+    AppendFlatBc1(bc1, 0xf800);
+    image = {};
+    CHECK(ReadDdsBlocks(bc1, &image) == HdClaudeDdsBlocks::Kept);
+    CHECK(image.format == TexelFormat::Bc1Srgb);
+    CHECK_EQ(image.texels.size(), 8u);
+
+    // BC6H is float: colour space does not apply, as it does not decoded.
+    std::vector<std::uint8_t> bc6 = Dx10Dds(4, 4, 95);
+    bc6.resize(bc6.size() + 16, 0);
+    image = {};
+    CHECK(ReadDdsBlocks(bc6, &image, HdClaudeTextureColorSpace::Srgb) ==
+          HdClaudeDdsBlocks::Kept);
+    CHECK(image.format == TexelFormat::Bc6hUfloat);
+
+    // BC4 is data by default; asked for as sRGB it has no block form.
+    std::vector<std::uint8_t> bc4 = LegacyDds(4, 4, kDdsFourCCFlag, DdsFourCC("ATI1"));
+    bc4.resize(bc4.size() + 8, 0);
+    image = {};
+    CHECK(ReadDdsBlocks(bc4, &image) == HdClaudeDdsBlocks::Kept);
+    CHECK(image.format == TexelFormat::Bc4Unorm);
+    image = {};
+    CHECK(ReadDdsBlocks(bc4, &image, HdClaudeTextureColorSpace::Srgb) ==
+          HdClaudeDdsBlocks::Decode);
+
+    // Not blocks at all.
+    std::vector<std::uint8_t> half = Dx10Dds(1, 1, 10);
+    half.resize(half.size() + 8, 0);
+    image = {};
+    CHECK(ReadDdsBlocks(half, &image) == HdClaudeDdsBlocks::Decode);
+
+    // A short file is an error, not a decode.
+    std::vector<std::uint8_t> shortFile = Dx10Dds(8, 8, 98);
+    shortFile.resize(shortFile.size() + 16, 0);
+    image = {};
+    CHECK(ReadDdsBlocks(shortFile, &image) == HdClaudeDdsBlocks::Failed);
+}
+
+/// Under a cap, the file's own mip level the halving would reach, found past
+/// the levels above it; without that level, the file is decoded and halved.
+void TestDdsBlocksTakeTheirOwnMipUnderACap()
+{
+    // 8x8 BC4 with three levels: 8x8 (4 blocks), 4x4 (1), 2x2 (1).
+    std::vector<std::uint8_t> bytes = LegacyDds(8, 8, kDdsFourCCFlag, DdsFourCC("ATI1"));
+    PutU32(bytes, 8, 0x1007 | 0x20000);   // and MIPMAPCOUNT
+    PutU32(bytes, 4 + 24, 3);
+    for (int level = 0; level < 3; ++level) {
+        const int blocks = level == 0 ? 4 : 1;
+        for (int b = 0; b < blocks; ++b) {
+            for (int i = 0; i < 8; ++i) {
+                bytes.push_back(static_cast<std::uint8_t>(level * 50 + b));
+            }
+        }
+    }
+    hdclaude::TextureImage image;
+    CHECK(ReadDdsBlocks(bytes, &image, HdClaudeTextureColorSpace::Auto, 4) ==
+          HdClaudeDdsBlocks::Kept);
+    CHECK_EQ(image.width, 4u);
+    CHECK_EQ(image.height, 4u);
+    CHECK_EQ(image.texels.size(), 8u);
+    CHECK_EQ(image.texels[0], 50);   // level 1, not level 0's first block
+
+    image = {};
+    CHECK(ReadDdsBlocks(bytes, &image, HdClaudeTextureColorSpace::Auto, 2) ==
+          HdClaudeDdsBlocks::Kept);
+    CHECK_EQ(image.width, 2u);
+    CHECK_EQ(image.texels[0], 100);
+
+    // One level below what the file holds.
+    image = {};
+    CHECK(ReadDdsBlocks(bytes, &image, HdClaudeTextureColorSpace::Auto, 1) ==
+          HdClaudeDdsBlocks::Decode);
+}
+
 /// Float formats keep what is above one: half RGBA from a DX10 header, and a
 /// one-channel float from a legacy D3DFMT code.
 void TestDdsKeepsFloatRange()
@@ -916,6 +1029,8 @@ int main()
     TestDdsDecodesBc1Blocks();
     TestDdsDecodesBc4AsLinearGrey();
     TestDdsKeepsFloatRange();
+    TestDdsBlocksAreKeptAsAuthored();
+    TestDdsBlocksTakeTheirOwnMipUnderACap();
     TestDdsRefusesWhatItCannotRead();
     TestBc4ReadsBackWithinItsLevels();
     TestBc5ReadsBackBothChannels();

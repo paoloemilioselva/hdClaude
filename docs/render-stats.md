@@ -123,6 +123,7 @@ The alternatives were considered and set aside for now (2026-11-17):
 | `texturesUploaded`, `texturesReused` | textures the last publication uploaded, and kept from the one before; together, the textures on the device |
 | `texturesOverBudget`, `textureBytesOverBudget` | textures that did not fit in device memory and sample the placeholder, and the bytes they needed |
 | `texturesCompressed`, `texturesNotCompressed` | textures the last publication block-compressed, and those compression could not take |
+| `texturesAuthoredCompressed` | textures the last publication uploaded as the blocks they arrived in (a DDS file's BC1 to BC7), under either compression setting |
 | `hud` | the viewport overlay's lines, as text |
 | `gpuMemoryUsed`, `primvar`, `topology`, `textureMemory`, `numCompletedSamples` | Storm's names, for usdview's HUD |
 | `percentDone`, `totalClockTime`, `peakMemory`, `totalMemory`, `rendererStage` | Houdini's names |

@@ -573,14 +573,22 @@ enum class TexelFormat : std::uint8_t {
     Rg16Sfloat,
     /// Block-compressed, 4x4 texels a block (core/texture_compression.h):
     /// what an uncompressed form above becomes when texture compression is
-    /// on. Only the renderer makes these, at upload; nothing reads their
-    /// texels on the host.
+    /// on, and what a DDS file's blocks arrive as when they are uploaded as
+    /// authored. Nothing reads their texels on the host.
     Bc4Unorm,     ///< one channel, 8 bytes a block
     Bc5Unorm,     ///< two channels
     Bc6hUfloat,   ///< RGB half floats, none negative
     Bc6hSfloat,   ///< RGB half floats, signed
     Bc7Unorm,     ///< RGBA bytes
     Bc7Srgb,      ///< RGBA bytes, sRGB-encoded colour
+    /// BC1 to BC3, which only a DDS file supplies: hdClaude's encoder writes
+    /// none of them. BC1 is read with its one-bit alpha, as bcdec decodes it.
+    Bc1Unorm,     ///< RGB with one-bit alpha, 8 bytes a block
+    Bc1Srgb,
+    Bc2Unorm,     ///< RGB with explicit four-bit alpha
+    Bc2Srgb,
+    Bc3Unorm,     ///< RGB with interpolated alpha
+    Bc3Srgb,
 };
 
 /// Whether `format` is block-compressed.
@@ -588,8 +596,10 @@ inline constexpr bool TexelIsCompressed(TexelFormat format)
 {
     return format == TexelFormat::Bc4Unorm || format == TexelFormat::Bc5Unorm ||
            format == TexelFormat::Bc6hUfloat || format == TexelFormat::Bc6hSfloat ||
-           format == TexelFormat::Bc7Unorm ||
-           format == TexelFormat::Bc7Srgb;
+           format == TexelFormat::Bc7Unorm || format == TexelFormat::Bc7Srgb ||
+           format == TexelFormat::Bc1Unorm || format == TexelFormat::Bc1Srgb ||
+           format == TexelFormat::Bc2Unorm || format == TexelFormat::Bc2Srgb ||
+           format == TexelFormat::Bc3Unorm || format == TexelFormat::Bc3Srgb;
 }
 
 /// Channels one texel of `format` holds: 1, 2 or 4.
@@ -619,7 +629,9 @@ inline constexpr bool TexelIsHalf(TexelFormat format)
 inline constexpr bool TexelIsSrgb(TexelFormat format)
 {
     return format == TexelFormat::Rgba8Srgb || format == TexelFormat::R8Srgb ||
-           format == TexelFormat::Rg8Srgb || format == TexelFormat::Bc7Srgb;
+           format == TexelFormat::Rg8Srgb || format == TexelFormat::Bc7Srgb ||
+           format == TexelFormat::Bc1Srgb || format == TexelFormat::Bc2Srgb ||
+           format == TexelFormat::Bc3Srgb;
 }
 
 /// `format`'s encoding with `channels` channels (1, 2 or 4).
@@ -652,7 +664,10 @@ inline constexpr std::size_t TextureByteSize(TexelFormat format, std::uint32_t w
 {
     if (TexelIsCompressed(format)) {
         return static_cast<std::size_t>((width + 3u) / 4u) * ((height + 3u) / 4u) *
-               (format == TexelFormat::Bc4Unorm ? 8u : 16u);
+               (format == TexelFormat::Bc4Unorm || format == TexelFormat::Bc1Unorm ||
+                        format == TexelFormat::Bc1Srgb
+                    ? 8u
+                    : 16u);
     }
     return static_cast<std::size_t>(width) * height * TexelSize(format);
 }
@@ -669,8 +684,19 @@ struct TextureImage {
     /// `format`, `width * height * TexelSize(format)` bytes, **bottom row
     /// first**: row 0 is v = 0, which is where USD and
     /// MaterialX put the origin of a texture and what the sampler reads as
-    /// v = 0.
+    /// v = 0. Unless `topDown` says otherwise.
     std::vector<std::uint8_t> texels;
+
+    /// The rows are top row first, and the sampler flips v to read them.
+    ///
+    /// Only a DDS file's own blocks are stored this way. DDS is top-down, and
+    /// a BC6H or BC7 block cannot in general be flipped in place: its
+    /// partition shapes are not closed under a vertical flip, and BC6H's
+    /// endpoint deltas may not survive the endpoint swap a flipped anchor
+    /// needs. So the blocks are uploaded exactly as authored and the image
+    /// function reads them upside down (mx_hdclaude_image.glsl) -- exact,
+    /// where decoding and re-encoding them was slow and lossy twice over.
+    bool topDown = false;
     /// How to read `texels`, and -- for the two eight-bit forms -- whether the
     /// sampler decodes sRGB.
     ///

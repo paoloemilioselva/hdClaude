@@ -399,7 +399,7 @@ bool HdClaudeIsTextureQuality(const std::string& quality)
 bool HdClaudeLoadTexture(const std::string& assetPath,
                          hdclaude::TextureImage* out, std::string* error,
                          HdClaudeTextureColorSpace colorSpace,
-                         std::uint32_t maxEdge)
+                         std::uint32_t maxEdge, bool keepBlocks)
 {
     if (assetPath.empty() || out == nullptr) {
         if (error) *error = "no asset path";
@@ -450,6 +450,19 @@ bool HdClaudeLoadTexture(const std::string& assetPath,
             if (error) *error = "could not read '" + resolved + "'";
             return false;
         }
+        if (keepBlocks) {
+            switch (HdClaudeReadDdsBlocks(bytes.get(), asset->GetSize(), colorSpace,
+                                          maxEdge, out, error)) {
+                case HdClaudeDdsBlocks::Kept:
+                    HdClaudeTrace("texture %s: %ux%u, its blocks uploaded as authored",
+                                  assetPath.c_str(), out->width, out->height);
+                    return true;
+                case HdClaudeDdsBlocks::Failed:
+                    return false;
+                case HdClaudeDdsBlocks::Decode:
+                    break;
+            }
+        }
         if (!HdClaudeDecodeDds(bytes.get(), asset->GetSize(), colorSpace, out,
                                error)) {
             return false;
@@ -490,7 +503,8 @@ namespace {
 /// Decode one pool entry. Free of the pool's state, so many run at once.
 bool DecodePoolImage(const std::string& assetPath,
                      HdClaudeTextureColorSpace colorSpace, std::uint32_t maxEdge,
-                     hdclaude::TextureImage* image, std::string* error)
+                     hdclaude::TextureImage* image, std::string* error,
+                     bool keepBlocks = false)
 {
     if (assetPath.empty()) {
         // An image node with no file. A generated material says so in its
@@ -504,7 +518,8 @@ bool DecodePoolImage(const std::string& assetPath,
         image->debugName = "image node with no file";
         return true;
     }
-    if (HdClaudeLoadTexture(assetPath, image, error, colorSpace, maxEdge)) {
+    if (HdClaudeLoadTexture(assetPath, image, error, colorSpace, maxEdge,
+                            keepBlocks)) {
         return true;
     }
     // The slot still exists and holds an invalid image, so the renderer binds
@@ -579,8 +594,9 @@ std::shared_ptr<const hdclaude::TextureImage> DeferredImage(
     image->decode = [slot, assetPath, colorSpace, maxEdge, alphaRead, failures](
                         hdclaude::TextureImage* decoded, std::string* error) {
         std::string message;
-        const bool ok =
-            DecodePoolImage(assetPath, colorSpace, maxEdge, decoded, &message);
+        // Only uploaded, so a DDS file's blocks can go up as they are.
+        const bool ok = DecodePoolImage(assetPath, colorSpace, maxEdge, decoded,
+                                        &message, /*keepBlocks=*/true);
         decoded->alphaRead = alphaRead;
         TracePoolImage(slot, assetPath, ok, *decoded, message);
         if (!ok) {

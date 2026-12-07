@@ -245,6 +245,9 @@ std::vector<BindingDescription> KernelBindings()
     bindings.push_back(storage(38, "fogMajorants"));
     bindings.push_back(storage(39, "emitterSpectra"));
     bindings.push_back(storage(40, "denoiseGuides"));
+    // Which slots of the texture array at 16 hold a top-down image
+    // (TextureImage::topDown). Read only by code that samples that array.
+    bindings.push_back(storage(41, "hdclaude_texture_orientation"));
 
     return bindings;
 }
@@ -563,6 +566,9 @@ VulkanBuffer MakeStorage(VulkanAllocator& allocator, VkDeviceSize size,
     return VulkanBuffer(allocator, description);
 }
 
+/// Words in an orientation table: one bit for each slot of a texture array.
+constexpr std::uint32_t kTextureOrientationWords = (kTextureCapacity + 31) / 32;
+
 /// Column-major 4x4 product, `out = a * b`.
 void MultiplyMatrix4(const float a[16], const float b[16], float out[16])
 {
@@ -873,6 +879,8 @@ PathTracer::PathTracer(const VulkanContext& context, VulkanAllocator& allocator,
     placeholder.texels = {255, 0, 255, 255};
     placeholder.debugName = "texture.placeholder";
     _placeholderTexture = UploadTexture(placeholder);
+    _noOrientation = TextureOrientation(nullptr, "texture.orientation.none");
+    _traversalOrientation = TextureOrientation(nullptr, "texture.orientation.traversal");
 
     BuildSpectralTables();
 
@@ -990,6 +998,12 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
         case TexelFormat::Bc6hSfloat:   description.format = VK_FORMAT_BC6H_SFLOAT_BLOCK; break;
         case TexelFormat::Bc7Unorm:     description.format = VK_FORMAT_BC7_UNORM_BLOCK; break;
         case TexelFormat::Bc7Srgb:      description.format = VK_FORMAT_BC7_SRGB_BLOCK; break;
+        case TexelFormat::Bc1Unorm:     description.format = VK_FORMAT_BC1_RGBA_UNORM_BLOCK; break;
+        case TexelFormat::Bc1Srgb:      description.format = VK_FORMAT_BC1_RGBA_SRGB_BLOCK; break;
+        case TexelFormat::Bc2Unorm:     description.format = VK_FORMAT_BC2_UNORM_BLOCK; break;
+        case TexelFormat::Bc2Srgb:      description.format = VK_FORMAT_BC2_SRGB_BLOCK; break;
+        case TexelFormat::Bc3Unorm:     description.format = VK_FORMAT_BC3_UNORM_BLOCK; break;
+        case TexelFormat::Bc3Srgb:      description.format = VK_FORMAT_BC3_SRGB_BLOCK; break;
     }
     const std::uint32_t channels = TexelChannels(texture.format);
     if (channels == 1u) {
@@ -1077,6 +1091,7 @@ void PathTracer::UploadTextures(
     // buffer and its own synchronous submission.
     std::vector<VulkanImage> pool(textures.size());
     std::vector<std::uint64_t> poolBytes(textures.size(), 0);
+    std::vector<std::uint8_t> poolTopDown(textures.size(), 0);
     // Slots the new scene no longer has are freed before anything new is
     // allocated, for the same reason a replaced slot is.
     if (_texturePool.size() > textures.size()) {
@@ -1093,7 +1108,9 @@ void PathTracer::UploadTextures(
     }
     _texturesCompressed = 0;
     _texturesNotCompressed = 0;
+    _texturesAuthoredCompressed = 0;
     _textureSlotBytes.resize(_texturePool.size(), 0);
+    _textureTopDown.resize(_texturePool.size(), 0);
     _textureUnplaced.resize(textures.size());
 
     // What the pool may hold. A device allocation that cannot be met does not
@@ -1180,6 +1197,7 @@ void PathTracer::UploadTextures(
             if (pool[slot].Valid()) {
                 ++_texturesReused;
                 poolBytes[slot] = bytes;
+                poolTopDown[slot] = _textureTopDown[slot];
                 held += poolBytes[slot];
             }
             continue;
@@ -1229,6 +1247,9 @@ void PathTracer::UploadTextures(
         bool failed = false;   ///< a deferred image that would not decode
         bool compressed = false;
         bool notCompressible = false;
+        /// Arrived block-compressed -- a DDS file's own blocks -- and is
+        /// uploaded as it is, whatever the compression setting says.
+        bool authoredCompressed = false;
         std::uint64_t decodedBytes = 0;
     };
     for (std::size_t first = 0; first < pending.size(); first += batchSize) {
@@ -1257,6 +1278,24 @@ void PathTracer::UploadTextures(
                 prepared.decodedBytes = prepared.image.texels.size();
                 prepared.ok = true;
                 image = &prepared.image;
+            }
+            if (TexelIsCompressed(image->format)) {
+                // Already blocks. Uploaded as authored: re-encoding them would
+                // cost the time and the quality of a second lossy pass, and
+                // leaving them out with compression off would decode them for
+                // nothing. A device without BC sampling cannot use them, and
+                // every desktop GPU has it, so that is a failure, not a path.
+                if (!SupportsTextureCompression()) {
+                    prepared.ok = false;
+                    prepared.failed = true;
+                    std::fprintf(stderr,
+                                 "hdClaude: texture %s is block-compressed and "
+                                 "this device cannot sample BC formats\n",
+                                 image->debugName.c_str());
+                    return;
+                }
+                prepared.authoredCompressed = true;
+                return;
             }
             if (!compressThis) {
                 return;   // uploaded as decoded, or from the source itself
@@ -1296,6 +1335,7 @@ void PathTracer::UploadTextures(
             }
             _texturesCompressed += batch[i].compressed ? 1u : 0u;
             _texturesNotCompressed += batch[i].notCompressible ? 1u : 0u;
+            _texturesAuthoredCompressed += batch[i].authoredCompressed ? 1u : 0u;
             const std::uint64_t bytes = image.texels.size();
             if (!fits(bytes)) {
                 leaveOut(slot, texture, bytes);
@@ -1304,6 +1344,7 @@ void PathTracer::UploadTextures(
             }
             pool[slot] = UploadTexture(image);
             poolBytes[slot] = bytes;
+            poolTopDown[slot] = image.topDown ? 1u : 0u;
             held += bytes;
             ++_texturesUploaded;
             _textureBytesUploaded += bytes;
@@ -1313,6 +1354,7 @@ void PathTracer::UploadTextures(
 
     _texturePool = std::move(pool);
     _textureSlotBytes = std::move(poolBytes);
+    _textureTopDown = std::move(poolTopDown);
     _uploadedTextures = textures;
     for (std::size_t slot = 0; slot < _texturePool.size(); ++slot) {
         if (!_texturePool[slot].Valid()) {
@@ -1364,6 +1406,44 @@ std::vector<VkDescriptorImageInfo> PathTracer::TextureBindings(
         bindings[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     return bindings;
+}
+
+VulkanBuffer PathTracer::TextureOrientation(
+    const std::vector<std::uint32_t>* slots, const char* name) const
+{
+    std::uint32_t words[kTextureOrientationWords] = {};
+    if (slots != nullptr) {
+        for (std::size_t i = 0; i < slots->size() && i < kTextureCapacity; ++i) {
+            const std::uint32_t pool = (*slots)[i];
+            if (pool < _textureTopDown.size() && _textureTopDown[pool] != 0 &&
+                pool < _texturePool.size() && _texturePool[pool].Valid()) {
+                words[i / 32] |= 1u << (i % 32);
+            }
+        }
+    }
+    // Host-visible and written once: it changes only with a published scene.
+    BufferDescription description;
+    description.size = sizeof(words);
+    description.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    description.domain = BufferDomain::HostUpload;
+    description.debugName = name;
+    VulkanBuffer buffer(_allocator, description);
+    if (buffer.Valid()) {
+        buffer.Write(words, sizeof(words));
+    }
+    return buffer;
+}
+
+const VulkanBuffer& PathTracer::TextureOrientationFor(int material) const
+{
+    if (material == kTraversalTextures) {
+        return _traversalOrientation;
+    }
+    if (material >= 0 &&
+        static_cast<std::size_t>(material) < _materialOrientation.size()) {
+        return _materialOrientation[static_cast<std::size_t>(material)];
+    }
+    return _noOrientation;
 }
 
 const Scene& PathTracer::ApplyDisplacement(
@@ -1517,7 +1597,9 @@ const Scene& PathTracer::ApplyDisplacement(
         // pool is rebuilt with the scene, so a pass kept from the last one
         // holds image views that no longer exist.
         pass->second.SetTextures(
-            TextureBindings(&material.displaceTextureSlots));
+            TextureBindings(&material.displaceTextureSlots),
+            TextureOrientation(&material.displaceTextureSlots,
+                               "displace.textureOrientation"));
 
         const VertexFrames frames = ComputeVertexFrames(prototype);
         std::vector<float> displaced =
@@ -2345,6 +2427,17 @@ void PathTracer::SetScene(const Scene& publishedScene,
         }
     });
 
+    // The orientation tables, now that the pool and every material's slots
+    // are known. The sets written next read them.
+    _materialOrientation.clear();
+    _materialOrientation.reserve(_materialTextureSlots.size());
+    for (const std::vector<std::uint32_t>& slots : _materialTextureSlots) {
+        _materialOrientation.push_back(
+            TextureOrientation(&slots, "texture.orientation.material"));
+    }
+    _traversalOrientation =
+        TextureOrientation(&_traversalTextureSlots, "texture.orientation.traversal");
+
     // A published scene replaces the shading pipelines, so every set that named
     // the old ones is stale.
     ++_resourceGeneration;
@@ -2550,6 +2643,7 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 14, _instanceTable);
     pipeline.WriteBuffer(set, 15, _lightTable);
     pipeline.WriteSampledImageArray(set, 16, TextureBindingsFor(material));
+    pipeline.WriteBuffer(set, 41, TextureOrientationFor(material));
 
     VkDescriptorImageInfo dome{};
     dome.sampler = _sampler;

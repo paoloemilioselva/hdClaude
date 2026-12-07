@@ -180,10 +180,15 @@ bool HdClaudeIsTextureQuality(const std::string& quality);
 /// size when zero. The halving is a box filter, which preserves the image's
 /// mean exactly -- so a dome light reduced this way still delivers the same
 /// total power, spread over a coarser sky.
+///
+/// `keepBlocks` lets a block-compressed DDS file arrive as its own blocks
+/// (HdClaudeReadDdsBlocks), top row first, for an image that is only uploaded.
+/// One the host reads -- a dome's map, whose sampling distribution is built
+/// from its texels -- must be decoded, and leaves it false.
 bool HdClaudeLoadTexture(const std::string& assetPath,
                          hdclaude::TextureImage* out, std::string* error,
                          HdClaudeTextureColorSpace colorSpace =
                              HdClaudeTextureColorSpace::Auto,
-                         std::uint32_t maxEdge = 0);
+                         std::uint32_t maxEdge = 0, bool keepBlocks = false);
 
 PXR_NAMESPACE_CLOSE_SCOPE

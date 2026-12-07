@@ -130,6 +130,10 @@ struct HdClaudeStageStats {
     /// could not take. See PathTracer::SetTextureCompression.
     std::atomic<std::uint64_t> texturesCompressed{0};
     std::atomic<std::uint64_t> texturesNotCompressed{0};
+    /// Images the last publication uploaded as the blocks they arrived in -- a
+    /// DDS file's own -- under either compression setting. See
+    /// PathTracer::TexturesAuthoredCompressed.
+    std::atomic<std::uint64_t> texturesAuthoredCompressed{0};
 
     /// Frames the denoiser produced, and the time it took over them, guides
     /// cleaned included. See docs/denoising.md.
@@ -247,6 +251,7 @@ struct HdClaudeStageStats {
         textureBytesOverBudget.store(0, std::memory_order_relaxed);
         texturesCompressed.store(0, std::memory_order_relaxed);
         texturesNotCompressed.store(0, std::memory_order_relaxed);
+        texturesAuthoredCompressed.store(0, std::memory_order_relaxed);
         denoisedFrames.store(0, std::memory_order_relaxed);
         denoiseMilliseconds.store(0.0, std::memory_order_relaxed);
         cameraRays.store(0, std::memory_order_relaxed);

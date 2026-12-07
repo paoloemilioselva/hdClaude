@@ -4222,6 +4222,32 @@ int main()
             CHECK(topLeft.b > topLeft.r && topLeft.b > topLeft.g);
             // White at the fourth corner: no channel dominates.
             CHECK_NEAR(topRight.r / std::max(topRight.g, 1.0e-6f), 1.0, 0.2);
+
+            // The same texels stored top row first and flagged so, as a DDS
+            // file's own blocks are uploaded (TextureImage::topDown). The
+            // image function reads them upside down, so every corner lands
+            // where it did. The same texels with the same weights, up to the
+            // rounding of 1 - v.
+            TextureImage flipped = MakeOrientationTexture();
+            const std::size_t row = flipped.texels.size() / flipped.height;
+            std::vector<std::uint8_t> rows(flipped.texels.size());
+            for (std::uint32_t y = 0; y < flipped.height; ++y) {
+                std::memcpy(rows.data() + y * row,
+                            flipped.texels.data() + (flipped.height - 1u - y) * row,
+                            row);
+            }
+            flipped.texels = std::move(rows);
+            flipped.topDown = true;
+            scene.textures[0] = std::make_shared<const TextureImage>(flipped);
+            tracer.SetScene(scene, {imageMaterial});
+            const std::vector<float> topDown =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            double worst = 0.0;
+            for (std::size_t i = 0; i < image.size(); ++i) {
+                worst = std::max(worst, double(std::fabs(image[i] - topDown[i])));
+            }
+            std::printf("  top-down texture: worst difference %.3g\n", worst);
+            CHECK(worst < 1.0e-3);
         }
 
         // --- A UDIM set is one image per tile, chosen per sample --------------

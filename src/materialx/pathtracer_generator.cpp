@@ -535,6 +535,14 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
         emitLine("layout(set = 0, binding = 16) uniform sampler2D "
                  "hdclaude_textures[" + std::to_string(kTextureCapacity) + "]",
                  stage);
+        // Beside it, one bit a slot: set where the image is stored top row
+        // first (TextureImage::topDown), which hdclaude_sample_image reads
+        // upside down. std430 rather than scalar, which would need an
+        // extension this module has not enabled.
+        emitLine("layout(set = 0, binding = 41, std430) readonly buffer "
+                 "HdclaudeTextureOrientation { uint words[]; } "
+                 "hdclaude_texture_orientation",
+                 stage);
 
         // Always declared, even when nothing here is a UDIM set: the image
         // implementations reference it unconditionally, and a GLSL array

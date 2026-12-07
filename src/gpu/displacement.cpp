@@ -53,7 +53,12 @@ std::vector<BindingDescription> DisplacementBindings()
     textures.count = kTextureCapacity;
     textures.partiallyBound = true;
     textures.debugName = "hdclaude_textures";
-    return {textures};
+    // The orientation table that goes with the array (TextureImage::topDown).
+    BindingDescription orientation;
+    orientation.binding = 41;
+    orientation.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    orientation.debugName = "hdclaude_texture_orientation";
+    return {textures, orientation};
 }
 
 DisplacementPass::DisplacementPass(const VulkanContext& context,
@@ -72,12 +77,16 @@ DisplacementPass::DisplacementPass(const VulkanContext& context,
 }
 
 void DisplacementPass::SetTextures(
-    const std::vector<VkDescriptorImageInfo>& textures)
+    const std::vector<VkDescriptorImageInfo>& textures, VulkanBuffer orientation)
 {
     if (_set == VK_NULL_HANDLE) {
         return;
     }
     _pipeline.WriteSampledImageArray(_set, 16, textures);
+    _orientation = std::move(orientation);
+    if (_orientation.Valid()) {
+        _pipeline.WriteBuffer(_set, 41, _orientation);
+    }
 }
 
 std::vector<float> DisplacementPass::Displace(VulkanAllocator& allocator,

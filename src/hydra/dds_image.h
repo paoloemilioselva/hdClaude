@@ -56,4 +56,33 @@ bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
                        HdClaudeTextureColorSpace colorSpace,
                        hdclaude::TextureImage* out, std::string* error);
 
+/// What HdClaudeReadDdsBlocks did.
+enum class HdClaudeDdsBlocks {
+    /// `out` holds the file's blocks, to upload as they are.
+    Kept,
+    /// The file is fine but must be decoded: it is not block-compressed, its
+    /// colour space asks for an sRGB BC4 or BC5 (no such format exists), or
+    /// the cap needs a level its mip chain does not hold.
+    Decode,
+    /// The file cannot be read at all; `error` says why.
+    Failed,
+};
+
+/// The top-level image of a block-compressed DDS file, as its blocks.
+///
+/// BC1 to BC7 are what GPUs sample directly, so decoding them only to compress
+/// them again costs a second lossy pass and the time of a full decode and
+/// encode: a 4096-square BC6H map decodes to 128 MB of half floats. These are
+/// uploaded as authored instead, in the encoding HdClaudeDecodeDds would have
+/// given the decoded image, with `topDown` set: the rows stay in the file's
+/// order (TextureImage::topDown says why they cannot be flipped).
+///
+/// `maxEdge`, when not zero, picks the file's own mip level the decode path's
+/// halving would reach.
+HdClaudeDdsBlocks HdClaudeReadDdsBlocks(const void* bytes, std::size_t size,
+                                        HdClaudeTextureColorSpace colorSpace,
+                                        std::uint32_t maxEdge,
+                                        hdclaude::TextureImage* out,
+                                        std::string* error);
+
 PXR_NAMESPACE_CLOSE_SCOPE

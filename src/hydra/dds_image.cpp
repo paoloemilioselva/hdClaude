@@ -24,12 +24,14 @@ constexpr std::size_t kHeaderFlags = 4;
 constexpr std::size_t kHeaderHeight = 8;
 constexpr std::size_t kHeaderWidth = 12;
 constexpr std::size_t kHeaderDepth = 20;
+constexpr std::size_t kHeaderMipMapCount = 24;
 constexpr std::size_t kPixelFormatFlags = 76;
 constexpr std::size_t kPixelFormatFourCC = 80;
 constexpr std::size_t kPixelFormatBits = 84;
 constexpr std::size_t kPixelFormatMasks = 88;   // R, G, B, A in turn
 constexpr std::size_t kHeaderCaps2 = 108;
 
+constexpr std::uint32_t kFlagMipMapCount = 0x20000;
 constexpr std::uint32_t kFlagDepth = 0x800000;
 constexpr std::uint32_t kCaps2Cubemap = 0x200;
 constexpr std::uint32_t kCaps2Volume = 0x200000;
@@ -591,18 +593,22 @@ void DecodeBlocks(const Layout& layout, const std::uint8_t* data, Decoded* out)
     }
 }
 
-}  // namespace
+/// What the header says, once it has been checked against the file.
+struct DdsInfo {
+    Layout layout;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    /// Levels the file holds, the top one included; one when it says none.
+    std::uint32_t levels = 1;
+    /// Where the top level's data starts.
+    std::size_t offset = 0;
+};
 
-bool HdClaudeIsDds(const void* bytes, std::size_t size)
-{
-    return bytes != nullptr && size >= kMagicSize &&
-           ReadU32(static_cast<const std::uint8_t*>(bytes)) ==
-               FourCC('D', 'D', 'S', ' ');
-}
-
-bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
-                       HdClaudeTextureColorSpace colorSpace,
-                       hdclaude::TextureImage* out, std::string* error)
+/// Parse and check a DDS header. Fails, with a reason, on anything
+/// HdClaudeDecodeDds documents as refused, and on a file too short for its top
+/// level.
+bool ParseDds(const void* bytes, std::size_t size, DdsInfo* info,
+              std::string* error)
 {
     if (!HdClaudeIsDds(bytes, size)) {
         if (error) *error = "not a DDS file";
@@ -682,6 +688,38 @@ bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
         return false;
     }
 
+    info->layout = layout;
+    info->width = width;
+    info->height = height;
+    info->offset = offset;
+    const std::uint32_t mips = ReadU32(header + kHeaderMipMapCount);
+    info->levels = (flags & kFlagMipMapCount) && mips > 1 ? mips : 1u;
+    return true;
+}
+
+}  // namespace
+
+bool HdClaudeIsDds(const void* bytes, std::size_t size)
+{
+    return bytes != nullptr && size >= kMagicSize &&
+           ReadU32(static_cast<const std::uint8_t*>(bytes)) ==
+               FourCC('D', 'D', 'S', ' ');
+}
+
+bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
+                       HdClaudeTextureColorSpace colorSpace,
+                       hdclaude::TextureImage* out, std::string* error)
+{
+    DdsInfo info;
+    if (!ParseDds(bytes, size, &info, error)) {
+        return false;
+    }
+    const Layout& layout = info.layout;
+    const std::uint32_t width = info.width;
+    const std::uint32_t height = info.height;
+    const auto* file = static_cast<const std::uint8_t*>(bytes);
+    const std::size_t offset = info.offset;
+
     Decoded decoded;
     decoded.width = width;
     decoded.height = height;
@@ -731,6 +769,91 @@ bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
         }
     }
     return true;
+}
+
+HdClaudeDdsBlocks HdClaudeReadDdsBlocks(const void* bytes, std::size_t size,
+                                        HdClaudeTextureColorSpace colorSpace,
+                                        std::uint32_t maxEdge,
+                                        hdclaude::TextureImage* out,
+                                        std::string* error)
+{
+    DdsInfo info;
+    if (!ParseDds(bytes, size, &info, error)) {
+        return HdClaudeDdsBlocks::Failed;
+    }
+
+    // The format the blocks are sampled as. The encoding follows the decode
+    // path's rule exactly, so a file reads the same either way; where that
+    // rule asks for something no block format holds -- an sRGB BC4 or BC5 --
+    // the file is decoded instead.
+    using hdclaude::TexelFormat;
+    bool srgb = false;
+    switch (colorSpace) {
+        case HdClaudeTextureColorSpace::Srgb: srgb = true; break;
+        case HdClaudeTextureColorSpace::Raw:  srgb = false; break;
+        case HdClaudeTextureColorSpace::Auto:
+            srgb = IsEightBitColour(info.layout);
+            break;
+    }
+    TexelFormat format = TexelFormat::Rgba8Unorm;
+    switch (info.layout.codec) {
+        case Codec::Bc1: format = srgb ? TexelFormat::Bc1Srgb : TexelFormat::Bc1Unorm; break;
+        case Codec::Bc2: format = srgb ? TexelFormat::Bc2Srgb : TexelFormat::Bc2Unorm; break;
+        case Codec::Bc3: format = srgb ? TexelFormat::Bc3Srgb : TexelFormat::Bc3Unorm; break;
+        case Codec::Bc7: format = srgb ? TexelFormat::Bc7Srgb : TexelFormat::Bc7Unorm; break;
+        case Codec::Bc4:
+        case Codec::Bc5:
+            if (srgb) {
+                return HdClaudeDdsBlocks::Decode;
+            }
+            format = info.layout.codec == Codec::Bc4 ? TexelFormat::Bc4Unorm
+                                                     : TexelFormat::Bc5Unorm;
+            break;
+        // Float, so colour space does not apply, as it does not when decoded.
+        case Codec::Bc6hUnsigned: format = TexelFormat::Bc6hUfloat; break;
+        case Codec::Bc6hSigned:   format = TexelFormat::Bc6hSfloat; break;
+        default:
+            return HdClaudeDdsBlocks::Decode;   // not blocks
+    }
+
+    // The largest level within the cap, which is the level the decode path's
+    // halving would arrive at. The file's own, so it is filtered however its
+    // writer filtered it rather than by hdClaude's sRGB-aware halving; a file
+    // without that level is decoded and halved instead.
+    std::uint32_t level = 0;
+    std::uint32_t width = info.width;
+    std::uint32_t height = info.height;
+    std::size_t offset = info.offset;
+    const std::size_t blockBytes = BlockBytes(info.layout.codec);
+    const auto levelBytes = [&](std::uint32_t w, std::uint32_t h) {
+        return static_cast<std::size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * blockBytes;
+    };
+    while (maxEdge > 0 && std::max(width, height) > maxEdge &&
+           (width > 1 || height > 1)) {
+        if (level + 1 >= info.levels) {
+            return HdClaudeDdsBlocks::Decode;
+        }
+        offset += levelBytes(width, height);
+        width = std::max(1u, width / 2u);
+        height = std::max(1u, height / 2u);
+        ++level;
+    }
+    const std::size_t bytesNeeded = levelBytes(width, height);
+    if (offset > size || bytesNeeded > size - offset) {
+        if (level == 0) {
+            if (error) *error = "the file is shorter than its top level";
+            return HdClaudeDdsBlocks::Failed;
+        }
+        return HdClaudeDdsBlocks::Decode;   // a truncated mip chain
+    }
+
+    const auto* file = static_cast<const std::uint8_t*>(bytes);
+    out->width = width;
+    out->height = height;
+    out->format = format;
+    out->topDown = true;
+    out->texels.assign(file + offset, file + offset + bytesNeeded);
+    return HdClaudeDdsBlocks::Kept;
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

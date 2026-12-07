@@ -330,6 +330,9 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << "texturesNotCompressed "
                 << stages.texturesNotCompressed.load(std::memory_order_relaxed)
                 << '\n'
+                << "texturesAuthoredCompressed "
+                << stages.texturesAuthoredCompressed.load(std::memory_order_relaxed)
+                << '\n'
                 << "denoisedFrames "
                 << stages.denoisedFrames.load(std::memory_order_relaxed)
                 << '\n'
@@ -1406,6 +1409,8 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         double(_stageStats.texturesCompressed.load(std::memory_order_relaxed)));
     stats["texturesNotCompressed"] = VtValue(double(
         _stageStats.texturesNotCompressed.load(std::memory_order_relaxed)));
+    stats["texturesAuthoredCompressed"] = VtValue(double(
+        _stageStats.texturesAuthoredCompressed.load(std::memory_order_relaxed)));
     stats["denoisedFrames"] = VtValue(
         double(_stageStats.denoisedFrames.load(std::memory_order_relaxed)));
     stats["denoiseMilliseconds"] = VtValue(
