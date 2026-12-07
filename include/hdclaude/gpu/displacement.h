@@ -67,11 +67,11 @@ class DisplacementPass {
     /// Every slot of the array is written, including the unused tail: a
     /// descriptor that is declared and never written is undefined the moment
     /// generated code indexes it. A pass whose material samples nothing still
-    /// needs the call, with the placeholder in every slot. `orientation` is
-    /// the slots' orientation table (PathTracer::TextureOrientation), kept by
+    /// needs the call, with the placeholder in every slot. `flags` is the
+    /// slots' flags table (PathTracer::TextureFlags), kept by
     /// the pass for as long as its set names it.
     void SetTextures(const std::vector<VkDescriptorImageInfo>& textures,
-                     VulkanBuffer orientation);
+                     VulkanBuffer flags);
 
     /// Displace `prototype` and return its object-space positions.
     ///
@@ -91,7 +91,7 @@ class DisplacementPass {
     const VulkanContext* _context = nullptr;
     ComputePipeline _pipeline;
     VkDescriptorSet _set = VK_NULL_HANDLE;
-    VulkanBuffer _orientation;
+    VulkanBuffer _flags;
     DisplacementSpace _space = DisplacementSpace::AlongNormal;
     std::string _debugName;
 };

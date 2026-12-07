@@ -589,6 +589,9 @@ enum class TexelFormat : std::uint8_t {
     Bc2Srgb,
     Bc3Unorm,     ///< RGB with interpolated alpha
     Bc3Srgb,
+    /// Two signed channels, -1 to 1: a tangent-space normal's X and Y, as a
+    /// DDS file's BC5S blocks hold it (TextureImage::signedNormal).
+    Bc5Snorm,
 };
 
 /// Whether `format` is block-compressed.
@@ -599,7 +602,8 @@ inline constexpr bool TexelIsCompressed(TexelFormat format)
            format == TexelFormat::Bc7Unorm || format == TexelFormat::Bc7Srgb ||
            format == TexelFormat::Bc1Unorm || format == TexelFormat::Bc1Srgb ||
            format == TexelFormat::Bc2Unorm || format == TexelFormat::Bc2Srgb ||
-           format == TexelFormat::Bc3Unorm || format == TexelFormat::Bc3Srgb;
+           format == TexelFormat::Bc3Unorm || format == TexelFormat::Bc3Srgb ||
+           format == TexelFormat::Bc5Snorm;
 }
 
 /// Channels one texel of `format` holds: 1, 2 or 4.
@@ -613,7 +617,8 @@ inline constexpr std::uint32_t TexelChannels(TexelFormat format)
         case TexelFormat::Rg8Srgb:
         case TexelFormat::Rg16Sfloat: return 2u;
         case TexelFormat::Bc4Unorm:   return 1u;
-        case TexelFormat::Bc5Unorm:   return 2u;
+        case TexelFormat::Bc5Unorm:
+        case TexelFormat::Bc5Snorm:   return 2u;
         default:                      return 4u;
     }
 }
@@ -697,6 +702,13 @@ struct TextureImage {
     /// function reads them upside down (mx_hdclaude_image.glsl) -- exact,
     /// where decoding and re-encoding them was slow and lossy twice over.
     bool topDown = false;
+
+    /// The texels are a tangent-space normal's X and Y, signed, -1 to 1 -- a
+    /// DDS file's BC5S blocks -- with Z left for the reader to reconstruct.
+    /// The image function returns what an ordinary normal map holds instead:
+    /// (x, y, sqrt(1 - x^2 - y^2)), encoded 0 to 1, so a graph that feeds the
+    /// image to a `normalmap` node reads it unchanged (mx_hdclaude_image.glsl).
+    bool signedNormal = false;
     /// How to read `texels`, and -- for the two eight-bit forms -- whether the
     /// sampler decodes sRGB.
     ///

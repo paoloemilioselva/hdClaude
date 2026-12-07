@@ -5,6 +5,7 @@
 #include <bcdec.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -86,6 +87,8 @@ enum class Codec {
     Masked,       // bit-packed channels described by masks
     Components,   // whole 16- or 32-bit components, RGBA order
     Bc1, Bc2, Bc3, Bc4, Bc5, Bc6hUnsigned, Bc6hSigned, Bc7,
+    // Signed BC5: a tangent-space normal's X and Y (TextureImage::signedNormal).
+    Bc5Signed,
 };
 
 enum class Component { Unorm16, Half, Float };
@@ -229,10 +232,16 @@ bool FromDxgi(std::uint32_t format, Layout* layout, std::string* error)
         case 98:
         case 99: *layout = Block(Codec::Bc7); return true;
 
-        // Signed-normalised data. Clamping it to [0, 1], as the Hio path does
-        // for a signed source, would discard half its range, and remapping it
-        // would be a guess at what the material expects; neither is honest.
-        case 13: case 31: case 37: case 51: case 58: case 63: case 81: case 84:
+        // Signed BC5 is a normal map's X and Y: the one signed format whose
+        // meaning is settled, so it is read as the normal map it stands for
+        // (TextureImage::signedNormal).
+        case 84: *layout = Block(Codec::Bc5Signed); return true;
+
+        // Other signed-normalised data. Clamping it to [0, 1], as the Hio path
+        // does for a signed source, would discard half its range, and
+        // remapping it would be a guess at what the material expects; neither
+        // is honest.
+        case 13: case 31: case 37: case 51: case 58: case 63: case 81:
             if (error) {
                 *error = "DXGI format " + std::to_string(format) +
                          " is signed-normalised, which is not supported";
@@ -282,8 +291,10 @@ bool FromLegacy(const std::uint8_t* header, Layout* layout, std::string* error)
                              " is not supported";
                 }
                 return false;
-            case FourCC('B', 'C', '4', 'S'):
             case FourCC('B', 'C', '5', 'S'):
+                *layout = Block(Codec::Bc5Signed);
+                return true;
+            case FourCC('B', 'C', '4', 'S'):
                 if (error) {
                     *error = "signed-normalised " + FourCCName(code) +
                              " is not supported";
@@ -504,6 +515,47 @@ void DecodeComponents(const Layout& layout, const std::uint8_t* data, Decoded* o
     }
 }
 
+/// One signed BC4 block, as values from -1 to 1, row by row.
+///
+/// Written here rather than taken from bcdec, whose signed decoder exists only
+/// in its BCDEC_BC4BC5_PRECISE build, and that build changes the signatures of
+/// the unsigned decoders the other formats use. The palette is D3D's: two
+/// signed endpoints, -128 read as -127, and six levels between them when the
+/// first is the larger, else four and the two extremes.
+void DecodeSignedBc4Block(const std::uint8_t* block, float values[16])
+{
+    const auto endpoint = [](std::uint8_t byte) {
+        const int value = static_cast<std::int8_t>(byte);
+        return static_cast<float>(value < -127 ? -127 : value) / 127.0f;
+    };
+    const float r0 = endpoint(block[0]);
+    const float r1 = endpoint(block[1]);
+    float palette[8];
+    palette[0] = r0;
+    palette[1] = r1;
+    if (block[0] != block[1] && static_cast<std::int8_t>(block[0]) >
+                                    static_cast<std::int8_t>(block[1])) {
+        for (int i = 2; i < 8; ++i) {
+            palette[i] = (static_cast<float>(8 - i) * r0 +
+                          static_cast<float>(i - 1) * r1) / 7.0f;
+        }
+    } else {
+        for (int i = 2; i < 6; ++i) {
+            palette[i] = (static_cast<float>(6 - i) * r0 +
+                          static_cast<float>(i - 1) * r1) / 5.0f;
+        }
+        palette[6] = -1.0f;
+        palette[7] = 1.0f;
+    }
+    std::uint64_t indices = 0;
+    for (int i = 0; i < 6; ++i) {
+        indices |= static_cast<std::uint64_t>(block[2 + i]) << (8 * i);
+    }
+    for (int t = 0; t < 16; ++t) {
+        values[t] = palette[(indices >> (3 * t)) & 7u];
+    }
+}
+
 void DecodeBlocks(const Layout& layout, const std::uint8_t* data, Decoded* out)
 {
     const std::uint32_t blocksWide = (out->width + 3u) / 4u;
@@ -548,6 +600,24 @@ void DecodeBlocks(const Layout& layout, const std::uint8_t* data, Decoded* out)
                         rgba[i * 4 + 0] = redGreen[i * 2 + 0];
                         rgba[i * 4 + 1] = redGreen[i * 2 + 1];
                         rgba[i * 4 + 2] = 0;
+                        rgba[i * 4 + 3] = 255;
+                    }
+                    break;
+                }
+                case Codec::Bc5Signed: {
+                    // The normal map it stands for, as the image function
+                    // reconstructs it from the uploaded blocks: Z on the unit
+                    // sphere, and the whole encoded 0 to 1.
+                    float x[16];
+                    float y[16];
+                    DecodeSignedBc4Block(block, x);
+                    DecodeSignedBc4Block(block + 8, y);
+                    for (int i = 0; i < 16; ++i) {
+                        const float z =
+                            std::sqrt(std::max(1.0f - x[i] * x[i] - y[i] * y[i], 0.0f));
+                        rgba[i * 4 + 0] = UnitToByte(x[i] * 0.5f + 0.5f);
+                        rgba[i * 4 + 1] = UnitToByte(y[i] * 0.5f + 0.5f);
+                        rgba[i * 4 + 2] = UnitToByte(z * 0.5f + 0.5f);
                         rgba[i * 4 + 3] = 255;
                     }
                     break;
@@ -744,6 +814,11 @@ bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
                 srgb = IsEightBitColour(layout);
                 break;
         }
+        // A normal is data whatever the material declared: sRGB-decoding its
+        // encoded components would tilt every normal it holds.
+        if (layout.codec == Codec::Bc5Signed) {
+            srgb = false;
+        }
         out->format = srgb ? hdclaude::TexelFormat::Rgba8Srgb
                            : hdclaude::TexelFormat::Rgba8Unorm;
     }
@@ -809,6 +884,9 @@ HdClaudeDdsBlocks HdClaudeReadDdsBlocks(const void* bytes, std::size_t size,
             format = info.layout.codec == Codec::Bc4 ? TexelFormat::Bc4Unorm
                                                      : TexelFormat::Bc5Unorm;
             break;
+        // A normal: data, so colour space does not apply, as it does not when
+        // decoded; the image function reconstructs Z (signedNormal below).
+        case Codec::Bc5Signed: format = TexelFormat::Bc5Snorm; break;
         // Float, so colour space does not apply, as it does not when decoded.
         case Codec::Bc6hUnsigned: format = TexelFormat::Bc6hUfloat; break;
         case Codec::Bc6hSigned:   format = TexelFormat::Bc6hSfloat; break;
@@ -852,6 +930,7 @@ HdClaudeDdsBlocks HdClaudeReadDdsBlocks(const void* bytes, std::size_t size,
     out->height = height;
     out->format = format;
     out->topDown = true;
+    out->signedNormal = info.layout.codec == Codec::Bc5Signed;
     out->texels.assign(file + offset, file + offset + bytesNeeded);
     return HdClaudeDdsBlocks::Kept;
 }

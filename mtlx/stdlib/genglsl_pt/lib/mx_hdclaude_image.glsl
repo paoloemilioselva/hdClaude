@@ -89,10 +89,24 @@ vec4 hdclaude_sample_image(HdclaudeTexture handle, vec2 uv, vec4 fallback)
     // authored (TextureImage::topDown) -- is read upside down. A reflection
     // about the middle, so it commutes with REPEAT: 1 - v and 1 - fract(v)
     // land on the same texel, and a tile's clamp above is symmetric.
-    if (((hdclaude_texture_orientation.words[slot >> 5] >> (slot & 31)) & 1u) != 0u)
+    if (((hdclaude_texture_flags.words[slot >> 5] >> (slot & 31)) & 1u) != 0u)
     {
         uv.y = 1.0 - uv.y;
     }
 
-    return texture(hdclaude_textures[slot], uv);
+    vec4 texel = texture(hdclaude_textures[slot], uv);
+
+    // A signed normal's X and Y -- a DDS file's BC5S blocks, uploaded as
+    // authored (TextureImage::signedNormal) -- handed on as the normal map it
+    // stands for: Z reconstructed on the unit sphere, and the whole encoded
+    // 0 to 1, as a `normalmap` node expects. Reconstructed after filtering, so
+    // a filtered normal is still unit length.
+    // The second plane starts 32 words in: kTextureCapacity / 32.
+    if (((hdclaude_texture_flags.words[32 + (slot >> 5)] >> (slot & 31)) & 1u) != 0u)
+    {
+        vec2 xy = clamp(texel.xy, vec2(-1.0), vec2(1.0));
+        float z = sqrt(max(1.0 - dot(xy, xy), 0.0));
+        texel = vec4(vec3(xy, z) * 0.5 + 0.5, 1.0);
+    }
+    return texel;
 }

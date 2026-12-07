@@ -631,6 +631,53 @@ void TestDdsBlocksAreKeptAsAuthored()
     CHECK(ReadDdsBlocks(shortFile, &image) == HdClaudeDdsBlocks::Failed);
 }
 
+/// A signed BC5 block of one normal: X and Y as signed bytes, every index 0.
+void AppendFlatBc5Signed(std::vector<std::uint8_t>& bytes, std::int8_t x,
+                         std::int8_t y)
+{
+    for (const std::int8_t value : {x, y}) {
+        bytes.push_back(static_cast<std::uint8_t>(value));
+        bytes.push_back(static_cast<std::uint8_t>(value));
+        for (int i = 0; i < 6; ++i) {
+            bytes.push_back(0);
+        }
+    }
+}
+
+/// BC5S is a normal map's X and Y. Kept, its blocks are flagged so the image
+/// function reconstructs Z; decoded, the reconstruction is done here, into the
+/// 0-to-1 encoding a normal map has. Either way it is data, whatever the
+/// material declared, and both the legacy FourCC and DXGI 84 name it.
+void TestDdsSignedBc5IsANormalMap()
+{
+    using hdclaude::TexelFormat;
+    std::vector<std::uint8_t> legacy =
+        LegacyDds(4, 4, kDdsFourCCFlag, DdsFourCC("BC5S"));
+    AppendFlatBc5Signed(legacy, 76, 0);   // x = 0.598, y = 0, so z = 0.801
+    std::vector<std::uint8_t> dx10 = Dx10Dds(4, 4, 84);
+    AppendFlatBc5Signed(dx10, 76, 0);
+
+    for (const auto* bytes : {&legacy, &dx10}) {
+        hdclaude::TextureImage kept;
+        CHECK(ReadDdsBlocks(*bytes, &kept, HdClaudeTextureColorSpace::Srgb) ==
+              HdClaudeDdsBlocks::Kept);
+        CHECK(kept.format == TexelFormat::Bc5Snorm);
+        CHECK(kept.signedNormal);
+        CHECK(kept.topDown);
+        CHECK_EQ(kept.texels.size(), 16u);
+
+        hdclaude::TextureImage decoded;
+        CHECK(DecodeDds(*bytes, &decoded, HdClaudeTextureColorSpace::Srgb));
+        CHECK(decoded.format == TexelFormat::Rgba8Unorm);
+        CHECK(!decoded.signedNormal);
+        const std::uint8_t* texel = Texel8(decoded, 1, 2);
+        CHECK_NEAR(texel[0], 204, 1);   // (0.598 + 1) / 2
+        CHECK_NEAR(texel[1], 128, 1);   // (0 + 1) / 2
+        CHECK_NEAR(texel[2], 229, 1);   // (0.801 + 1) / 2
+        CHECK_EQ(texel[3], 255);
+    }
+}
+
 /// Under a cap, the file's own mip level the halving would reach, found past
 /// the levels above it; without that level, the file is decoded and halved.
 void TestDdsBlocksTakeTheirOwnMipUnderACap()
@@ -718,7 +765,9 @@ void TestDdsRefusesWhatItCannotRead()
     refused(Dx10Dds(4, 4, 71, 0x4), "cube");
     refused(Dx10Dds(4, 4, 71, 0, 3), "array");
     refused(LegacyDds(4, 4, kDdsFourCCFlag, DdsFourCC("DXT2")), "premultiplied");
-    refused(Dx10Dds(4, 4, 84), "signed");
+    // Signed BC4 has no settled meaning; signed BC5 is a normal map and is read.
+    refused(Dx10Dds(4, 4, 81), "signed");
+    refused(LegacyDds(4, 4, kDdsFourCCFlag, DdsFourCC("BC4S")), "signed");
 
     // A header promising more than the file holds.
     std::vector<std::uint8_t> truncated =
@@ -1031,6 +1080,7 @@ int main()
     TestDdsKeepsFloatRange();
     TestDdsBlocksAreKeptAsAuthored();
     TestDdsBlocksTakeTheirOwnMipUnderACap();
+    TestDdsSignedBc5IsANormalMap();
     TestDdsRefusesWhatItCannotRead();
     TestBc4ReadsBackWithinItsLevels();
     TestBc5ReadsBackBothChannels();

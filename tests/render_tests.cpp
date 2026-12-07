@@ -4248,6 +4248,45 @@ int main()
             }
             std::printf("  top-down texture: worst difference %.3g\n", worst);
             CHECK(worst < 1.0e-3);
+
+            // A signed normal's X and Y in BC5 SNORM blocks, as a DDS file's
+            // BC5S arrives (TextureImage::signedNormal): read as the normal
+            // map it stands for, Z reconstructed and encoded 0 to 1. So it
+            // renders like an ordinary texture holding (x, y, z) * 0.5 + 0.5
+            // -- here x = 76/127, y = 0, z = 0.801, which is (204, 128, 229).
+            TextureImage signedXy;
+            signedXy.width = 4;
+            signedXy.height = 4;
+            signedXy.format = TexelFormat::Bc5Snorm;
+            signedXy.signedNormal = true;
+            signedXy.texels = {76, 76, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            TextureImage encoded;
+            encoded.width = 4;
+            encoded.height = 4;
+            encoded.format = TexelFormat::Rgba8Unorm;
+            for (int i = 0; i < 16; ++i) {
+                encoded.texels.insert(encoded.texels.end(), {204, 128, 229, 255});
+            }
+            scene.textures[0] = std::make_shared<const TextureImage>(encoded);
+            tracer.SetScene(scene, {imageMaterial});
+            const std::vector<float> plain =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            scene.textures[0] = std::make_shared<const TextureImage>(signedXy);
+            tracer.SetScene(scene, {imageMaterial});
+            const std::vector<float> reconstructed =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            double worstNormal = 0.0;
+            double largest = 0.0;
+            for (std::size_t i = 0; i < plain.size(); ++i) {
+                worstNormal = std::max(
+                    worstNormal, double(std::fabs(plain[i] - reconstructed[i])));
+                largest = std::max(largest, double(std::fabs(plain[i])));
+            }
+            std::printf("  signed normal texture: worst difference %.3g of %.3g\n",
+                        worstNormal, largest);
+            // One 8-bit step of the encoding, as a share of the brightest
+            // value, is what the two can differ by.
+            CHECK(worstNormal < 0.01 * std::max(largest, 1.0e-3) + 1.0e-4);
         }
 
         // --- A UDIM set is one image per tile, chosen per sample --------------

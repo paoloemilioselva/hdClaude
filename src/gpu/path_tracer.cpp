@@ -248,7 +248,7 @@ std::vector<BindingDescription> KernelBindings()
     bindings.push_back(storage(40, "denoiseGuides"));
     // Which slots of the texture array at 16 hold a top-down image
     // (TextureImage::topDown). Read only by code that samples that array.
-    bindings.push_back(storage(41, "hdclaude_texture_orientation"));
+    bindings.push_back(storage(41, "hdclaude_texture_flags"));
 
     return bindings;
 }
@@ -567,8 +567,13 @@ VulkanBuffer MakeStorage(VulkanAllocator& allocator, VkDeviceSize size,
     return VulkanBuffer(allocator, description);
 }
 
-/// Words in an orientation table: one bit for each slot of a texture array.
-constexpr std::uint32_t kTextureOrientationWords = (kTextureCapacity + 31) / 32;
+/// Words in one plane of a flags table: one bit for each slot of a texture
+/// array. A table holds two planes (PathTracer::TextureFlags).
+constexpr std::uint32_t kTextureFlagWords = (kTextureCapacity + 31) / 32;
+
+/// A pool slot's flags, and the plane each sets in a flags table.
+constexpr std::uint8_t kTextureTopDown = 1u;
+constexpr std::uint8_t kTextureSignedNormal = 2u;
 
 /// Column-major 4x4 product, `out = a * b`.
 void MultiplyMatrix4(const float a[16], const float b[16], float out[16])
@@ -880,8 +885,8 @@ PathTracer::PathTracer(const VulkanContext& context, VulkanAllocator& allocator,
     placeholder.texels = {255, 0, 255, 255};
     placeholder.debugName = "texture.placeholder";
     _placeholderTexture = UploadTexture(placeholder);
-    _noOrientation = TextureOrientation(nullptr, "texture.orientation.none");
-    _traversalOrientation = TextureOrientation(nullptr, "texture.orientation.traversal");
+    _noTextureFlags = TextureFlags(nullptr, "texture.flags.none");
+    _traversalTextureFlags = TextureFlags(nullptr, "texture.flags.traversal");
 
     BuildSpectralTables();
 
@@ -1005,6 +1010,7 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
         case TexelFormat::Bc2Srgb:      description.format = VK_FORMAT_BC2_SRGB_BLOCK; break;
         case TexelFormat::Bc3Unorm:     description.format = VK_FORMAT_BC3_UNORM_BLOCK; break;
         case TexelFormat::Bc3Srgb:      description.format = VK_FORMAT_BC3_SRGB_BLOCK; break;
+        case TexelFormat::Bc5Snorm:     description.format = VK_FORMAT_BC5_SNORM_BLOCK; break;
     }
     const std::uint32_t channels = TexelChannels(texture.format);
     if (channels == 1u) {
@@ -1092,7 +1098,7 @@ void PathTracer::UploadTextures(
     // buffer and its own synchronous submission.
     std::vector<VulkanImage> pool(textures.size());
     std::vector<std::uint64_t> poolBytes(textures.size(), 0);
-    std::vector<std::uint8_t> poolTopDown(textures.size(), 0);
+    std::vector<std::uint8_t> poolFlags(textures.size(), 0);
     // Slots the new scene no longer has are freed before anything new is
     // allocated, for the same reason a replaced slot is.
     if (_texturePool.size() > textures.size()) {
@@ -1111,7 +1117,7 @@ void PathTracer::UploadTextures(
     _texturesNotCompressed = 0;
     _texturesAuthoredCompressed = 0;
     _textureSlotBytes.resize(_texturePool.size(), 0);
-    _textureTopDown.resize(_texturePool.size(), 0);
+    _textureFlags.resize(_texturePool.size(), 0);
     _textureUnplaced.resize(textures.size());
 
     // What the pool may hold. A device allocation that cannot be met does not
@@ -1198,7 +1204,7 @@ void PathTracer::UploadTextures(
             if (pool[slot].Valid()) {
                 ++_texturesReused;
                 poolBytes[slot] = bytes;
-                poolTopDown[slot] = _textureTopDown[slot];
+                poolFlags[slot] = _textureFlags[slot];
                 held += poolBytes[slot];
             }
             continue;
@@ -1345,7 +1351,9 @@ void PathTracer::UploadTextures(
             }
             pool[slot] = UploadTexture(image);
             poolBytes[slot] = bytes;
-            poolTopDown[slot] = image.topDown ? 1u : 0u;
+            poolFlags[slot] =
+                static_cast<std::uint8_t>((image.topDown ? kTextureTopDown : 0u) |
+                                          (image.signedNormal ? kTextureSignedNormal : 0u));
             held += bytes;
             ++_texturesUploaded;
             _textureBytesUploaded += bytes;
@@ -1355,7 +1363,7 @@ void PathTracer::UploadTextures(
 
     _texturePool = std::move(pool);
     _textureSlotBytes = std::move(poolBytes);
-    _textureTopDown = std::move(poolTopDown);
+    _textureFlags = std::move(poolFlags);
     _uploadedTextures = textures;
     for (std::size_t slot = 0; slot < _texturePool.size(); ++slot) {
         if (!_texturePool[slot].Valid()) {
@@ -1409,16 +1417,23 @@ std::vector<VkDescriptorImageInfo> PathTracer::TextureBindings(
     return bindings;
 }
 
-VulkanBuffer PathTracer::TextureOrientation(
+VulkanBuffer PathTracer::TextureFlags(
     const std::vector<std::uint32_t>* slots, const char* name) const
 {
-    std::uint32_t words[kTextureOrientationWords] = {};
+    std::uint32_t words[2 * kTextureFlagWords] = {};
     if (slots != nullptr) {
         for (std::size_t i = 0; i < slots->size() && i < kTextureCapacity; ++i) {
             const std::uint32_t pool = (*slots)[i];
-            if (pool < _textureTopDown.size() && _textureTopDown[pool] != 0 &&
-                pool < _texturePool.size() && _texturePool[pool].Valid()) {
-                words[i / 32] |= 1u << (i % 32);
+            if (pool >= _textureFlags.size() || pool >= _texturePool.size() ||
+                !_texturePool[pool].Valid()) {
+                continue;
+            }
+            const std::uint32_t bit = 1u << (i % 32);
+            if (_textureFlags[pool] & kTextureTopDown) {
+                words[i / 32] |= bit;
+            }
+            if (_textureFlags[pool] & kTextureSignedNormal) {
+                words[kTextureFlagWords + i / 32] |= bit;
             }
         }
     }
@@ -1435,16 +1450,16 @@ VulkanBuffer PathTracer::TextureOrientation(
     return buffer;
 }
 
-const VulkanBuffer& PathTracer::TextureOrientationFor(int material) const
+const VulkanBuffer& PathTracer::TextureFlagsFor(int material) const
 {
     if (material == kTraversalTextures) {
-        return _traversalOrientation;
+        return _traversalTextureFlags;
     }
     if (material >= 0 &&
-        static_cast<std::size_t>(material) < _materialOrientation.size()) {
-        return _materialOrientation[static_cast<std::size_t>(material)];
+        static_cast<std::size_t>(material) < _materialTextureFlags.size()) {
+        return _materialTextureFlags[static_cast<std::size_t>(material)];
     }
-    return _noOrientation;
+    return _noTextureFlags;
 }
 
 const Scene& PathTracer::ApplyDisplacement(
@@ -1599,8 +1614,8 @@ const Scene& PathTracer::ApplyDisplacement(
         // holds image views that no longer exist.
         pass->second.SetTextures(
             TextureBindings(&material.displaceTextureSlots),
-            TextureOrientation(&material.displaceTextureSlots,
-                               "displace.textureOrientation"));
+            TextureFlags(&material.displaceTextureSlots,
+                               "displace.textureFlags"));
 
         const VertexFrames frames = ComputeVertexFrames(prototype);
         std::vector<float> displaced =
@@ -2441,16 +2456,16 @@ void PathTracer::SetScene(const Scene& publishedScene,
         }
     });
 
-    // The orientation tables, now that the pool and every material's slots
+    // The flags tables, now that the pool and every material's slots
     // are known. The sets written next read them.
-    _materialOrientation.clear();
-    _materialOrientation.reserve(_materialTextureSlots.size());
+    _materialTextureFlags.clear();
+    _materialTextureFlags.reserve(_materialTextureSlots.size());
     for (const std::vector<std::uint32_t>& slots : _materialTextureSlots) {
-        _materialOrientation.push_back(
-            TextureOrientation(&slots, "texture.orientation.material"));
+        _materialTextureFlags.push_back(
+            TextureFlags(&slots, "texture.flags.material"));
     }
-    _traversalOrientation =
-        TextureOrientation(&_traversalTextureSlots, "texture.orientation.traversal");
+    _traversalTextureFlags =
+        TextureFlags(&_traversalTextureSlots, "texture.flags.traversal");
 
     // A published scene replaces the shading pipelines, so every set that named
     // the old ones is stale.
@@ -2657,7 +2672,7 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 14, _instanceTable);
     pipeline.WriteBuffer(set, 15, _lightTable);
     pipeline.WriteSampledImageArray(set, 16, TextureBindingsFor(material));
-    pipeline.WriteBuffer(set, 41, TextureOrientationFor(material));
+    pipeline.WriteBuffer(set, 41, TextureFlagsFor(material));
 
     VkDescriptorImageInfo dome{};
     dome.sampler = _sampler;

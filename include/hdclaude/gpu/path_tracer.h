@@ -976,11 +976,13 @@ class PathTracer {
     std::vector<VkDescriptorImageInfo> TextureBindings(
         const std::vector<std::uint32_t>* slots) const;
 
-    /// The orientation table for the same slots: one bit a slot, set where
-    /// the pool image there is stored top row first (TextureImage::topDown),
-    /// which the image function reads upside down. Binding 41, beside the
-    /// image array at 16. A null table is all zeros.
-    VulkanBuffer TextureOrientation(const std::vector<std::uint32_t>* slots,
+    /// The flags table for the same slots, binding 41 beside the image array
+    /// at 16: two planes of one bit a slot. The first is set where the pool
+    /// image there is stored top row first (TextureImage::topDown), which the
+    /// image function reads upside down; the second where it holds a signed
+    /// normal's X and Y (TextureImage::signedNormal), whose Z the image
+    /// function reconstructs. A null table is all zeros.
+    VulkanBuffer TextureFlags(const std::vector<std::uint32_t>* slots,
                                     const char* name) const;
 
     /// Displace the prototypes whose material says where the surface is.
@@ -1000,8 +1002,8 @@ class PathTracer {
     /// negative index means a kernel that never samples, which gets
     /// placeholders throughout.
     std::vector<VkDescriptorImageInfo> TextureBindingsFor(int material) const;
-    /// The orientation table that goes with TextureBindingsFor(material).
-    const VulkanBuffer& TextureOrientationFor(int material) const;
+    /// The flags table that goes with TextureBindingsFor(material).
+    const VulkanBuffer& TextureFlagsFor(int material) const;
     void WriteDescriptors(VkDescriptorSet set, const ComputePipeline& pipeline,
                           const FrameSlot& slot, int material = -1);
 
@@ -1115,14 +1117,14 @@ class PathTracer {
     std::uint64_t _textureBytesDecoded = 0;
     /// The device bytes each slot of _texturePool holds.
     std::vector<std::uint64_t> _textureSlotBytes;
-    /// Whether each slot of _texturePool holds a top-down image.
-    std::vector<std::uint8_t> _textureTopDown;
-    /// Orientation tables (TextureOrientation): one per compiled material, one
+    /// Each slot of _texturePool's flags: kTextureTopDown, kTextureSignedNormal.
+    std::vector<std::uint8_t> _textureFlags;
+    /// Flags tables (TextureFlags): one per compiled material, one
     /// for the traversal kernels, and one of zeros for every kernel that
     /// samples nothing. Rebuilt with every published scene.
-    std::vector<VulkanBuffer> _materialOrientation;
-    VulkanBuffer _traversalOrientation;
-    VulkanBuffer _noOrientation;
+    std::vector<VulkanBuffer> _materialTextureFlags;
+    VulkanBuffer _traversalTextureFlags;
+    VulkanBuffer _noTextureFlags;
     /// Per slot, an image that was not uploaded and why: the bytes it needed
     /// when it did not fit, or zero when it could not be decoded. So a slot
     /// still holding that image is not decoded again only to be dropped.
