@@ -183,8 +183,12 @@ if(HDCLAUDE_ENABLE_MATERIALX)
   # Texture compression off: these compare renders against each other and
   # against baselines of the authored texels, and compression is lossy. The
   # shipped default is on; texture_quality.py tests both.
+  # The stand-in sun and sky for a stage with no lights, which several of these
+  # are and which their baselines were rendered under. The shipped default is
+  # facing-ratio shading; render_tests.cpp tests it.
   set(_usd_test_env "HDCLAUDE_IMAGE_DIFF=$<TARGET_FILE:hdClaudeImageDiff>"
-                    "HDCLAUDE_TEXTURE_COMPRESSION=0")
+                    "HDCLAUDE_TEXTURE_COMPRESSION=0"
+                    "HDCLAUDE_FALLBACK_LIGHTING=sunSky")
   if(NOT HDCLAUDE_HOUDINI_VERSION)
     list(APPEND _usd_test_env
          "HDCLAUDE_PLUGIN_DIR=${CMAKE_BINARY_DIR}/plugin/usd")

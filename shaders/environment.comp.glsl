@@ -108,8 +108,7 @@ void main()
         radiance = max(radiance, vec3(0.0));
 
         pathRadiance.values[path] +=
-            pathThroughput.values[path] *
-            hdclaude_upsample_emission(radiance, lambda);
+            pathThroughput.values[path] * hdclaude_film_emission(radiance, lambda);
         pathThroughput.values[path] = vec4(0.0);
         return;
     }
@@ -159,6 +158,18 @@ void main()
             }
             pathRadiance.values[path] += emission;
         }
+        pathThroughput.values[path] = vec4(0.0);
+        return;
+    }
+
+    // A facing-ratio frame's background, as colour (hdclaude_film_emission).
+    // Such a frame has no light, no dome and no sun, so nothing below adds to
+    // it, and only a camera ray gets here: every other path ended at a surface.
+    if (frame.facingRatio != 0u)
+    {
+        pathRadiance.values[path] +=
+            pathThroughput.values[path] *
+            hdclaude_film_emission(frame.environmentColor.rgb, lambda);
         pathThroughput.values[path] = vec4(0.0);
         return;
     }

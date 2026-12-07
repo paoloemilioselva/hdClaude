@@ -381,6 +381,9 @@ struct FrameBlock {
     /// Whether the film sums the denoiser's guides. See
     /// RenderSettings::accumulateDenoiseGuides.
     std::uint32_t denoiseGuides;
+    /// 1 when a scene with no lights is shaded by facing ratio. See
+    /// RenderSettings::fallbackLighting.
+    std::uint32_t facingRatio;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -3562,6 +3565,22 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.denoiseGuides =
         settings.accumulateDenoiseGuides && _denoiseGuidesPixels == paths ? 1u : 0u;
 
+    // A scene with no light of its own, shaded by facing ratio: the background
+    // takes the environment's place, which is what a ray that misses returns,
+    // and the stand-in sun is withheld (hdclaude_has_stand_in_sun). Fog is not
+    // walked: such a frame carries colour rather than a spectrum
+    // (hdclaude_film_emission), and a fog's extinction weighs the lanes apart.
+    if (settings.fallbackLighting == RenderSettings::FallbackLighting::FacingRatio &&
+        _lightCount == 0 && !_hasDomeLight) {
+        block.facingRatio = 1u;
+        block.fogVolumeCount = 0;
+        std::memcpy(block.environmentColor, settings.fallbackBackground,
+                    3 * sizeof(float));
+        for (float& channel : block.sunRadiance) {
+            channel = 0.0f;
+        }
+    }
+
     const std::uint32_t pathGroups = (paths + 63) / 64;
     const std::uint32_t pixelGroupsX = (width + 7) / 8;
     const std::uint32_t pixelGroupsY = (height + 7) / 8;
@@ -3683,14 +3702,14 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                         // remembered, because a medium can vary with anything
                         // its graph reads, and this costs one dispatch of a
                         // few thousand groups against a frame of tracing.
-                        if (_fogVolumeCount > 0) {
+                        if (block.fogVolumeCount > 0) {
                             vkCmdFillBuffer(command, slot.fogMajorants.Handle(), 0,
                                             VK_WHOLE_SIZE, 0);
                             Barrier(command);
                             ExtendPush majorantPush;
                             majorantPush.mode = 1;
                             const std::uint32_t invocations =
-                                _fogVolumeCount * kFogMajorantSamples;
+                                block.fogVolumeCount * kFogMajorantSamples;
                             _extend.Dispatch(command, extendSet,
                                              (invocations + 63) / 64, 1, 1,
                                              &majorantPush, sizeof(majorantPush));

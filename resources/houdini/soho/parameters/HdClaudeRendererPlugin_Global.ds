@@ -100,6 +100,54 @@
         disablewhen "{ exposure_control == block } { exposure_control == none }"
     }
     parm {
+        name    "fallbackLighting_control"
+        label   "Fallback lighting"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "fallbackLighting"
+        label   "Fallback lighting"
+        type    string
+        size    1
+        default { "facingRatio" }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "usdvaluetype" "string" }
+        menu {
+            "facingRatio" "facingRatio"
+            "sunSky" "sunSky"
+        }
+        disablewhen "{ fallbackLighting_control == block } { fallbackLighting_control == none }"
+    }
+    parm {
+        name    "fallbackBackground_control"
+        label   "Fallback background"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'float')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "fallbackBackground"
+        label   "Fallback background"
+        type    float
+        size    1
+        default { 0.18000000715255737 }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "usdvaluetype" "float" }
+        disablewhen "{ fallbackBackground_control == block } { fallbackBackground_control == none }"
+    }
+    parm {
         name    "environmentIntensity_control"
         label   "Environment intensity"
         type    string

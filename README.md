@@ -124,8 +124,20 @@ set HDCLAUDE_SAMPLES_PER_FRAME=32     :: samples per progressive update
 set HDCLAUDE_MAX_BOUNCES=8            :: path length
 set HDCLAUDE_SUBDIVISION_LEVEL=2      :: 0 to 10; default 0, the control cage
 set HDCLAUDE_EXPOSURE=0               :: stops, applied after the film resolves
+set HDCLAUDE_FALLBACK_LIGHTING=sunSky :: a stage with no lights; default facingRatio
+set HDCLAUDE_FALLBACK_BACKGROUND=0    :: its background grey; default 0.18
 set HDCLAUDE_DEVICE=5060              :: substring of the GPU to select
 ```
+
+A stage with no lights of its own (no UsdLux light, no dome) is not lit by
+default. Each surface shows its material's albedo times the cosine to the eye,
+plus its emission, against a grey background (`Fallback background`, 0.18).
+Colour is carried as RGB rather than as a spectrum, so the image is clean from
+the first sample. `Fallback lighting` set to `sunSky` lights such a stage with a
+stand-in sun and sky instead, scaled by `Environment intensity` and
+`Sun intensity`; the gallery and the USD tests render that way. Emissive
+geometry does not count as a light. A host's own default light does: usdview's
+default camera light is a light, so turn it off to see the fallback.
 
 `render_claude.bat` with no arguments prints the same list. Every name there is
 one the delegate reads; there is no setting documented that it ignores.

@@ -43,6 +43,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (samplesPerFrame)
                          (environmentIntensity)
                          (sunIntensity)
+                         (fallbackLighting)
+                         (fallbackBackground)
                          (upAxis)
                          (metersPerUnit)
                          (exposure)
@@ -111,6 +113,8 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->exposure, "HDCLAUDE_EXPOSURE"},
         {_tokens->environmentIntensity, "HDCLAUDE_ENVIRONMENT_INTENSITY"},
         {_tokens->sunIntensity, "HDCLAUDE_SUN_INTENSITY"},
+        {_tokens->fallbackLighting, "HDCLAUDE_FALLBACK_LIGHTING"},
+        {_tokens->fallbackBackground, "HDCLAUDE_FALLBACK_BACKGROUND"},
         {_tokens->lightGeometry, "HDCLAUDE_LIGHT_GEOMETRY"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
         {_tokens->hostInstanceData, "HDCLAUDE_HOST_INSTANCE_DATA"},
@@ -864,11 +868,31 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         {"Samples per frame", _tokens->samplesPerFrame,
          VtValue(TfGetenvInt("HDCLAUDE_SAMPLES_PER_FRAME", 4))},
 
-        // The stand-in sun and sky, until UsdLux lights are consumed. They are
-        // real render settings rather than hidden constants because without
-        // them an enclosed set -- which is what every studio-lit gallery scene
-        // is -- renders black with no way for a user to tell whether the
-        // geometry or the lighting is at fault.
+        // What a stage with no lights of its own -- no UsdLux light, no dome --
+        // renders with. Emissive geometry does not count as a light.
+        //
+        // Accepted: facingRatio, sunSky. `facingRatio`, the default, lights
+        // nothing: each surface shows its material's albedo times the cosine
+        // to the eye, plus its emission, against `Fallback background`. That
+        // reads as what it is -- an unlit stage -- where a stand-in sun and
+        // sky made every unlit asset look lit by something nobody authored.
+        // `sunSky` is that stand-in, and what the gallery and the USD tests
+        // render with. Anything else is `facingRatio`, so a typo previews
+        // rather than inventing light.
+        {"Fallback lighting", _tokens->fallbackLighting,
+         VtValue(std::string(TfGetenv("HDCLAUDE_FALLBACK_LIGHTING", "facingRatio")))},
+        // The background's grey level, in linear radiance, behind a stage
+        // shaded by facing ratio: 0.18, mid grey, by default, so a black
+        // object is still told from the background; 0 is black. Only camera
+        // rays see it: every other path ends at the surface it reaches.
+        {"Fallback background", _tokens->fallbackBackground,
+         VtValue(float(TfGetenvDouble("HDCLAUDE_FALLBACK_BACKGROUND", 0.18)))},
+
+        // The stand-in sun and sky, with `Fallback lighting` at sunSky. They
+        // are real render settings rather than hidden constants because
+        // without them an enclosed set -- which is what every studio-lit
+        // gallery scene is -- renders black with no way for a user to tell
+        // whether the geometry or the lighting is at fault.
         {"Environment intensity", _tokens->environmentIntensity,
          VtValue(float(TfGetenvDouble("HDCLAUDE_ENVIRONMENT_INTENSITY", 1.0)))},
         {"Sun intensity", _tokens->sunIntensity,

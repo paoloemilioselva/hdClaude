@@ -51,6 +51,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (samplesPerFrame)
                          (environmentIntensity)
                          (sunIntensity)
+                         (fallbackLighting)
+                         (fallbackBackground)
                          (upAxis)
                          (metersPerUnit)
                          (exposure)
@@ -1378,6 +1380,24 @@ void HdClaudeRenderPass::_Execute(
     for (int i = 0; i < 3; ++i) {
         settings.environmentColor[i] *= environmentIntensity;
         settings.sunRadiance[i] *= sunIntensity;
+    }
+
+    // What a stage with no lights renders with instead of the two above. The
+    // path tracer decides whether this stage is one, because it holds the
+    // published light count and dome; only "sunSky" chooses the stand-in, so a
+    // misspelling previews rather than lighting the stage with a sun.
+    settings.fallbackLighting =
+        _renderDelegate->GetRenderSetting<std::string>(
+            _tokens->fallbackLighting, std::string("facingRatio")) == "sunSky"
+            ? hdclaude::RenderSettings::FallbackLighting::SunSky
+            : hdclaude::RenderSettings::FallbackLighting::FacingRatio;
+    {
+        const float background = std::max(
+            0.0f, _renderDelegate->GetRenderSetting<float>(
+                      _tokens->fallbackBackground, 0.18f));
+        for (float& channel : settings.fallbackBackground) {
+            channel = background;
+        }
     }
     settings.firstSample = _samplesCompleted;
     settings.samplesPerPixel =

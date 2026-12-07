@@ -72,8 +72,14 @@ IF "%~1"=="" (
   ECHO                                  cubic curve segment. Multiplies the
   ECHO                                  swept triangle count by its own value
   ECHO   HDCLAUDE_EXPOSURE              default 0     stops, applied after resolve
-  ECHO   HDCLAUDE_ENVIRONMENT_INTENSITY default 1     stand-in sky, unlit stages
-  ECHO   HDCLAUDE_SUN_INTENSITY         default 1     stand-in sun, unlit stages
+  ECHO   HDCLAUDE_FALLBACK_LIGHTING     facingRatio ^(default^) or sunSky, for a
+  ECHO                                  stage with no lights. facingRatio shows
+  ECHO                                  albedo times N.V, unlit; sunSky lights it
+  ECHO                                  with the stand-in sun and sky
+  ECHO   HDCLAUDE_FALLBACK_BACKGROUND   default 0.18  grey behind a facingRatio
+  ECHO                                  stage; 0 is black
+  ECHO   HDCLAUDE_ENVIRONMENT_INTENSITY default 1     stand-in sky, sunSky only
+  ECHO   HDCLAUDE_SUN_INTENSITY         default 1     stand-in sun, sunSky only
   ECHO   HDCLAUDE_UP_AXIS               Y ^(default^) or Z, the stage's up axis,
   ECHO                                  which Hydra does not pass: it aims the
   ECHO                                  stand-in sun. A dome authored in lux

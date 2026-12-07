@@ -146,6 +146,28 @@ struct RenderSettings {
     float sunAngularRadius = 0.02f;
     float sunRadiance[3] = {3.0f, 2.9f, 2.7f};
 
+    /// What a scene with no lights of its own -- no `UsdLux` light and no dome
+    /// -- is rendered with. Emissive geometry is not a light here, as it is not
+    /// for the stand-in sun.
+    ///
+    /// `SunSky` lights it with the stand-in sun and `environmentColor`, and
+    /// traces it as any other scene. `FacingRatio` lights nothing: each surface
+    /// a ray reaches shows its material's albedo (the diffuse and specular
+    /// reconstruction guides, so a metal or a glass reads by its tint) times
+    /// |N.V|, plus its emission, and the path ends there. Rays that miss see
+    /// `fallbackBackground`, which then replaces the environment and lights
+    /// nothing either. A preview, not a lighting model: no shadows, no bounces,
+    /// and fog volumes are not drawn. Colour is carried as RGB rather than as
+    /// a spectrum, so every sample is the exact colour and only edges need
+    /// more than one.
+    ///
+    /// `SunSky` here, so a direct user of `PathTracer` -- the test suite --
+    /// keeps the lighting it was written against. The Hydra delegate defaults
+    /// to `FacingRatio`.
+    enum class FallbackLighting : std::uint8_t { SunSky, FacingRatio };
+    FallbackLighting fallbackLighting = FallbackLighting::SunSky;
+    float fallbackBackground[3] = {0.18f, 0.18f, 0.18f};
+
     /// Whether this frame is handed to a reconstruction backend, and how hard
     /// that backend is asked to work.
     ///

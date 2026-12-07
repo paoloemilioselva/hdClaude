@@ -182,7 +182,11 @@ void main()
     // Done before the emission and next-event blocks rather than at the scatter,
     // because the closure below is about to be evaluated at the hero index and
     // everything it returns is that wavelength's alone.
-    if (shadeParams.dispersionAbbe > 0.0 && pathHeroOnly.values[path] == 0u)
+    //
+    // Not in a facing-ratio frame, whose paths end at this surface: there is no
+    // direction to carry, and collapsing would only make its colour noisy.
+    if (frame.facingRatio == 0u && shadeParams.dispersionAbbe > 0.0 &&
+        pathHeroOnly.values[path] == 0u)
     {
         throughput.x *= float(HDCLAUDE_SPECTRAL_LANES);
         throughput.y = 0.0;
@@ -246,6 +250,46 @@ void main()
         guideSpecularRay.values[2u * pixel] =
             vec4(hdclaude_offset_ray(point.position, side), 1.0);
         guideSpecularRay.values[2u * pixel + 1u] = vec4(reflected, 65504.0);
+    }
+
+    // --- Facing ratio: a scene with no lights --------------------------------
+    //
+    // Nothing lights the surface, so it shows what it is instead: its albedo,
+    // darkened by how obliquely it is seen, plus whatever it emits. The albedo
+    // is the reconstruction guides' -- the diffuse and specular reflectance for
+    // this view, which every closure publishes -- so a metal reads by its
+    // colour and a clear dielectric by its transmission tint, where a diffuse
+    // colour alone would leave both black. The normal is the closures' own, so
+    // a normal map still shows. Carried as RGB, not as a spectrum, so every
+    // sample is the exact colour (hdclaude_film_emission). The path ends here:
+    // no shadow ray, no scattered ray.
+    if (frame.facingRatio != 0u)
+    {
+        hdclaude_sample_u = vec3(0.5);
+        ClosureData albedoData = ClosureData(CLOSURE_TYPE_PT_SAMPLE, vec3(0.0), V,
+                                             point.shadingNormal, point.position,
+                                             1.0);
+        hdclaude_set_spectral_value(hdclaude_spectral_reference);
+        hdclaude_material_shade(albedoData);
+        hdclaude_set_spectral_value(vec3(1.0));
+        vec3 albedo =
+            max(hdclaude_bsdf.guideDiffuse + hdclaude_bsdf.guideSpecular, vec3(0.0));
+        vec3 normal = hdclaude_bsdf.guideNormal;
+        normal = dot(normal, normal) > 1.0e-12 ? normalize(normal)
+                                               : point.shadingNormal;
+        float facing = abs(dot(normal, V));
+
+        ClosureData glowData = ClosureData(CLOSURE_TYPE_EMISSION, vec3(0.0), V,
+                                           point.shadingNormal, point.position,
+                                           1.0);
+        hdclaude_material_shade(glowData);
+
+        pathRadiance.values[path] +=
+            throughput *
+            hdclaude_film_emission(albedo * facing + hdclaude_emission, lambda);
+        pathThroughput.values[path] = vec4(0.0);
+        pathRng.values[path] = rng;
+        return;
     }
 
     // --- Emission -----------------------------------------------------------

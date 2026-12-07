@@ -712,8 +712,8 @@ void main()
                 // already writes the film directly for the same reason -- one
                 // invocation owns this path, so no atomic is involved.
                 pathRadiance.values[path] +=
-                    throughput * hdclaude_upsample_emission(max(emitted, vec3(0.0)),
-                                                            lambda);
+                    throughput * hdclaude_film_emission(max(emitted, vec3(0.0)),
+                                                        lambda);
                 throughput = vec4(0.0);
                 hitGeometry = false;
                 light = -1;

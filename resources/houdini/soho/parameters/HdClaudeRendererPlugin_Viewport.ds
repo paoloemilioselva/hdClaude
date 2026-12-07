@@ -52,6 +52,30 @@
         parmtag { "usdvaluetype" "float" }
     }
     parm {
+        name    "fallbackLighting"
+        label   "Fallback lighting"
+        type    string
+        size    1
+        default { "facingRatio" }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+        menu {
+            "facingRatio" "facingRatio"
+            "sunSky" "sunSky"
+        }
+    }
+    parm {
+        name    "fallbackBackground"
+        label   "Fallback background"
+        type    float
+        size    1
+        default { 0.18000000715255737 }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+    parm {
         name    "environmentIntensity"
         label   "Environment intensity"
         type    float

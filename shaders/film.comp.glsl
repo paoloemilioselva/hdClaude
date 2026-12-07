@@ -50,6 +50,13 @@ void main()
         -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
         0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
 
+    // A facing-ratio frame carries colour rather than a spectrum, so there is
+    // nothing to integrate (hdclaude_film_emission).
+    if (frame.facingRatio != 0u)
+    {
+        rgb = radiance.rgb;
+    }
+
     // No atomic: one path per pixel, so this invocation owns the entry. See the
     // note on the film buffer in path_state.glsl.
     accumulation.values[pixel] += vec4(rgb, 1.0);

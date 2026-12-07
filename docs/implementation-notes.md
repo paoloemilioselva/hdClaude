@@ -9063,3 +9063,49 @@ stats view showed it, so nothing on screen explained the colour.
 **Not done.** A texture that does not fit even compressed still shows the
 placeholder. The next step for small GPUs would be to upload such a texture at
 a lower resolution and report that, rather than leave it out.
+
+## 2026-12-06 -- A stage with no lights is shaded by facing ratio
+
+**What changed.** A stage with no UsdLux light and no dome used to be lit by a
+stand-in sun and sky. That is no longer the default. It now shows each
+surface's albedo times |N.V|, plus its emission, against a grey background,
+and nothing is traced beyond the first surface. Two settings control it:
+
+- `Fallback lighting` (`HDCLAUDE_FALLBACK_LIGHTING`), `facingRatio` by default
+  or `sunSky`. Any value other than `sunSky` is taken as `facingRatio`, so a
+  typo gives the preview rather than a sun.
+- `Fallback background` (`HDCLAUDE_FALLBACK_BACKGROUND`), a linear grey level,
+  0.18 by default. A float rather than a colour, because usdview's settings
+  list has no colour type and drops a setting it cannot show.
+
+**How.** `RenderSettings::fallbackLighting` reaches the GPU as
+`FrameBlock::facingRatio`. The path tracer sets that flag only when it holds no
+lights and no dome, which is the same test that gates the stand-in sun. In such
+a frame:
+
+- The shade kernel evaluates the closures' guide albedo and normal, adds the
+  result and the emission, and ends the path.
+- The background takes the environment's place.
+- The stand-in sun is withheld.
+
+The albedo is the diffuse plus the specular reconstruction guide, so a metal
+shows its colour and glass shows its transmission tint.
+
+**RGB, not a spectrum.** A first version upsampled the colour to the path's
+four hero wavelengths. That is right on average but grainy at 32 samples, and a
+preview should be clean from its first sample. In a facing-ratio frame the path
+radiance holds RGB (`hdclaude_film_emission`) and the film reads it as is.
+That is exact because nothing in such a frame weighs the lanes apart. The
+dispersion collapse is skipped there, and fog volumes are not walked, since
+their extinction is spectral.
+
+**Defaults.** The core `RenderSettings` default stays `SunSky`, so the
+`PathTracer` tests keep the lighting they were written against. The Hydra
+delegate defaults to `facingRatio`. The USD tests (`tests/CMakeLists.txt`) and
+`render_gallery.ps1` set `sunSky`, because their baselines are lit renders of
+lightless stages. `render_tests.cpp` checks the new mode: albedo exactly,
+background, a red surface stays red, and one light turns it off.
+
+**Not done.** A host's default light counts as a light, because it arrives as
+an ordinary light sprim. usdview's default camera light and usdrecord without
+`--disableCameraLight` therefore still get a lit render.

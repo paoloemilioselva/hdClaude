@@ -44,7 +44,8 @@ PLUGIN = "HdClaudeRendererPlugin"
 # Folder, in display order, and the settings in it.
 FOLDERS = [
     ("Sampling", ["samplesPerPixel", "samplesPerFrame", "maxBounces"]),
-    ("Lighting", ["exposure", "environmentIntensity", "sunIntensity", "upAxis",
+    ("Lighting", ["exposure", "fallbackLighting", "fallbackBackground",
+                  "environmentIntensity", "sunIntensity", "upAxis",
                   "metersPerUnit", "lightGeometry"]),
     ("Geometry", ["subdivisionLevel", "adaptiveSubdivision", "perFaceSubdivision",
                   "subdivisionEdgePixels", "subdivisionOffScreenLevel",
@@ -77,6 +78,7 @@ VIEWPORT_FOLDERS = {"Sampling", "Lighting", "Geometry", "Textures",
 # The values a string setting accepts, as the delegate parses them.
 MENUS = {
     "upAxis": ["Y", "Z"],
+    "fallbackLighting": ["facingRatio", "sunSky"],
     "depthStyle": ["opengl", "linear"],
     "curveGeometry": ["implicit", "swept"],
     "textureQuality": ["high", "medium", "low"],

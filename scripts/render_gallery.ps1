@@ -384,6 +384,10 @@ if (!$env:HDCLAUDE_LIGHT_GEOMETRY) { $env:HDCLAUDE_LIGHT_GEOMETRY = '1' }
 # in src/hydra/render_delegate.cpp).
 if (!$env:HDCLAUDE_TEXTURE_COMPRESSION) { $env:HDCLAUDE_TEXTURE_COMPRESSION = '0' }
 if (!$env:HDCLAUDE_GALLERY_EXPOSURE) { $env:HDCLAUDE_GALLERY_EXPOSURE = '0' }
+# The stand-in sun and sky, against a renderer that ships facing-ratio shading
+# for a stage with no lights. Several gallery scenes author none -- the shader
+# balls, Sponza, the Kitchen -- and record how they render lit.
+if (!$env:HDCLAUDE_FALLBACK_LIGHTING) { $env:HDCLAUDE_FALLBACK_LIGHTING = 'sunSky' }
 
 foreach ($item in $selected) {
     $env:HDCLAUDE_SUBDIVISION_LEVEL = [string]$item.Subdivision

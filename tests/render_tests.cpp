@@ -1394,6 +1394,75 @@ int main()
             CHECK_NEAR(centre.r / centre.g, 1.0, 0.25);
         }
 
+        // --- No lights: facing ratio -------------------------------------------
+        //
+        // A scene with no light and no dome, shaded by facing ratio rather than
+        // lit by the stand-in sun and sky. The quad faces the camera head on,
+        // so its centre is its albedo. Not exactly in any one sample: the path
+        // ends at the surface, but it carries four random wavelengths, so a
+        // pixel's colour converges as any other does. The background is the
+        // colour asked for, and a red quad stays red, which a grey of the
+        // albedo's luminance would not.
+        //
+        // Then the same scene with one light in it, which takes the fallback
+        // away: the background is the black environment again, not the grey.
+        {
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 0, true});
+            tracer.SetScene(scene, materials);
+
+            RenderSettings unlit = settings;
+            unlit.fallbackLighting = RenderSettings::FallbackLighting::FacingRatio;
+            unlit.samplesPerPixel = 64;
+            for (int i = 0; i < 3; ++i) {
+                unlit.environmentColor[i] = 0.0f;
+                unlit.fallbackBackground[i] = 0.05f;
+            }
+
+            const std::vector<float> image =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), unlit);
+            SavePpm(image, "facing-ratio-quad");
+            const Pixel centre = Window(image, 0.5f, 0.5f, 8);
+            const Pixel corner = Window(image, 0.04f, 0.04f, 3);
+            std::printf("  facing ratio: quad %.4f %.4f %.4f, background %.4f "
+                        "(expected 0.80, 0.05)\n",
+                        centre.r, centre.g, centre.b, corner.g);
+            CHECK_NEAR(centre.r, 0.8, 0.02);
+            CHECK_NEAR(centre.g, 0.8, 0.02);
+            CHECK_NEAR(centre.b, 0.8, 0.02);
+            CHECK_NEAR(corner.r, 0.05, 0.004);
+            CHECK_NEAR(corner.g, 0.05, 0.004);
+            CHECK_NEAR(corner.b, 0.05, 0.004);
+
+            scene.instances[0].material = 1;
+            tracer.SetScene(scene, materials);
+            const Pixel red =
+                Window(tracer.Render(kWidth, kHeight, LookDownZ(4.0f), unlit),
+                       0.5f, 0.5f, 8);
+            std::printf("  facing ratio, red: %.4f %.4f %.4f (expected 0.80 "
+                        "0.10 0.10)\n",
+                        red.r, red.g, red.b);
+            CHECK_NEAR(red.r, 0.8, 0.03);
+            CHECK_NEAR(red.g, 0.1, 0.03);
+            CHECK_NEAR(red.b, 0.1, 0.03);
+
+            Light rect;
+            rect.type = static_cast<std::uint32_t>(LightType::Rect);
+            rect.position[2] = 2.0f;
+            rect.direction[2] = -1.0f;
+            rect.uAxis[0] = 0.5f;
+            rect.vAxis[1] = 0.5f;
+            rect.area = 1.0f;
+            rect.radiance[0] = rect.radiance[1] = rect.radiance[2] = 1.0f;
+            scene.lights.push_back(rect);
+            tracer.SetScene(scene, materials);
+            const Pixel lit = At(
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), unlit), 0.02f, 0.02f);
+            std::printf("  with a light, background %.4f (expected 0)\n", lit.g);
+            CHECK(lit.g < 0.005f);
+        }
+
         // --- The instance array reads the same from either memory ------------
         //
         // Scene::hostInstanceData moves the top-level instance array to system

@@ -116,6 +116,11 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // `denoiseGuides`. Zero unless a denoiser asked, which is what leaves that
     // buffer a placeholder in every other render.
     uint  denoiseGuides;
+    // 1 when a scene with no lights of its own is shaded by facing ratio
+    // rather than lit by the stand-in sun and sky. The shade kernel then ends
+    // every path at the surface it reaches, and `environmentColor` holds the
+    // background. See RenderSettings::fallbackLighting.
+    uint  facingRatio;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;
@@ -1534,6 +1539,22 @@ vec4 hdclaude_upsample_emission(vec3 rgb, vec4 lambda)
     return hdclaude_upsample_emission(rgb, lambda, 0.0, 1.0);
 }
 
+/// An emission as a path's radiance holds it: the four lanes' spectral
+/// estimate, or, in a facing-ratio frame, the colour itself in `rgb` -- which
+/// the film then reads as colour (film.comp.glsl).
+///
+/// A facing-ratio frame is a preview of colours, and upsampling them to four
+/// random wavelengths and back is exact only on average: each sample would be
+/// the right colour plus chromatic noise, and the image would converge to what
+/// it could have shown from the first sample. Every path's throughput is the
+/// same on all four lanes in such a frame -- nothing that weighs lanes apart,
+/// dispersion or fog, runs in one -- so it scales this as it scales a spectrum.
+vec4 hdclaude_film_emission(vec3 rgb, vec4 lambda)
+{
+    return frame.facingRatio != 0u ? vec4(rgb, 0.0)
+                                   : hdclaude_upsample_emission(rgb, lambda);
+}
+
 /// How many emitters next-event estimation chooses between.
 ///
 /// The analytic lights plus the environment, which is sampled as one more
@@ -1551,7 +1572,8 @@ vec4 hdclaude_upsample_emission(vec3 rgb, vec4 lambda)
 /// nobody asked for.
 bool hdclaude_has_stand_in_sun()
 {
-    return frame.lightCount == 0u && frame.hasDomeLight == 0u;
+    return frame.lightCount == 0u && frame.hasDomeLight == 0u &&
+           frame.facingRatio == 0u;
 }
 
 uint hdclaude_emitter_count()
