@@ -15,6 +15,7 @@ add_library(hdClaude MODULE
     camera.cpp
     cull_volume.cpp
     dds_image.cpp
+    exr_image.cpp
     instancer.cpp
     light.cpp
     implicit_surface_scene_index_plugin.cpp
@@ -70,6 +71,14 @@ target_link_libraries(hdClaude
 )
 
 target_compile_definitions(hdClaude PRIVATE HDCLAUDE_EXPORTS)
+
+# OpenEXR, when the OpenUSD or Houdini found has it (cmake/OpenUSD.cmake,
+# cmake/HoudiniUSD.cmake): an OpenEXR file under an extension no image plugin
+# claims is then read rather than reported (exr_image.h).
+if(TARGET hdClaudeOpenEXRCore)
+  target_link_libraries(hdClaude PRIVATE hdClaudeOpenEXRCore)
+  target_compile_definitions(hdClaude PRIVATE HDCLAUDE_HAS_OPENEXR)
+endif()
 
 # OpenUSD's headers are not warning-clean at /W4, and hdClaude's own warnings
 # are the ones worth reading. This narrows the noise without lowering the bar

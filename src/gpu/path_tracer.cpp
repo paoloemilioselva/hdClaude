@@ -129,6 +129,13 @@ bool CompressTexture(const TextureImage& image, TextureImage* compressed,
     compressed->format = format;
     compressed->debugName = image.debugName;
     compressed->alphaRead = image.alphaRead;
+    // How the texels are to be read survives their encoding: the blocks keep
+    // the rows in the order they were given. Dropping `topDown` here sampled
+    // every top-row-first image hdClaude compressed itself upside down -- a
+    // DDS decoded on the host, an OpenEXR read directly -- which showed as
+    // Stirling's licence plate reading its blank half.
+    compressed->topDown = image.topDown;
+    compressed->signedNormal = image.signedNormal;
     compressed->texels = EncodeBlocks(encoding, source, image.width, image.height);
     return compressed->Valid();
 }

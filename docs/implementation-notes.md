@@ -9382,3 +9382,47 @@ definition does not link on Windows; the subclass defines an empty one.
 the ACEScg matrix, to four digits), the same prim inactive (Rec.709), an active
 prim asking for `srgb_rec709_scene` (reported, Rec.709), and the environment
 variable alone (ACEScg).
+
+## 2026-12-08 -- OpenEXR under RenderMan's extension, and compressed top-down images
+
+**Reading `.tex` by content.** Hio picks an image reader by extension and no
+plugin claims `.tex`, so every RenderMan texture rendered as the placeholder,
+including the 26 of Stirling's Offline variant, which are plain tiled,
+MIP-mapped half-float OpenEXR. When Hio cannot open a file and its first four
+bytes are OpenEXR's magic number, `exr_image.cpp` decodes it with OpenEXRCore
+(3.1.11 inside every OpenUSD here, 3.4.3 inside Houdini 22, both linked from
+the install, so nothing is vendored), reading through Ar a chunk at a time so a
+texture inside a `.usdz` works. Only the full-resolution level is decoded;
+texture quality makes its own reductions. Rows stay top first and the image is
+flagged `topDown`, as a DDS file's are. A build configured without OpenEXR
+reports such a file instead.
+
+Two things went wrong on the way, both visible in Stirling. A tiled chunk's
+`start_x` and `start_y` are the tile's *index*, not its position in pixels, so
+the first version stacked every tile into the top-left corner: the decoded
+means came out at a hundredth of the averages OpenImageIO records in the files'
+headers. With tiles placed at index times tile size they match (`scratches`
+0.0336 against 0.0336). Then the licence plate read its blank half. With
+texture compression off it was right, which led to `CompressTexture`: it copied
+an image's size, format and name into the compressed image, but not `topDown`
+or `signedNormal`. So every top-row-first image hdClaude compressed itself
+rendered upside down. That had been true of a DDS file decoded on the host
+since 2026-12-06, and nothing in the gallery uses one. Both flags are carried
+now, and the render test's top-down texture is also rendered compressed.
+
+**The file's own colour space.** OpenImageIO records the colour space it wrote
+in a `colorInteropID` attribute. Where a colour image's material reads the file
+as another space, it is reported once per file and space, and the material is
+what is shaded. Data images are not compared, since MaterialX reads them
+without conversion whatever the file says. The check runs where texture paths
+are bound to a compiled program. Before that, a request's path is the program's
+`hdclaude:texture:N:` placeholder, which is why it first never fired. Stirling
+needs no report: its Offline colour textures say `lin_rec709_scene`, as their
+materials do. Its RenderMan variant's colour textures appear to be ACEScg
+while their materials declare `lin_rec709`, but they carry no
+`colorInteropID`, so that cannot be detected from the file.
+
+`usd_exr_textures` writes uncompressed OpenEXR by hand (a tiled file with a
+`colorInteropID` its material contradicts, and a scanline one), renders each
+with compression off and on, and checks a `.tex` that is not OpenEXR is
+reported.

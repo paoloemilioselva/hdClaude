@@ -127,6 +127,22 @@ foreach(_library ${_pxr_libraries})
   endif()
 endforeach()
 
+# --- OpenEXR ------------------------------------------------------------------
+# For an OpenEXR file under an extension no image plugin claims -- a RenderMan
+# `.tex` (src/hydra/exr_image.h). Houdini ships OpenEXRCore under its own name.
+find_library(HDCLAUDE_HOUDINI_OpenEXRCore
+    NAMES OpenEXRCore_sidefx PATHS "${_libdir}" NO_DEFAULT_PATH)
+if(HDCLAUDE_HOUDINI_OpenEXRCore AND
+   EXISTS "${_hfs}/toolkit/include/OpenEXR/openexr.h")
+  add_library(hdClaudeOpenEXRCore INTERFACE IMPORTED GLOBAL)
+  # OpenEXR's config header includes Imath's by its bare name.
+  target_include_directories(hdClaudeOpenEXRCore SYSTEM INTERFACE
+      "${_hfs}/toolkit/include/OpenEXR"
+      "${_hfs}/toolkit/include/Imath")
+  target_link_libraries(hdClaudeOpenEXRCore INTERFACE
+      "${HDCLAUDE_HOUDINI_OpenEXRCore}")
+endif()
+
 # --- MaterialX -----------------------------------------------------------------
 if(HDCLAUDE_ENABLE_MATERIALX)
   foreach(_library MaterialXCore MaterialXFormat MaterialXGenShader MaterialXGenGlsl)

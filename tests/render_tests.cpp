@@ -4342,6 +4342,28 @@ int main()
             std::printf("  top-down texture: worst difference %.3g\n", worst);
             CHECK(worst < 1.0e-3);
 
+            // And block-compressed by hdClaude itself, as an image it decoded
+            // top row first is -- a DDS decoded on the host, an OpenEXR read
+            // directly. The blocks keep the rows as given, so the flag that
+            // says how to read them has to survive the encoding; it did not,
+            // and such an image rendered upside down. The encoding is lossy,
+            // so the claim is the orientation: every corner keeps its colour.
+            tracer.SetTextureCompression(true);
+            tracer.SetScene(scene, {imageMaterial});
+            const std::vector<float> compressedTopDown =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            tracer.SetTextureCompression(false);
+            const Pixel cBottomLeft = Window(compressedTopDown, 0.375f, 0.375f, 8);
+            const Pixel cBottomRight = Window(compressedTopDown, 0.625f, 0.375f, 8);
+            const Pixel cTopLeft = Window(compressedTopDown, 0.375f, 0.625f, 8);
+            std::printf("  compressed top-down texture: bl %.2f %.2f %.2f, "
+                        "tl %.2f %.2f %.2f\n",
+                        cBottomLeft.r, cBottomLeft.g, cBottomLeft.b, cTopLeft.r,
+                        cTopLeft.g, cTopLeft.b);
+            CHECK(cBottomLeft.r > cBottomLeft.g && cBottomLeft.r > cBottomLeft.b);
+            CHECK(cBottomRight.g > cBottomRight.r && cBottomRight.g > cBottomRight.b);
+            CHECK(cTopLeft.b > cTopLeft.r && cTopLeft.b > cTopLeft.g);
+
             // A signed normal's X and Y in BC5 SNORM blocks, as a DDS file's
             // BC5S arrives (TextureImage::signedNormal): read as the normal
             // map it stands for, Z reconstructed and encoded 0 to 1. So it

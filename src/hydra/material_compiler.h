@@ -62,6 +62,11 @@ class HdClaudeMaterialCompiler {
         /// or `vector4` image, or a multi-output one -- `UsdUVTexture` -- whose
         /// `a` or `rgba` output is connected. True when it cannot be told.
         bool readsAlpha = true;
+        /// The colour space a colour image's material reads the file as, by
+        /// MaterialX's name (`lin_rec709` when it declares nothing); empty
+        /// for a data image, which is read without conversion. Compared with
+        /// what an OpenEXR file says of itself once the path is bound.
+        std::string readAs;
     };
 
     /// A measured reflectance a material's colour input carries, once it has

@@ -416,6 +416,11 @@ struct ImageColorSpaceDecision {
 /// returns colour when `colour` is true.
 ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool colour);
 
+/// A declared colour space under MaterialX's name: OpenUSD's Color Interop
+/// Forum names translated (`lin_ap1_scene` is `acescg`), `raw` for data
+/// (`data`, `identity`), empty for `unknown`, anything else as it is.
+std::string MaterialXColorSpaceName(const std::string& name);
+
 /// The attribute an image's `file` input keeps its authored colour space in,
 /// once `PrepareColorManagement` has rewritten `colorspace` for MaterialX.
 inline constexpr const char* kAuthoredColorSpaceAttribute = "hdclaude_authoredcolorspace";

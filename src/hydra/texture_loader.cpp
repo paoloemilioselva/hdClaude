@@ -1,5 +1,7 @@
 #include "texture_loader.h"
 
+#include "exr_image.h"
+
 #include "dds_image.h"
 #include "trace.h"
 
@@ -469,13 +471,35 @@ bool HdClaudeLoadTexture(const std::string& assetPath,
         }
     } else {
         HioImageSharedPtr image = HioImage::OpenForReading(resolved);
-        if (!image) {
-            if (error) {
-                *error = "no image plugin opened '" + resolved + "'";
+        if (image) {
+            if (!Widen(image, out, error, colorSpace)) {
+                return false;
             }
-            return false;
-        }
-        if (!Widen(image, out, error, colorSpace)) {
+        } else if (HdClaudeIsExrAsset(resolved)) {
+            // Hio chooses a reader by extension, and none claims this one --
+            // a RenderMan `.tex` is the usual case -- but the content is
+            // OpenEXR, which is read here instead (exr_image.h). Linear, as
+            // every float image is; the colour space the material declares
+            // is applied in the generated code.
+            if (!HdClaudeDecodeExr(resolved, out, error)) {
+                return false;
+            }
+            HdClaudeTrace("texture %s: OpenEXR under an extension Hio does not "
+                          "claim, read directly (%ux%u)",
+                          assetPath.c_str(), out->width, out->height);
+        } else {
+            if (error) {
+                const std::string extension = ArGetResolver().GetExtension(resolved);
+                *error = "no image plugin opened '" + resolved + "'";
+                if (!extension.empty()) {
+                    *error += ": no plugin reads ." + extension +
+                              " files, and this one is not OpenEXR";
+                    if (extension == "tex") {
+                        *error += " (RenderMan's native texture format, which "
+                                  "only RenderMan reads)";
+                    }
+                }
+            }
             return false;
         }
     }

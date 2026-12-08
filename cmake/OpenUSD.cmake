@@ -109,6 +109,25 @@ if(PXR_VERSION EQUAL 2608)
   endif()
 endif()
 
+# OpenEXR's C library, for an OpenEXR file under an extension no image
+# plugin claims -- a RenderMan `.tex` (src/hydra/exr_image.h). Every OpenUSD
+# built with OpenImageIO ships it beside its own libraries; a build without it
+# reports such files instead of reading them.
+if(EXISTS "${HDCLAUDE_OPENUSD_ROOT}/lib/cmake/Imath")
+  set(Imath_DIR "${HDCLAUDE_OPENUSD_ROOT}/lib/cmake/Imath" CACHE PATH "" FORCE)
+endif()
+find_package(OpenEXR CONFIG QUIET
+    PATHS "${HDCLAUDE_OPENUSD_ROOT}"
+    NO_DEFAULT_PATH)
+if(TARGET OpenEXR::OpenEXRCore)
+  add_library(hdClaudeOpenEXRCore INTERFACE IMPORTED GLOBAL)
+  target_link_libraries(hdClaudeOpenEXRCore INTERFACE OpenEXR::OpenEXRCore)
+  message(STATUS "hdClaude: OpenEXR ${OpenEXR_VERSION} at ${HDCLAUDE_OPENUSD_ROOT}")
+else()
+  message(STATUS "hdClaude: no OpenEXR beside OpenUSD; a RenderMan .tex "
+                 "is reported rather than read")
+endif()
+
 if(HDCLAUDE_ENABLE_MATERIALX)
   find_package(MaterialX CONFIG REQUIRED
       PATHS "${MaterialX_DIR}"

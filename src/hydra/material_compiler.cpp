@@ -3,6 +3,7 @@
 #include "hdclaude/core/environment.h"
 #include "hdclaude/core/hash.h"
 
+#include "exr_image.h"
 #include "stage_stats.h"
 #include "trace.h"
 
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <fstream>
@@ -252,6 +254,9 @@ std::string BindTextureFiles(const std::string& text,
     return bound;
 }
 
+void ReportFileColorSpaceMismatch(const std::string& assetPath,
+                                  const std::string& readAs);
+
 /// A compiled program given one material's files.
 HdClaudeMaterialCompiler::Result BindTextureFiles(
     HdClaudeMaterialCompiler::Result result, const std::vector<std::string>& files)
@@ -262,6 +267,9 @@ HdClaudeMaterialCompiler::Result BindTextureFiles(
     for (auto* requests : {&result.texturePaths, &result.displacementTexturePaths}) {
         for (HdClaudeMaterialCompiler::TextureRequest& request : *requests) {
             request.path = BindTextureFiles(request.path, files, /*xml=*/false);
+            // Against the file the loader will read, now that the path is the
+            // real one rather than the program's placeholder.
+            ReportFileColorSpaceMismatch(request.path, request.readAs);
         }
     }
     result.material.cutoutOpacity =
@@ -522,6 +530,70 @@ bool ImageReadsAlpha(const mx::DocumentPtr& document, const mx::NodePtr& node)
     return false;
 }
 
+/// Say so when an OpenEXR file names its own colour space and a colour image
+/// reads it as another.
+///
+/// An EXR written by OpenImageIO records its colour space in a
+/// `colorInteropID` attribute, under the Color Interop Forum's names. The
+/// material is the authority -- it is what the generated code converts from
+/// -- so nothing is overridden; but a disagreement is either the material or
+/// the file being wrong, and it is reported once per texture and declaration
+/// to be fixed in the scene. Data images are left alone: MaterialX reads a
+/// `float` or `vector` image without converting it, whatever the file says.
+void ReportFileColorSpaceMismatch(const std::string& assetPath,
+                                  const std::string& readAs)
+{
+    if (readAs.empty() || assetPath.empty() ||
+        assetPath.find("<UDIM>") != std::string::npos) {
+        return;
+    }
+    const ArResolvedPath resolved = ArGetResolver().Resolve(assetPath);
+    if (!resolved) {
+        return;
+    }
+
+    static std::mutex mutex;
+    static std::map<std::string, std::string> fileSpaces;
+    static std::set<std::string> reported;
+    std::string fileSpace;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto found = fileSpaces.find(resolved.GetPathString());
+        if (found != fileSpaces.end()) {
+            fileSpace = found->second;
+        } else {
+            fileSpace = hdclaude::MaterialXColorSpaceName(
+                HdClaudeExrColorInteropId(resolved.GetPathString()));
+            fileSpaces.emplace(resolved.GetPathString(), fileSpace);
+        }
+    }
+    if (fileSpace.empty() || fileSpace == readAs) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (reported.insert(resolved.GetPathString() + "\n" + readAs).second) {
+        TF_WARN("hdClaude: '%s' says it is %s (its OpenEXR colorInteropID), but "
+                "its material reads it as %s; it is shaded as the material says",
+                assetPath.c_str(), fileSpace.c_str(), readAs.c_str());
+    }
+}
+
+/// What a colour image's material reads its file as, by MaterialX's name;
+/// empty for a data image.
+std::string ImageReadAs(const mx::NodePtr& node, const mx::InputPtr& file)
+{
+    const std::string& type = node->getType();
+    if (type != "color3" && type != "color4" && type != "multioutput") {
+        return std::string();
+    }
+    std::string read =
+        hdclaude::MaterialXColorSpaceName(hdclaude::AuthoredImageColorSpace(node, file));
+    if (read.empty() || read == "auto" || read == "raw") {
+        return "lin_rec709";
+    }
+    return read == "sRGB" ? std::string("srgb_texture") : read;
+}
+
 HdClaudeMaterialCompiler::TextureRequest ResolveTexturePath(
     const mx::DocumentPtr& document, const std::string& uniformName)
 {
@@ -551,6 +623,7 @@ HdClaudeMaterialCompiler::TextureRequest ResolveTexturePath(
                 }
                 request.colorSpace = ImageColorSpace(node, input);
                 request.readsAlpha = ImageReadsAlpha(document, node);
+                request.readAs = ImageReadAs(node, input);
                 return request;
             }
         }

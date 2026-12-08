@@ -1447,6 +1447,11 @@ std::string CanonicalColorSpace(const std::string& name)
 
 }  // namespace
 
+std::string MaterialXColorSpaceName(const std::string& name)
+{
+    return CanonicalColorSpace(name);
+}
+
 ImageColorSpaceDecision DecideImageColorSpace(const std::string& declared, bool colour)
 {
     const std::string authored = CanonicalColorSpace(declared);

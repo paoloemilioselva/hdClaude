@@ -155,6 +155,14 @@ default for stages that say nothing. A `renderingColorSpace` hdClaude cannot
 render in -- an encoded space, or a linear one it has no table for -- is
 reported, and the setting stands.
 
+**Texture files.** Whatever OpenUSD's image plugins read (PNG, JPEG, TIFF,
+OpenEXR, HDR, TGA and the rest), plus DDS, which hdClaude decodes itself. An
+OpenEXR file under an extension no plugin claims -- a RenderMan `.tex` -- is
+recognised by its content and read too; a `.tex` in RenderMan's older native
+format is reported, since only RenderMan reads it. When an OpenEXR file's
+`colorInteropID` disagrees with the colour space its material reads it in,
+that is reported, and the material's declaration is what is shaded.
+
 A stage with no lights of its own (no UsdLux light, no dome) is not lit by
 default. Each surface shows its material's albedo times the cosine to the eye,
 plus its emission, against a grey background (`Fallback background`, 0.18).
