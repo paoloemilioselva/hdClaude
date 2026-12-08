@@ -148,6 +148,13 @@ ACEScg, so set `acescg` when viewing through one. OpenUSD's names
 `lin_rec709_scene` and `lin_ap1_scene` are accepted too. For a usdrecord EXR,
 pass the same space to `hdClaudeDisplayTransform --working-space`.
 
+A stage can say it for itself: when its active `UsdRenderSettings` prim (the
+one its `renderSettingsPrimPath` metadata names, or usdrecord's `-rs`) authors
+`renderingColorSpace`, that is the working space, and the setting is only the
+default for stages that say nothing. A `renderingColorSpace` hdClaude cannot
+render in -- an encoded space, or a linear one it has no table for -- is
+reported, and the setting stands.
+
 A stage with no lights of its own (no UsdLux light, no dome) is not lit by
 default. Each surface shows its material's albedo times the cosine to the eye,
 plus its emission, against a grey background (`Fallback background`, 0.18).

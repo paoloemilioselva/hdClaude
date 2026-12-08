@@ -9360,3 +9360,25 @@ neutral. The measurement needed the `scale` and `bias` fix of the same day --
 before it, the override changed nothing. One more thing it showed: usdrecord's
 EXRs carry a `chromaticities` attribute saying Rec.709 whatever the working
 space is; Hio writes it, and a render delegate has no say in it.
+
+**`renderingColorSpace`, the same day.** `HdClaudeRenderSettings` is the
+`HdRenderSettings` Bprim; the render pass takes the working space from the
+active one's `renderingColorSpace` when it names a space hdClaude can render
+in, and otherwise from the `Working color space` setting, which the schema's
+"renderer should use its own default" leaves to it. The resolved space is part
+of the frame's identity, so a stage that changes it restarts the film as a
+settings change does.
+
+Two things it took that were not obvious. First, the prim arrived inactive
+even with `renderSettingsPrimPath` set and usdrecord announcing it: the
+`active` field is computed by `HdsiRenderSettingsFilteringSceneIndex`, which
+OpenUSD puts in no renderer's chain by default -- hdPrman registers it itself
+-- so hdClaude now does too (`render_settings_scene_index_plugin.h`). Second,
+`HdRenderSettings::_Sync` has no `HD_API`, so a subclass relying on the base's
+definition does not link on Windows; the subclass defines an empty one.
+
+`usd_working_color_space` renders one card five ways: no settings prim
+(Rec.709), an active prim asking for `lin_ap1_scene` (the Rec.709 render under
+the ACEScg matrix, to four digits), the same prim inactive (Rec.709), an active
+prim asking for `srgb_rec709_scene` (reported, Rec.709), and the environment
+variable alone (ACEScg).

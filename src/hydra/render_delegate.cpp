@@ -11,6 +11,7 @@
 #include "particle_field.h"
 #include "mesh.h"
 #include "render_buffer.h"
+#include "render_settings.h"
 #include "render_pass.h"
 #include "texture_loader.h"
 
@@ -216,6 +217,9 @@ bool IsSupportedLightType(const TfToken& type)
 
 const TfTokenVector kSupportedBprimTypes = {
     HdPrimTypeTokens->renderBuffer,
+    // For `renderingColorSpace`, the stage's working colour space
+    // (render_settings.h).
+    HdPrimTypeTokens->renderSettings,
 };
 
 /// Where the compute kernels live at run time.
@@ -831,6 +835,9 @@ HdBprim* HdClaudeRenderDelegate::CreateBprim(const TfToken& typeId,
     if (typeId == HdPrimTypeTokens->renderBuffer) {
         return new HdClaudeRenderBuffer(bprimId);
     }
+    if (typeId == HdPrimTypeTokens->renderSettings) {
+        return new HdClaudeRenderSettings(bprimId);
+    }
     TF_WARN("hdClaude: unsupported bprim type <%s>", typeId.GetText());
     return nullptr;
 }
@@ -839,6 +846,9 @@ HdBprim* HdClaudeRenderDelegate::CreateFallbackBprim(const TfToken& typeId)
 {
     if (typeId == HdPrimTypeTokens->renderBuffer) {
         return new HdClaudeRenderBuffer(SdfPath::EmptyPath());
+    }
+    if (typeId == HdPrimTypeTokens->renderSettings) {
+        return new HdClaudeRenderSettings(SdfPath::EmptyPath());
     }
     return nullptr;
 }
@@ -935,6 +945,9 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // host's colour management calls scene-linear -- an ACES OCIO config's
         // scene_linear role is ACEScg -- or the host shows the image in the
         // wrong primaries. Anything else is reported and renders lin_rec709.
+        // A stage whose active UsdRenderSettings prim authors
+        // renderingColorSpace says it for itself, and that wins: this is the
+        // renderer's own default, which the schema leaves to it.
         {"Working color space", _tokens->workingColorSpace,
          VtValue(std::string(TfGetenv("HDCLAUDE_WORKING_COLOR_SPACE", "lin_rec709")))},
 

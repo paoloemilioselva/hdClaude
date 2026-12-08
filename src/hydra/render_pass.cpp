@@ -1,4 +1,5 @@
 #include "render_pass.h"
+#include "render_settings.h"
 
 #include "hdclaude/core/color_space.h"
 #include "hdclaude/core/environment.h"
@@ -387,12 +388,58 @@ HdClaudeDrawSelection DrawSelection(HdRenderIndex* index,
 
 }  // namespace
 
+std::string HdClaudeRenderPass::ResolveWorkingColorSpace()
+{
+    // The setting first, as the default the schema leaves to the renderer.
+    // Reported once per name and rendered as lin_rec709 rather than guessed
+    // at: a misspelled space would otherwise be a plausible picture in the
+    // wrong primaries.
+    std::string workingSpace = _renderDelegate->GetRenderSetting<std::string>(
+        _tokens->workingColorSpace, std::string("lin_rec709"));
+    if (hdclaude::FindWorkingColorSpace(workingSpace) == nullptr) {
+        if (_reportedWorkingColorSpace != workingSpace) {
+            _reportedWorkingColorSpace = workingSpace;
+            TF_WARN("hdClaude: \"%s\" is not a working color space hdClaude "
+                    "knows, so it renders in lin_rec709. Use one of: %s.",
+                    workingSpace.c_str(),
+                    TfStringJoin(hdclaude::WorkingColorSpaceNames(), ", ").c_str());
+        }
+        workingSpace = "lin_rec709";
+    }
+
+    // Then the stage. UsdRenderSettings.renderingColorSpace is the scene's
+    // own statement of the space its shading math is in, so when the active
+    // settings prim authors one hdClaude can render in, it is the working
+    // space. One it cannot -- a display-referred or encoded space, or a linear
+    // one hdClaude has no table for -- is reported, and the setting stands.
+    const TfToken stageSpace = HdClaudeActiveRenderingColorSpace(GetRenderIndex());
+    if (!stageSpace.IsEmpty()) {
+        if (hdclaude::FindWorkingColorSpace(stageSpace.GetString()) != nullptr) {
+            if (stageSpace.GetString() != workingSpace) {
+                HdClaudeTrace("working color space %s, from the stage's "
+                              "renderingColorSpace",
+                              stageSpace.GetText());
+            }
+            workingSpace = stageSpace.GetString();
+        } else if (_reportedRenderingColorSpace != stageSpace.GetString()) {
+            _reportedRenderingColorSpace = stageSpace.GetString();
+            TF_WARN("hdClaude: the stage's renderingColorSpace \"%s\" is not a "
+                    "working color space hdClaude can render in, so it renders in "
+                    "%s. Use one of: %s.",
+                    stageSpace.GetText(), workingSpace.c_str(),
+                    TfStringJoin(hdclaude::WorkingColorSpaceNames(), ", ").c_str());
+        }
+    }
+    return workingSpace;
+}
+
 bool HdClaudeRenderPass::Framing::operator==(const Framing& other) const
 {
     return width == other.width && height == other.height &&
            sceneRevision == other.sceneRevision &&
            cullRevision == other.cullRevision &&
            settingsVersion == other.settingsVersion &&
+           workingColorSpace == other.workingColorSpace &&
            currentFrame == other.currentFrame &&
            cameraExposureScale == other.cameraExposureScale &&
            selection == other.selection &&
@@ -1024,6 +1071,7 @@ void HdClaudeRenderPass::_Execute(
     framing.sceneRevision = store->Revision();
     framing.cullRevision = store->CullRevision();
     framing.settingsVersion = settingsVersion;
+    framing.workingColorSpace = ResolveWorkingColorSpace();
     // The camera prim's exposure. Unlike the framing, which comes from the
     // pass state's matrices, this exists only on the prim; a pass with no
     // camera behind it (a host handing over bare matrices) is unit exposure,
@@ -1468,24 +1516,7 @@ void HdClaudeRenderPass::_Execute(
     settings.reconstructionModel = model;
     settings.currentFrame = _currentFrame;
     settings.timeCodesPerSecond = _timeCodesPerSecond;
-    // Reported once per name, and rendered as the default rather than guessed
-    // at: a misspelled space would otherwise be a plausible picture in the
-    // wrong primaries.
-    {
-        std::string workingSpace = _renderDelegate->GetRenderSetting<std::string>(
-            _tokens->workingColorSpace, std::string("lin_rec709"));
-        if (hdclaude::FindWorkingColorSpace(workingSpace) == nullptr) {
-            if (_reportedWorkingColorSpace != workingSpace) {
-                _reportedWorkingColorSpace = workingSpace;
-                TF_WARN("hdClaude: \"%s\" is not a working color space hdClaude "
-                        "knows, so it renders in lin_rec709. Use one of: %s.",
-                        workingSpace.c_str(),
-                        TfStringJoin(hdclaude::WorkingColorSpaceNames(), ", ").c_str());
-            }
-            workingSpace = "lin_rec709";
-        }
-        settings.workingColorSpace = workingSpace;
-    }
+    settings.workingColorSpace = _framing.workingColorSpace;
     settings.lightGeometry = _renderDelegate->GetRenderSetting<bool>(
         _tokens->lightGeometry, false);
     // Named rather than numbered, and matched exactly: anything that is not

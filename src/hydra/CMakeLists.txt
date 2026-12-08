@@ -31,6 +31,8 @@ add_library(hdClaude MODULE
     render_buffer.cpp
     render_delegate.cpp
     render_pass.cpp
+    render_settings.cpp
+    render_settings_scene_index_plugin.cpp
     renderer_plugin.cpp
     scene_store.cpp
     subdivision.cpp

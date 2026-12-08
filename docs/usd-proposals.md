@@ -208,7 +208,10 @@ adapter of its own.
     pass it.
   - *Light colours:* not carried.
   - *`renderingColorSpace`:* through the `HdRenderSettings` Bprim
-    (`GetRenderingColorSpace`), which hdClaude does not implement.
+    (`GetRenderingColorSpace`). Whether a settings prim is the active one
+    comes from `HdsiRenderSettingsFilteringSceneIndex`, which OpenUSD inserts
+    for no renderer by default (hdPrman registers it itself); without it every
+    prim arrives inactive.
 - **hdClaude:** every declared colour space on a value, a texture or a
   document is converted by MaterialX's library; the Interop names are
   translated to MaterialX's first, so `UsdColorSpaceAPI` works with every
@@ -217,13 +220,16 @@ adapter of its own.
   decoded by the sampler and converted as `acescg`). The four with no
   MaterialX conversion -- `lin_ap0_scene`, `lin_rec2020_scene`,
   `lin_ciexyzd65_scene`, `g24_rec709_scene` -- are reported and read as
-  `lin_rec709`. The working colour space is a render setting
-  (`Working color space`), taking `lin_rec709`/`lin_rec709_scene` or
-  `acescg`/`lin_ap1_scene`.
+  `lin_rec709`. The working colour space is the active `UsdRenderSettings`
+  prim's `renderingColorSpace` when it authors one hdClaude can render in, and
+  otherwise the render setting (`Working color space`), the renderer's own
+  default the schema leaves to it; each accepts `lin_rec709`/
+  `lin_rec709_scene` or `acescg`/`lin_ap1_scene`. hdClaude implements the
+  Bprim and registers the filtering scene index for itself
+  (`render_settings.h`, `render_settings_scene_index_plugin.h`). A
+  `renderingColorSpace` it cannot render in is reported, and the setting
+  stands.
 - **Open items:**
-  - Implement the `HdRenderSettings` Bprim and take the working space from
-    `renderingColorSpace` when a stage authors one, so the stage rather than
-    the environment says it.
   - `displayColor` and light colours are taken as linear Rec.709, the API's
     own fallback, until Hydra passes their colour space to a scene delegate.
   - Rec.2020 and ACES2065-1 inputs need conversions MaterialX does not ship.

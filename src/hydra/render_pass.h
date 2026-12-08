@@ -53,6 +53,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
         /// volumes without publishing the scene.
         std::uint64_t cullRevision = 0;
         unsigned int settingsVersion = 0;
+        /// The working colour space the frame resolves to. Part of the frame's
+        /// identity because a stage's `renderingColorSpace` can change it
+        /// without the render settings' version moving.
+        std::string workingColorSpace;
         /// The pass camera's HdCamera::GetLinearExposureScale(): the authored
         /// exposure, f-stop, shutter, ISO and responsivity combined. Applied
         /// to the resolved image, but here because a converged pass only
@@ -174,6 +178,13 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     std::string _reportedDepthStyle;
     std::string _reportedTextureQuality;
     std::string _reportedWorkingColorSpace;
+    std::string _reportedRenderingColorSpace;
+
+    /// The working colour space this frame renders in: the active render
+    /// settings prim's `renderingColorSpace` when it authors one hdClaude
+    /// knows, else the `Working color space` setting. Each unusable name is
+    /// reported once.
+    std::string ResolveWorkingColorSpace();
     /// The texture memory limit last handed to the tracer, in bytes, and the
     /// last shortfall reported against it.
     std::uint64_t _textureMemoryLimit = 0;

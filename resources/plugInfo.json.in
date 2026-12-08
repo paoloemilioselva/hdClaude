@@ -31,6 +31,12 @@
             "loadWithRenderer": "Claude GPU Path Tracer",
             "priority": 0,
             "displayName": "Resolves UsdLux light and shadow links into Hydra categories"
+          },
+          "HdClaude_RenderSettingsSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "loadWithRenderer": "Claude GPU Path Tracer",
+            "priority": 0,
+            "displayName": "Marks the active UsdRenderSettings prim, for its renderingColorSpace"
           }
         }
       },
