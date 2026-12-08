@@ -117,7 +117,12 @@ SET "_HDCLAUDE_PLUGINS=%USDEXTRA%\plugin\usd"
 IF DEFINED HDCLAUDE_PLUGIN_DIR SET "_HDCLAUDE_PLUGINS=%HDCLAUDE_PLUGIN_DIR%"
 SET "PXR_PLUGINPATH_NAME=%USDROOT%;%USDROOT%\plugin\usd;%_HDCLAUDE_PLUGINS%"
 SET "_HDCLAUDE_PLUGINS="
-SET "PYTHONPATH=%USDROOT%\lib\python;%USDEXTRA%\lib\python;%PYTHONPATH%"
+REM OpenUSD up to 26.05 installs its pxr package in lib\python; 26.08's
+REM build_usd.py installs it in lib\site-packages instead.
+SET "_HDCLAUDE_USDPY=%USDROOT%\lib\python"
+IF NOT EXIST "%USDROOT%\lib\python\pxr" IF EXIST "%USDROOT%\lib\site-packages\pxr" SET "_HDCLAUDE_USDPY=%USDROOT%\lib\site-packages"
+SET "PYTHONPATH=%_HDCLAUDE_USDPY%;%USDEXTRA%\lib\python;%PYTHONPATH%"
+SET "_HDCLAUDE_USDPY="
 SET "PATH=%USDROOT%\bin;%USDEXTRA%\bin;%USDROOT%\lib;%USDEXTRA%\lib;%PATH%"
 
 REM ---------------------------------------------------------------------------

@@ -113,7 +113,14 @@ _hdclaude_env() {
   #     rather than whatever was last installed (tests/CMakeLists.txt).
   # -------------------------------------------------------------------------
   export PXR_PLUGINPATH_NAME="$USDROOT:$USDROOT/plugin/usd:${HDCLAUDE_PLUGIN_DIR:-$USDEXTRA/plugin/usd}"
-  export PYTHONPATH="$USDROOT/lib/python:$USDEXTRA/lib/python${PYTHONPATH:+:$PYTHONPATH}"
+  # OpenUSD up to 26.05 installs its pxr package in lib/python; 26.08's
+  # build_usd.py installs it in lib/site-packages instead.
+  _hdclaude_usdpy="$USDROOT/lib/python"
+  if [ ! -d "$USDROOT/lib/python/pxr" ] && [ -d "$USDROOT/lib/site-packages/pxr" ]; then
+    _hdclaude_usdpy="$USDROOT/lib/site-packages"
+  fi
+  export PYTHONPATH="$_hdclaude_usdpy:$USDEXTRA/lib/python${PYTHONPATH:+:$PYTHONPATH}"
+  unset _hdclaude_usdpy
   export PATH="$USDROOT/bin:$USDEXTRA/bin:$PATH"
   export LD_LIBRARY_PATH="$USDROOT/lib:$USDEXTRA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 

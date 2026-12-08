@@ -11,6 +11,7 @@ Usage:
                                  the 26.05 install and USDEXTRA to its own install
                                  prefix, so the 26.03 build and install are left
                                  alone
+  python compile.py dev-usd-26.08  the same, for the 26.08 install
   python compile.py houdini-22.0 build against the USD inside Houdini 22.0, and
                                  install it as a Houdini package
   python compile.py houdini-22.0-dlss  the same, with the NVIDIA DLSS backend

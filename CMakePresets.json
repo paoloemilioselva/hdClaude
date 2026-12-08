@@ -52,6 +52,12 @@
       "binaryDir": "${sourceDir}/build/dev-usd-26.05"
     },
     {
+      "name": "dev-usd-26.08",
+      "displayName": "Developer build against OpenUSD 26.08 (set USDROOT and USDEXTRA; see compile.py)",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build/dev-usd-26.08"
+    },
+    {
       "name": "houdini-22.0",
       "displayName": "Full delegate against Houdini 22.0's USD (cmake/HoudiniUSD.cmake)",
       "inherits": "dev",
@@ -91,6 +97,10 @@
     {
       "name": "dev-usd-26.05",
       "configurePreset": "dev-usd-26.05"
+    },
+    {
+      "name": "dev-usd-26.08",
+      "configurePreset": "dev-usd-26.08"
     },
     {
       "name": "houdini-22.0",
@@ -133,6 +143,13 @@
     {
       "name": "dev-usd-26.05",
       "configurePreset": "dev-usd-26.05",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "dev-usd-26.08",
+      "configurePreset": "dev-usd-26.08",
       "output": {
         "outputOnFailure": true
       }
