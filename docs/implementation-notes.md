@@ -9227,3 +9227,41 @@ decoders the other formats use. A normal is data, so the material's declared
 colour space is not applied. Signed BC4 has no settled meaning and is still
 refused.
 
+
+## 2026-12-08 -- OpenUSD 26.08, and the hex-tiled image nodes
+
+**OpenUSD 26.08.** hdClaude builds against it on Windows through the new
+`dev-usd-26.08` preset. The C++20 fix for `hd/retainedDataSource.h`, added for
+Linux, also applies here. 26.08's `build_usd.py` installs the `pxr` Python
+package in `lib/site-packages`, not `lib/python`. Until the environment
+scripts looked there, every Python-driven USD test failed with "No module named
+'pxr'", while the C++ tests passed. With that fixed, all 32 tests pass.
+
+**`hextiledimage` and `hextilednormalmap`.** MaterialX 1.39.4 (OpenUSD 26.05)
+added both. Their stock GLSL samples a `sampler2D`, and in genglsl_pt a
+filename is an `HdclaudeTexture` handle. So any material using them failed to
+compile, with "no matching overloaded function found" for
+`mx_hextiledimage_color3`. The Stirling car paint was the case reported. The
+override set in `mtlx/stdlib/genglsl_pt` had been complete for 1.39.3, where
+`image` is the only node that samples a file, and the new nodes went unnoticed
+because nothing raised an error until a material used them.
+
+The overrides read through `hdclaude_sample_image`, like the `image` ones do,
+so a node with no file reads its `default`. The tiling math is carried in
+`lib/mx_hdclaude_hextile.glsl` rather than taken from the stock
+`lib/mx_hextile.glsl`. That file's struct differs between 1.39.4 and 1.39.5
+(`coord1..3` against `coords[3]`), although the arithmetic is the same, so a
+body written against one does not compile against the other. The color4
+alpha follows 1.39.5, which blends it by tile weight; 1.39.4 averaged it.
+`materialx_tests` compiles all three nodes when the nodedefs exist and says
+so when they do not.
+
+**RenderMan `.tex` files.** Stirling's Offline variant points every texture
+at `textures/tex/*.tex`. These are OpenEXR files (their magic number is
+`v/1\x01`) with RenderMan's extension. Hio picks a reader by extension, and no
+image plugin claims `.tex`, so every one of those textures renders as the
+magenta placeholder. The same would happen in any Hydra renderer other than
+RenderMan. The Real_Time variant references the same images as PNGs and
+renders as authored. These failures appear in the render stats
+(`materialFallbacks`), which usdrecord does not print, so a usdrecord render
+shows magenta without any console message.

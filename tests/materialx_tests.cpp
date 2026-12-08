@@ -456,6 +456,95 @@ void TestNamedSurfaceGeneratesAndCompiles(const GlslCompiler& compiler,
     }
 }
 
+/// The hex-tiled image nodes generate and compile.
+///
+/// MaterialX 1.39.4 added `hextiledimage` and `hextilednormalmap`, whose stock
+/// GLSL samples a `sampler2D` of its own. In this target a filename is an
+/// `HdclaudeTexture` handle, so without hdClaude's overrides the generated call
+/// does not match the stock function -- "no matching overloaded function found
+/// for mx_hextiledimage_color3", as the Stirling car paint reported. Both
+/// types of `hextiledimage` and the normal map are routed into one surface, so
+/// each override is generated and compiled. Against a MaterialX that does not
+/// declare them (1.39.3) there is nothing to test, and that is said rather than
+/// passed silently.
+void TestHexTiledImagesGenerateAndCompile(const GlslCompiler& compiler,
+                                          mx::DocumentPtr libraries)
+{
+    std::printf("  --- hex-tiled images ---\n");
+
+    if (!libraries->getNodeDef("ND_hextiledimage_color3")) {
+        std::printf("  hextiledimage is not in this MaterialX distribution; "
+                    "nothing to override\n");
+        return;
+    }
+
+    mx::DocumentPtr doc = BuildNamedSurfaceMaterial(libraries, "standard_surface");
+    CHECK(doc != nullptr);
+    if (!doc) {
+        return;
+    }
+    mx::NodePtr shader = doc->getNode("ptShader");
+
+    mx::NodePtr color = AddNode(doc, "hextiledimage", "sand", "color3");
+    color->setNodeDefString("ND_hextiledimage_color3");
+    AddInput(color, "file")->setValueString("sand.png");
+    SetValue(color, "tiling", mx::Vector2(15.0f, 15.0f));
+    Connect(shader, "base_color", color);
+
+    mx::NodePtr rgba = AddNode(doc, "hextiledimage", "scratches", "color4");
+    rgba->setNodeDefString("ND_hextiledimage_color4");
+    AddInput(rgba, "file")->setValueString("scratches.png");
+    mx::NodePtr rgb = AddNode(doc, "convert", "scratchesRgb", "color3");
+    rgb->setNodeDefString("ND_convert_color4_color3");
+    Connect(rgb, "in", rgba);
+    Connect(shader, "specular_color", rgb);
+
+    mx::NodePtr normal = AddNode(doc, "hextilednormalmap", "bumps", "vector3");
+    normal->setNodeDefString("ND_hextilednormalmap_vector3");
+    AddInput(normal, "file")->setValueString("bumps.png");
+    Connect(shader, "normal", normal);
+
+    const Generated generated = GenerateMaterial(doc, "hextiled");
+    if (!generated.ok) {
+        std::fprintf(stderr, "  generation failed: %s\n", generated.error.c_str());
+    }
+    CHECK(generated.ok);
+    if (!generated.ok) {
+        return;
+    }
+    SaveForInspection("hextiled", generated.source);
+
+    // hdClaude's bodies, not the stock ones: those take a sampler2D.
+    const std::string code = StripComments(generated.source);
+    CHECK(code.find("hdclaude_hextile_coord") != std::string::npos);
+    const auto takesHandle = [&code](const std::string& function) {
+        const std::size_t at = code.find("void " + function + "(");
+        if (at == std::string::npos) {
+            return false;
+        }
+        const std::size_t close = code.find(')', at);
+        return code.substr(at, close - at).find("HdclaudeTexture") !=
+               std::string::npos;
+    };
+    CHECK(takesHandle("mx_hextiledimage_color3"));
+    CHECK(takesHandle("mx_hextiledimage_color4"));
+    CHECK(takesHandle("mx_hextilednormalmap_vector3"));
+    CHECK(code.find("textureGrad") == std::string::npos);
+
+    GlslCompileOptions options;
+    options.moduleName = "hextiled";
+    const GlslCompileResult compiled =
+        compiler.Compile(generated.source + kTestKernelHarness, options);
+    if (!compiled.ok) {
+        std::fprintf(stderr, "  SPIR-V compilation failed:\n%s\n",
+                     compiled.log.c_str());
+    }
+    CHECK(compiled.ok);
+    if (compiled.ok) {
+        std::printf("  compiled to %zu SPIR-V words\n", compiled.spirv.size());
+    }
+}
+
 /// What the document says about dispersion, and what it must not say.
 ///
 /// The reason this is read from the document at all is that MaterialX drops it:
@@ -1350,6 +1439,7 @@ int main()
     TestDisplacementIsReadFromTheDocument(libraries);
     TestDisplacementGeneratesItsOwnProgram(compiler, libraries);
     TestRoutedImagesNameTheirSamplerAfterTheImage(libraries);
+    TestHexTiledImagesGenerateAndCompile(compiler, libraries);
     TestCutoutOpacityIsReadFromTheDocument(libraries);
     TestOpacityLibraryCompilesIntoTraversal(compiler, libraries);
 
