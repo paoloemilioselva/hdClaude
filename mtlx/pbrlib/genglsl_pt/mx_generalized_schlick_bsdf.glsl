@@ -43,7 +43,7 @@ vec3 hdclaude_schlick_fresnel(float VdotH, FresnelData fd, bool transmissive,
     return mx_compute_fresnel(VdotH, fd);
 }
 
-void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 color0, vec3 color82, vec3 color90, float exponent, vec2 roughness, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, int scatter_mode, inout BSDF bsdf)
+void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 color0, vec3 color82, vec3 color90, float exponent, vec2 roughness, bool retroreflective, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, int scatter_mode, inout BSDF bsdf)
 {
     if (weight < M_FLOAT_EPS)
     {
@@ -61,6 +61,15 @@ void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 col
 
     N = mx_forward_facing_normal(N, V);
     float NdotV = clamp(dot(N, V), M_FLOAT_EPS, 1.0);
+
+    // MaterialX 1.39.5's retroreflection: the reflection lobe is evaluated
+    // -- and here sampled -- as if seen from the view mirrored about the
+    // normal, so it returns light toward where it came from. Upstream mirrors
+    // V for reflection only (`if (retroreflective && closureType !=
+    // TRANSMISSION) V = reflect(-V, N)`); transmission keeps the true view.
+    // The mirror keeps the angle to the normal, so NdotV, the Fresnel at the
+    // macro-surface and every directional albedo below are unchanged.
+    vec3 Vr = retroreflective ? reflect(-V, N) : V;
 
     vec3 safeColor0 = max(color0, 0.0);
     vec3 safeColor82 = max(color82, 0.0);
@@ -151,6 +160,50 @@ void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 col
         return;
     }
 
+    // ---- hdClaude: importance sampling, retroreflective -------------------
+    //
+    // The two lobes see different views -- reflection the mirrored one,
+    // transmission the true one -- so one microfacet normal cannot serve both,
+    // as it does below. The lobe is chosen first, by the Fresnel at the
+    // macro-surface normal: a property of the view's angle alone, which the
+    // mirror keeps, so the evaluation can state the same probability without
+    // knowing which microfacet produced a direction. Each lobe then draws its
+    // own normal from its own view. A refraction that meets total internal
+    // reflection offers nothing: transmission is zero there, and the
+    // reflection it would have fallen back to is the other lobe's to sample.
+    if (closureData.closureType == CLOSURE_TYPE_PT_SAMPLE && retroreflective &&
+        scatter_mode != 1)
+    {
+        float reflectProbability =
+            choosesLobe ? clamp(mx_pt_luminance_weight(hdclaude_schlick_fresnel(NdotV, fd, transmissive, etaRatio)), 0.0, 1.0)
+                        : 1.0;
+        float u = mx_pt_selection_random();
+        float selectionPdf;
+        if (mx_pt_select_lobe(u, reflectProbability, selectionPdf))
+        {
+            vec3 Vt = mx_pt_to_local(Vr, Xa, Ya, N);
+            vec3 Ht = mx_ggx_importance_sample_VNDF(hdclaude_sample_u.xy, Vt, safeAlpha);
+            vec3 H = mx_pt_to_world(Ht, Xa, Ya, N);
+            vec3 reflected = reflect(-Vr, H);
+            bsdf.sampledL = dot(reflected, N) * dot(V, N) > 0.0 ? reflected
+                                                                 : vec3(0.0);
+        }
+        else
+        {
+            vec3 Vt = mx_pt_to_local(V, Xa, Ya, N);
+            vec3 Ht = mx_ggx_importance_sample_VNDF(hdclaude_sample_u.xy, Vt, safeAlpha);
+            vec3 H = mx_pt_to_world(Ht, Xa, Ya, N);
+            vec3 refracted;
+            bool refracts = mx_pt_refract(V, H, etaRatio, refracted);
+            vec3 transmitted = refracts ? normalize(refracted) : vec3(0.0);
+            bsdf.sampledL = refracts && dot(transmitted, N) * dot(V, N) < 0.0
+                                ? transmitted
+                                : vec3(0.0);
+        }
+        bsdf.isDelta = smoothSurface ? 1.0 : 0.0;
+        return;
+    }
+
     // ---- hdClaude: importance sampling -------------------------------------
     if (closureData.closureType == CLOSURE_TYPE_PT_SAMPLE)
     {
@@ -207,10 +260,10 @@ void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 col
     // ---- MaterialX 1.39.3 evaluation, unchanged -----------------------------
     if (closureData.closureType == CLOSURE_TYPE_REFLECTION)
     {
-        vec3 H = normalize(L + V);
+        vec3 H = normalize(L + Vr);
 
         float NdotL = clamp(dot(N, L), M_FLOAT_EPS, 1.0);
-        float VdotH = clamp(dot(V, H), M_FLOAT_EPS, 1.0);
+        float VdotH = clamp(dot(Vr, H), M_FLOAT_EPS, 1.0);
 
         vec3 Ht = vec3(dot(H, Xa), dot(H, Ya), dot(H, N));
 
@@ -225,9 +278,13 @@ void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 col
 
         // ---- hdClaude: density and reconstruction guides --------------------
         float G1V = mx_pt_ggx_smith_G1_anisotropic(
-            vec3(dot(V, Xa), dot(V, Ya), NdotV), safeAlpha);
+            vec3(dot(Vr, Xa), dot(Vr, Ya), NdotV), safeAlpha);
         float reflectProbability =
-            choosesLobe ? clamp(mx_pt_luminance_weight(F), 0.0, 1.0) : 1.0;
+            !choosesLobe ? 1.0
+            : retroreflective
+                ? clamp(mx_pt_luminance_weight(hdclaude_schlick_fresnel(
+                            NdotV, fd, transmissive, etaRatio)), 0.0, 1.0)
+                : clamp(mx_pt_luminance_weight(F), 0.0, 1.0);
         bsdf.pdf = dot(N, L) > 0.0
                        ? mx_pt_ggx_VNDF_reflection_PDF(Ht, safeAlpha, G1V, NdotV) *
                              reflectProbability
@@ -288,17 +345,25 @@ void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 col
                      max(NdotV, M_FLOAT_EPS);
         float jacobian = mx_pt_refraction_jacobian(VdotH, LdotH, etaInv);
         float refractProbability =
-            choosesLobe ? 1.0 - clamp(mx_pt_luminance_weight(F), 0.0, 1.0) : 1.0;
+            !choosesLobe ? 1.0
+            : retroreflective
+                ? 1.0 - clamp(mx_pt_luminance_weight(hdclaude_schlick_fresnel(
+                                  NdotV, fd, transmissive, etaRatio)), 0.0, 1.0)
+                : 1.0 - clamp(mx_pt_luminance_weight(F), 0.0, 1.0);
         bsdf.pdf = pdfH * jacobian * refractProbability;
 
         bsdf.isDelta = smoothSurface ? 1.0 : 0.0;
     }
 }
 
-// MaterialX 1.39.5's signature, which adds `retroreflective` after the
-// roughness. Accepted and ignored, as for dielectric_bsdf, and reported by the
-// material compiler (ReportRetroreflection). 1.39.3 calls the form above.
+// MaterialX 1.39.3's signature: no retroreflection to ask for.
+void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 color0, vec3 color82, vec3 color90, float exponent, vec2 roughness, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, int scatter_mode, inout BSDF bsdf)
+{
+    hdclaude_generalized_schlick_bsdf(closureData, weight, color0, color82, color90, exponent, roughness, false, thinfilm_thickness, thinfilm_ior, N, X, distribution, scatter_mode, bsdf);
+}
+
+// MaterialX 1.39.5's, which adds `retroreflective` after the roughness.
 void mx_generalized_schlick_bsdf(ClosureData closureData, float weight, vec3 color0, vec3 color82, vec3 color90, float exponent, vec2 roughness, bool retroreflective, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, int scatter_mode, inout BSDF bsdf)
 {
-    mx_generalized_schlick_bsdf(closureData, weight, color0, color82, color90, exponent, roughness, thinfilm_thickness, thinfilm_ior, N, X, distribution, scatter_mode, bsdf);
+    hdclaude_generalized_schlick_bsdf(closureData, weight, color0, color82, color90, exponent, roughness, retroreflective, thinfilm_thickness, thinfilm_ior, N, X, distribution, scatter_mode, bsdf);
 }

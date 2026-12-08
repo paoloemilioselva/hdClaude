@@ -9426,3 +9426,45 @@ while their materials declare `lin_rec709`, but they carry no
 `colorInteropID` its material contradicts, and a scanline one), renders each
 with compression off and on, and checks a `.tex` that is not OpenEXR is
 reported.
+
+## 2026-12-09 -- Retroreflection
+
+MaterialX 1.39.5 (OpenUSD 26.08, Houdini 22) adds `retroreflective` to
+`conductor_bsdf`, `dielectric_bsdf` and `generalized_schlick_bsdf`. Upstream's
+GLSL mirrors the view about the normal before the reflection lobe is evaluated
+(`V = reflect(-V, N)`, and for the two dielectric closures only when the
+closure is not being asked about transmission). So the lobe that would send
+light into the mirror direction sends it back where it came from. hdClaude
+accepted the input and ignored it, and reported every node that set it;
+Stirling's licence plate and both badges do.
+
+For a path tracer the lobe has to be sampled as well as evaluated, and the
+dielectric closures sample reflection and refraction together: one microfacet
+normal from the view, then a choice by the Fresnel at that normal. With
+retroreflection the two lobes see different views, so one normal cannot serve
+both. Each override now has one body, `hdclaude_<closure>`, which both public
+signatures call (1.39.3's with `false`), and with the flag set:
+
+- reflection is sampled and evaluated from `Vr = reflect(-V, N)`: the VNDF
+  draw, the half vector, `V.H` and the density's `G1(V)`. The mirror keeps the
+  angle to the normal, so `NdotV`, the macro Fresnel, every directional albedo,
+  the layer energy and the guides are unchanged;
+- in RT the lobe is chosen first, by the Fresnel at the macro-surface normal,
+  which depends on the view's angle alone, so the evaluation can state the same
+  probability for a direction without knowing which microfacet produced it.
+  Each lobe then draws its normal from its own view. A refraction that meets
+  total internal reflection offers nothing: transmission is zero there, and the
+  reflection is the other lobe's to sample;
+- transmission, and a thin sheet's straight-through half, are untouched, as
+  upstream leaves them.
+
+Without the flag every closure runs exactly the code it ran before.
+
+Checked two ways. The closure validation runs the conductor, the dielectric in
+R and RT and generalized Schlick in R and RT, all retroreflective: energy
+bounded, the density integrating to one, and the sampler agreeing with the
+evaluation cell by cell. That is what the new RT sampling had to pass. And a
+render test shows where the lobe points: a glossy conductor card turned 45
+degrees, with a small light just above the camera, reads 0.05 at its centre as
+an ordinary reflection and 20.3 retroreflective. `ReportRetroreflection` is
+gone with the gap it reported.

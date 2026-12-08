@@ -999,6 +999,52 @@ int main()
                          kBroadLobeTolerance);
         }
 
+        // --- Retroreflection (MaterialX 1.39.5) -----------------------------
+        //
+        // The reflection lobe sampled and evaluated from the view mirrored
+        // about the normal. In RT the two lobes see different views, so the
+        // closure chooses between them by the Fresnel at the macro-surface
+        // and draws each lobe's microfacet from its own view; every check
+        // here -- the density integrating to one, the sampler agreeing with
+        // the evaluation cell by cell -- is what that new sampling has to
+        // pass. A MaterialX without the input has nothing to test.
+        {
+            mx::DocumentPtr probe = validator.NewDocument();
+            const mx::NodeDefPtr conductorDef = probe->getNodeDef("ND_conductor_bsdf");
+            if (!conductorDef || !conductorDef->getActiveInput("retroreflective")) {
+                std::printf("  retroreflection: not in this MaterialX; skipped\n");
+            } else {
+                struct RetroCase {
+                    const char* category;
+                    const char* scatter;
+                    const char* label;
+                };
+                const RetroCase retroCases[] = {
+                    {"conductor_bsdf", nullptr, "conductor retroreflective"},
+                    {"dielectric_bsdf", "R", "dielectric R retroreflective"},
+                    {"dielectric_bsdf", "RT", "dielectric RT retroreflective"},
+                    {"generalized_schlick_bsdf", "R", "schlick R retroreflective"},
+                    {"generalized_schlick_bsdf", "RT", "schlick RT retroreflective"},
+                };
+                for (const RetroCase& c : retroCases) {
+                    mx::DocumentPtr doc = validator.NewDocument();
+                    mx::NodePtr n = AddNode(doc, c.category, "vRetro", "BSDF");
+                    SetValue(n, "weight", 1.0f);
+                    SetValue(n, "roughness", mx::Vector2(0.3f, 0.3f));
+                    SetValue(n, "retroreflective", true);
+                    if (std::string(c.category) == "dielectric_bsdf") {
+                        SetValue(n, "ior", 1.5f);
+                    }
+                    if (c.scatter) {
+                        n->setInputValue("scatter_mode", std::string(c.scatter), "string");
+                    }
+                    CheckClosure(c.label,
+                                 validator.Measure(WrapInMaterial(doc, n), "vRetro", 0.6f),
+                                 kBroadLobeTolerance);
+                }
+            }
+        }
+
         // --- Grazing incidence, where the fits run out ------------------------
         //
         // Every probe above looks at a surface from somewhere comfortable. The

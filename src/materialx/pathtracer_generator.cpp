@@ -1713,39 +1713,6 @@ bool AuthoredThinWalled(const mx::DocumentPtr& document,
     return thin;
 }
 
-void ReportRetroreflection(const mx::DocumentPtr& document,
-                           std::vector<std::string>* diagnostics)
-{
-    if (!document || !diagnostics) {
-        return;
-    }
-    for (mx::ElementPtr element : document->traverseTree()) {
-        const mx::NodePtr node = element->asA<mx::Node>();
-        if (!node) {
-            continue;
-        }
-        const std::string& category = node->getCategory();
-        if (category != "conductor_bsdf" && category != "dielectric_bsdf" &&
-            category != "generalized_schlick_bsdf") {
-            continue;
-        }
-        // Inside a library's own implementation graph is not the author's.
-        if (const mx::NodeGraphPtr graph = node->getParent()->asA<mx::NodeGraph>()) {
-            if (graph->hasNodeDefString()) {
-                continue;
-            }
-        }
-        bool connected = false;
-        if (ReadBoolInput(node, "retroreflective", &connected) || connected) {
-            diagnostics->push_back(
-                "node '" + node->getNamePath() + "' " +
-                (connected ? "connects" : "sets") +
-                " 'retroreflective', which hdClaude does not implement; it "
-                "renders as an ordinary reflection");
-        }
-    }
-}
-
 float AuthoredDispersion(const mx::DocumentPtr& document,
                          std::vector<std::string>* diagnostics)
 {

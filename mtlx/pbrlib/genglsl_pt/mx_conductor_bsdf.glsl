@@ -4,10 +4,10 @@
 // byte, plus added lines for the density and the reconstruction guides. Only
 // the PT_SAMPLE branch and those lines are hdClaude's.
 //
-// Written against **1.39.3** -- the version inside OpenUSD 26.03, which is what
-// hdClaude links and generates with. 1.39.6 changed this node's signature
-// (adding `retroreflective`) and its energy-compensation argument, so a body
-// copied from the newer upstream would not match the call this generator emits.
+// Written against **1.39.3** -- the version inside OpenUSD 26.03. 1.39.5
+// added `retroreflective`, which both signatures below reach through
+// hdclaude_conductor_bsdf: the view is mirrored about the normal before the
+// lobe is sampled or evaluated, as upstream mirrors it before evaluating.
 //
 // The GGX sampling is upstream's `mx_ggx_importance_sample_VNDF`, used
 // verbatim. A second GGX implementation that disagreed with MaterialX's own
@@ -22,7 +22,7 @@
 #include "lib/mx_microfacet_specular.glsl"
 #include "lib/mx_pt_sampling.glsl"
 
-void mx_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 ior_k, vec2 roughness, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, inout BSDF bsdf)
+void hdclaude_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 ior_k, vec2 roughness, bool retroreflective, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, inout BSDF bsdf)
 {
     bsdf.throughput = vec3(0.0);
 
@@ -35,6 +35,11 @@ void mx_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 i
     vec3 V = closureData.V;
     vec3 L = closureData.L;
 
+    // MaterialX 1.39.5's retroreflection, exactly as upstream writes it: the
+    // view mirrored about the normal, before anything reads it. A conductor
+    // has only its reflection lobe, so sampling and evaluation both see the
+    // mirrored view, and the lobe returns light toward where it came from.
+    V = retroreflective ? reflect(-V, N) : V;
     N = mx_forward_facing_normal(N, V);
     float NdotV = clamp(dot(N, V), M_FLOAT_EPS, 1.0);
 
@@ -142,11 +147,14 @@ void mx_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 i
     }
 }
 
-// MaterialX 1.39.5's signature, which adds `retroreflective` after the
-// roughness. Accepted so a 1.39.5 document generates, and ignored: hdClaude
-// does not implement retroreflection, and the material compiler reports any
-// node that asks for it (ReportRetroreflection). 1.39.3 calls the form above.
+// MaterialX 1.39.3's signature: no retroreflection to ask for.
+void mx_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 ior_k, vec2 roughness, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, inout BSDF bsdf)
+{
+    hdclaude_conductor_bsdf(closureData, weight, ior_n, ior_k, roughness, false, thinfilm_thickness, thinfilm_ior, N, X, distribution, bsdf);
+}
+
+// MaterialX 1.39.5's, which adds `retroreflective` after the roughness.
 void mx_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, vec3 ior_k, vec2 roughness, bool retroreflective, float thinfilm_thickness, float thinfilm_ior, vec3 N, vec3 X, int distribution, inout BSDF bsdf)
 {
-    mx_conductor_bsdf(closureData, weight, ior_n, ior_k, roughness, thinfilm_thickness, thinfilm_ior, N, X, distribution, bsdf);
+    hdclaude_conductor_bsdf(closureData, weight, ior_n, ior_k, roughness, retroreflective, thinfilm_thickness, thinfilm_ior, N, X, distribution, bsdf);
 }

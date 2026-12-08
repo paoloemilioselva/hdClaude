@@ -1487,6 +1487,81 @@ int main()
             CHECK(viaRec709 > 2.0 * viaAces);
         }
 
+        // --- Retroreflection (MaterialX 1.39.5) ---------------------------------
+        //
+        // What the closure validation cannot see: *where* the lobe points. A
+        // glossy conductor card turned 45 degrees about Y, a small light just
+        // above the camera. An ordinary reflection sends the light off to the
+        // side, so the card is dark; a retroreflective one sends it back where
+        // it came from, which is the camera, so the card is bright.
+        {
+            mx::DocumentPtr probe = mx::createDocument();
+            probe->importLibrary(libraries);
+            const mx::NodeDefPtr conductorDef = probe->getNodeDef("ND_conductor_bsdf");
+            if (!conductorDef || !conductorDef->getActiveInput("retroreflective")) {
+                std::printf("  retroreflection: not in this MaterialX; skipped\n");
+            } else {
+                const auto metal = [&](bool retroreflective, const std::string& name) {
+                    mx::DocumentPtr doc = mx::createDocument();
+                    doc->importLibrary(libraries);
+                    mx::NodePtr bsdf = AddNode(doc, "conductor_bsdf", "c", "BSDF");
+                    SetValue(bsdf, "weight", 1.0f);
+                    SetValue(bsdf, "roughness", mx::Vector2(0.15f, 0.15f));
+                    SetValue(bsdf, "retroreflective", retroreflective);
+                    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+                    Connect(surface, "bsdf", bsdf);
+                    SetValue(surface, "opacity", 1.0f);
+                    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+                    Connect(material, "surfaceshader", surface);
+                    return CompileMaterial(doc, compiler, tracer.ShadeKernelSource(), name);
+                };
+                const std::vector<CompiledMaterial> metals = {
+                    metal(false, "metal.mirror"), metal(true, "metal.retro")};
+                CHECK(!metals[0].spirv.empty() && !metals[1].spirv.empty());
+
+                const float quarter = 0.25f * 3.14159265f;
+                Transform3x4 turned;
+                turned.m[0] = std::cos(quarter);   turned.m[2] = std::sin(quarter);
+                turned.m[8] = -std::sin(quarter);  turned.m[10] = std::cos(quarter);
+
+                Light lamp;
+                lamp.type = static_cast<std::uint32_t>(LightType::Rect);
+                lamp.position[1] = 0.25f;
+                lamp.position[2] = 3.6f;
+                lamp.direction[2] = -1.0f;
+                lamp.uAxis[0] = 0.1f;
+                lamp.vAxis[1] = 0.1f;
+                lamp.area = 0.2f * 0.2f;
+                for (float& channel : lamp.radiance) {
+                    channel = 2000.0f;
+                }
+
+                RenderSettings dark = settings;
+                dark.samplesPerPixel = 64;
+                for (int i = 0; i < 3; ++i) {
+                    dark.environmentColor[i] = 0.0f;
+                    dark.sunRadiance[i] = 0.0f;
+                }
+                float centre[2] = {0.0f, 0.0f};
+                for (std::uint32_t which = 0; which < 2; ++which) {
+                    Scene scene;
+                    scene.prototypes.push_back(MakeQuad());
+                    scene.instances.push_back({0, turned, which, true});
+                    scene.lights.push_back(lamp);
+                    tracer.SetScene(scene, metals);
+                    const Pixel p = Window(
+                        tracer.Render(kWidth, kHeight, LookDownZ(4.0f), dark), 0.5f,
+                        0.5f, 6);
+                    centre[which] = Luminance(p);
+                }
+                std::printf("  retroreflection: card centre %.4f ordinary, %.4f "
+                            "retroreflective\n",
+                            centre[0], centre[1]);
+                CHECK(std::isfinite(centre[0]) && std::isfinite(centre[1]));
+                CHECK(centre[1] > 10.0f * std::max(centre[0], 1.0e-4f));
+            }
+        }
+
         // --- No lights: facing ratio -------------------------------------------
         //
         // A scene with no light and no dome, shaded by facing ratio rather than
