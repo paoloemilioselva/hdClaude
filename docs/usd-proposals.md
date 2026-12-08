@@ -1,6 +1,6 @@
 # OpenUSD proposals hdClaude follows
 
-Status: live. Last revised 2026-11-15.
+Status: live. Last revised 2026-12-08.
 
 Some of what hdClaude renders has no home in OpenUSD yet: light spectra,
 photometric light power, camera spectral response, material spectra. Where an
@@ -182,6 +182,29 @@ adapter of its own.
   input, in that shape, so that material and light spectra are written the
   same way. This is a change of name and shape only; the semantics stay as in
   [spectral-rendering.md](spectral-rendering.md) 6.
+
+## Colour spaces
+
+- **Status (2026-12-08):** landed. OpenUSD ships `GfColorSpace` and
+  `UsdColorSpaceAPI` (26.03 and later; `colorSpace:name` on a prim, inherited
+  down the namespace), with the Color Interop Forum's names: `lin_rec709_scene`,
+  `lin_ap1_scene`, and the rest. MaterialX has its own colour space attributes
+  and its own names (`lin_rec709`, `acescg`), with a colour library that
+  converts each to `lin_rec709`.
+- **hdClaude:** MaterialX's side in full: every declared colour space on a
+  value, a texture or a document is converted by MaterialX's library, and a
+  name it does not define is reported. The working colour space, which the
+  film resolves to and colours outside Rec.709 are upsampled through, is a
+  render setting (`Working color space`) taking either naming:
+  `lin_rec709`/`lin_rec709_scene` or `acescg`/`lin_ap1_scene`.
+- **Not read:** `UsdColorSpaceAPI`. A colour USD authors outside a MaterialX
+  document -- `displayColor`, a light's `inputs:color`, a `UsdUVTexture`'s
+  values -- is taken as linear Rec.709, which is the API's own fallback, so a
+  stage that declares another space on those prims renders them in the wrong
+  primaries. Hydra does not carry the API's value to a render delegate today;
+  reading it means resolving it on the scene-index side.
+- **Open item:** read `colorSpace:name` for lights, primvars and USD-native
+  shading once Hydra carries it, through `GfColorSpace`'s own conversion.
 
 ## physLight (Weta FX)
 

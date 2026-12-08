@@ -18,6 +18,7 @@
 #include <array>
 #include <vector>
 
+#include "hdclaude/core/color_space.h"
 #include "hdclaude/gpu/acceleration_structure.h"
 #include "hdclaude/gpu/compute_pipeline.h"
 #include "hdclaude/gpu/displacement.h"
@@ -169,6 +170,13 @@ struct RenderSettings {
     /// every program that uses either without being compiled into it.
     double currentFrame = 0.0;
     double timeCodesPerSecond = 24.0;
+
+    /// The working colour space, by its MaterialX name: what every authored
+    /// colour is converted into before it becomes a spectrum, and what the
+    /// film's RGB is in. `lin_rec709` or `acescg`
+    /// (hdclaude/core/color_space.h); a name the renderer does not know is
+    /// rendered as `lin_rec709`, and reporting it is the caller's job.
+    std::string workingColorSpace = "lin_rec709";
 
     enum class FallbackLighting : std::uint8_t { SunSky, FacingRatio };
     FallbackLighting fallbackLighting = FallbackLighting::SunSky;
@@ -986,6 +994,8 @@ class PathTracer {
     /// chromaticity table, and upload all of it. Once, at construction: none of
     /// it depends on the scene.
     void BuildSpectralTables();
+    /// Rebuild the chromaticity table when the working space changes.
+    void UseWorkingColorSpace(const std::string& name);
 
     VulkanImage UploadTexture(const TextureImage& texture);
 
@@ -1173,9 +1183,12 @@ class PathTracer {
     /// table, in one buffer. Built once at construction: none of it depends on
     /// the scene, and the table costs the better part of a second to fit.
     VulkanBuffer _spectralTables;
+    /// The space the chromaticity table was built for.
+    const WorkingColorSpace* _workingSpace = &LinearRec709WorkingSpace();
     std::uint32_t _spectralSamples = 0;
     std::uint32_t _chromaTableOffset = 0;
     std::uint32_t _chromaTableSize = 0;
+    std::uint32_t _wideChromaTableOffset = 0;
     float _spectralNormalisation = 1.0f;
 
     VulkanBuffer _environmentDistribution;

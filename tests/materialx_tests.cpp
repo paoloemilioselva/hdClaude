@@ -226,6 +226,7 @@ Generated GenerateElement(mx::DocumentPtr doc, mx::TypedElementPtr element,
         mx::GenContext context(generator);
         context.registerSourceCodeSearchPath(SourceSearchPath());
         context.getOptions().hwMaxActiveLightSources = 0;
+        PrepareColorManagement(*generator, context, doc);
 
         mx::ShaderPtr shader = generator->generate(name, element, context);
         if (!shader) {
@@ -250,6 +251,9 @@ Generated GenerateMaterial(mx::DocumentPtr doc, const std::string& name)
         mx::ShaderGeneratorPtr generator = PathTracerShaderGenerator::create();
         mx::GenContext context(generator);
         context.registerSourceCodeSearchPath(SourceSearchPath());
+        // As the material compiler does: every colour space resolved to linear
+        // Rec.709 in the generated code.
+        PrepareColorManagement(*generator, context, doc);
 
         // No rasteriser lighting. This is not a tuning knob: with light sources
         // enabled, MaterialX emits light node implementations that construct
@@ -543,6 +547,115 @@ void TestHexTiledImagesGenerateAndCompile(const GlslCompiler& compiler,
     if (compiled.ok) {
         std::printf("  compiled to %zu SPIR-V words\n", compiled.spirv.size());
     }
+}
+
+/// Authored colour spaces are converted in the generated code, and textures
+/// are decoded once.
+///
+/// MaterialX resolves every declared colour space to linear Rec.709 through
+/// its own colour library, which the generator registers with linear Rec.709
+/// as the target. A texture is the exception that needs care: hdClaude decodes
+/// an sRGB curve in the sampler, so an `srgb_texture` image must reach
+/// MaterialX as `lin_rec709` -- converting it again would darken it twice --
+/// while a `g22_rec709` image is read raw and converted by MaterialX exactly.
+/// A name MaterialX does not define is reported and removed rather than left
+/// to be skipped quietly; and a document whose working space is ACEScg has its
+/// untagged *values* converted from ACEScg, but not its untagged *files*,
+/// whose encoding the document's working space does not describe.
+void TestColorSpacesAreResolved(const GlslCompiler& compiler, mx::DocumentPtr libraries)
+{
+    std::printf("  --- colour spaces ---\n");
+
+    mx::DocumentPtr doc = BuildNamedSurfaceMaterial(libraries, "standard_surface");
+    CHECK(doc != nullptr);
+    if (!doc) {
+        return;
+    }
+    mx::NodePtr shader = doc->getNode("ptShader");
+
+    // A value authored in ACEScg.
+    SetValue(shader, "base_color", mx::Color3(0.10f, 0.50f, 0.08f));
+    shader->getInput("base_color")->setColorSpace("acescg");
+    // A value in a space MaterialX does not define.
+    SetValue(shader, "specular_color", mx::Color3(1.0f, 1.0f, 1.0f));
+    shader->getInput("specular_color")->setColorSpace("ACES - ACEScg");
+
+    // An sRGB texture, decoded by the sampler.
+    mx::NodePtr srgb = AddNode(doc, "image", "albedoMap", "color3");
+    srgb->setNodeDefString("ND_image_color3");
+    AddInput(srgb, "file")->setValueString("albedo.png");
+    srgb->getInput("file")->setColorSpace("srgb_texture");
+    Connect(shader, "subsurface_color", srgb);
+    // A gamma 2.2 texture, read raw and converted by MaterialX.
+    mx::NodePtr gamma = AddNode(doc, "image", "coatMap", "color3");
+    gamma->setNodeDefString("ND_image_color3");
+    AddInput(gamma, "file")->setValueString("coat.png");
+    gamma->getInput("file")->setColorSpace("g22_rec709");
+    Connect(shader, "coat_color", gamma);
+
+    mx::ShaderGeneratorPtr generator = PathTracerShaderGenerator::create();
+    mx::GenContext context(generator);
+    const std::vector<std::string> diagnostics =
+        PrepareColorManagement(*generator, context, doc);
+    CHECK_EQ(diagnostics.size(), std::size_t(1));
+    for (const std::string& diagnostic : diagnostics) {
+        std::printf("  reported: %s\n", diagnostic.c_str());
+        CHECK(diagnostic.find("ACES - ACEScg") != std::string::npos);
+    }
+    CHECK(!shader->getInput("specular_color")->hasColorSpace());
+    // Idempotent: a second generation of the same document reports nothing new
+    // and decides nothing differently.
+    CHECK(PrepareColorManagement(*generator, context, doc).empty());
+
+    // The decode the loader is told, and the space MaterialX is told.
+    CHECK(srgb->getInput("file")->getColorSpace() == "lin_rec709");
+    CHECK(AuthoredImageColorSpace(srgb, srgb->getInput("file")) == "srgb_texture");
+    CHECK(DecideImageColorSpace("srgb_texture", true).decode == ImageDecode::Srgb);
+    CHECK(gamma->getInput("file")->getColorSpace() == "g22_rec709");
+    CHECK(DecideImageColorSpace("g22_rec709", true).decode == ImageDecode::Raw);
+    CHECK(DecideImageColorSpace("", true).decode == ImageDecode::Auto);
+    CHECK(DecideImageColorSpace("", false).decode == ImageDecode::Raw);
+    CHECK(DecideImageColorSpace("sRGB", false).decode == ImageDecode::Srgb);
+    CHECK(DecideImageColorSpace("srgb_displayp3", true).materialxSource == "lin_displayp3");
+
+    const Generated generated = GenerateMaterial(doc, "colourSpaces");
+    if (!generated.ok) {
+        std::fprintf(stderr, "  generation failed: %s\n", generated.error.c_str());
+    }
+    CHECK(generated.ok);
+    if (!generated.ok) {
+        return;
+    }
+    SaveForInspection("colourSpaces", generated.source);
+    const std::string code = StripComments(generated.source);
+    CHECK(code.find("acescg_to_lin_rec709") != std::string::npos);
+    CHECK(code.find("g22_rec709_to_lin_rec709") != std::string::npos);
+    CHECK(code.find("srgb_texture_to_lin_rec709") == std::string::npos);
+
+    GlslCompileOptions options;
+    options.moduleName = "colourSpaces";
+    const GlslCompileResult compiled =
+        compiler.Compile(generated.source + kTestKernelHarness, options);
+    if (!compiled.ok) {
+        std::fprintf(stderr, "  SPIR-V compilation failed:\n%s\n", compiled.log.c_str());
+    }
+    CHECK(compiled.ok);
+
+    // A document whose working space is ACEScg: values that declare nothing
+    // are in it, files that declare nothing are not.
+    mx::DocumentPtr aces = BuildNamedSurfaceMaterial(libraries, "standard_surface");
+    aces->setColorSpace("acescg");
+    mx::NodePtr acesShader = aces->getNode("ptShader");
+    SetValue(acesShader, "base_color", mx::Color3(0.2f, 0.4f, 0.6f));
+    mx::NodePtr untagged = AddNode(aces, "image", "plainMap", "color3");
+    untagged->setNodeDefString("ND_image_color3");
+    AddInput(untagged, "file")->setValueString("plain.png");
+    Connect(acesShader, "coat_color", untagged);
+    const Generated acesGenerated = GenerateMaterial(aces, "acesDocument");
+    CHECK(acesGenerated.ok);
+    CHECK(untagged->getInput("file")->getColorSpace() == "lin_rec709");
+    CHECK(StripComments(acesGenerated.source).find("acescg_to_lin_rec709") !=
+          std::string::npos);
 }
 
 /// What the document says about dispersion, and what it must not say.
@@ -1440,6 +1553,7 @@ int main()
     TestDisplacementGeneratesItsOwnProgram(compiler, libraries);
     TestRoutedImagesNameTheirSamplerAfterTheImage(libraries);
     TestHexTiledImagesGenerateAndCompile(compiler, libraries);
+    TestColorSpacesAreResolved(compiler, libraries);
     TestCutoutOpacityIsReadFromTheDocument(libraries);
     TestOpacityLibraryCompilesIntoTraversal(compiler, libraries);
 

@@ -1,5 +1,6 @@
 #include "test_support.h"
 
+#include "hdclaude/core/color_space.h"
 #include "hdclaude/core/hash.h"
 #include "hdclaude/core/shader_cache.h"
 #include "hdclaude/core/curve_sweep.h"
@@ -14,6 +15,7 @@
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/tessellation.h"
 
+#include <chrono>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -566,6 +568,127 @@ void TestChromaTableMatchesTheFit()
 
     std::printf("  chroma table: worst dE2000 %.2e\n", worst);
     CHECK(worst < 0.1);
+}
+
+/// The working colour spaces are the ones MaterialX and OCIO mean.
+///
+/// `lin_rec709` must be exactly what hdClaude rendered in before there was a
+/// choice -- its matrices *are* `LinearSrgbToXyz` and `XyzToLinearSrgb`, and
+/// its conversion from Rec.709 is the identity, not a product that rounds near
+/// it. `acescg` must convert to Rec.709 as MaterialX's own colour library does
+/// (cmlib's `NG_acescg_to_lin_rec709_color3`, the Bradford-adapted matrix
+/// OCIO's ACES configs use); the bar is 2e-3 because the pipeline's D65 is
+/// the one its Rec.709 matrices sum to rather than CIE's rounded xy. And a
+/// neutral must stay neutral: (1, 1, 1) in ACEScg is the pipeline's white.
+void TestWorkingColorSpaces()
+{
+    const WorkingColorSpace& rec709 = LinearRec709WorkingSpace();
+    CHECK(rec709.fromLinearRec709.IsIdentity());
+    CHECK(rec709.toLinearRec709.IsIdentity());
+    for (const Vec3& rgb : {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.2f, 0.7f, 0.1f}}) {
+        const Vec3 a = rec709.toXyz * rgb;
+        const Vec3 b = LinearSrgbToXyz(rgb);
+        CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
+    }
+    CHECK(FindWorkingColorSpace("lin_rec709") == &rec709);
+    CHECK(FindWorkingColorSpace("lin_rec709_scene") == &rec709);
+    CHECK(FindWorkingColorSpace("Linear Rec.709") == nullptr);
+
+    const WorkingColorSpace* acescg = FindWorkingColorSpace("acescg");
+    CHECK(acescg != nullptr);
+    CHECK(FindWorkingColorSpace("lin_ap1") == acescg);
+    CHECK(FindWorkingColorSpace("lin_ap1_scene") == acescg);
+    if (!acescg) {
+        return;
+    }
+    // MaterialX cmlib's matrix, rows.
+    const float materialx[9] = {1.705050992658f,  -0.621792120657f, -0.083258872001f,
+                                -0.130256417507f, 1.140804736575f,  -0.010548319068f,
+                                -0.024003356805f, -0.128968976065f, 1.15297233287f};
+    float worst = 0.0f;
+    for (int i = 0; i < 9; ++i) {
+        worst = std::max(worst, std::fabs(acescg->toLinearRec709.m[static_cast<std::size_t>(i)] -
+                                          materialx[i]));
+    }
+    std::printf("  acescg to lin_rec709: worst element off MaterialX's by %.2e\n", worst);
+    CHECK(worst < 2.0e-3f);
+
+    const Vec3 white = acescg->toXyz * Vec3{1.0f, 1.0f, 1.0f};
+    const Vec3 pipeline = D65WhitePoint();
+    CHECK(std::fabs(white.x - pipeline.x) < 1.0e-5f);
+    CHECK(std::fabs(white.y - pipeline.y) < 1.0e-5f);
+    CHECK(std::fabs(white.z - pipeline.z) < 1.0e-5f);
+    const Vec3 round = acescg->toLinearRec709 * (acescg->fromLinearRec709 *
+                                                 Vec3{0.3f, 0.6f, 0.2f});
+    CHECK(std::fabs(round.x - 0.3f) < 1.0e-5f && std::fabs(round.y - 0.6f) < 1.0e-5f &&
+          std::fabs(round.z - 0.2f) < 1.0e-5f);
+    // ACEScg's luminance weights are the Y row of its matrix.
+    CHECK(std::fabs(acescg->luminance.x + acescg->luminance.y + acescg->luminance.z -
+                    1.0f) < 1.0e-4f);
+}
+
+/// A wide working space upsamples what Rec.709 would have clipped.
+///
+/// A colour authored in ACEScg outside Rec.709 reaches the spectral boundary
+/// with a negative Rec.709 component. Through the Rec.709 table it is clamped
+/// first and comes back as a different, duller colour; through the ACEScg
+/// table, which is what the renderer uses for exactly these colours
+/// (hdclaude_upsample), it must come back far closer. The colours are ones a
+/// reflector can produce: outside Rec.709, inside what a reflectance bounded
+/// by one reaches.
+///
+/// What the ACEScg table is *not* for is colours inside Rec.709. A
+/// chromaticity table pins the largest channel to one, and many of a wide
+/// space's full-brightness chromaticities have no reflectance to fit, so the
+/// cells near them are compromised; the renderer keeps those colours on the
+/// Rec.709 table, which is what `TestChromaTableMatchesTheFit` covers. The
+/// table's cells must still all be finite.
+void TestWideWorkingSpaceKeepsSaturatedColour()
+{
+    const WorkingColorSpace* acescg = FindWorkingColorSpace("acescg");
+    CHECK(acescg != nullptr);
+    if (!acescg) {
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const ChromaTable wide = BuildChromaTable(*acescg);
+    std::printf("  acescg table built in %.0f ms\n",
+                std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - start)
+                    .count());
+    const ChromaTable narrow = BuildChromaTable();
+    CHECK(wide.Valid());
+    if (!wide.Valid()) {
+        return;
+    }
+    bool finite = true;
+    for (float coefficient : wide.coefficients) {
+        finite = finite && std::isfinite(coefficient);
+    }
+    CHECK(finite);
+
+    // The XYZ a tabulated reflectance integrates to, from a colour in the
+    // table's space. IntegrateSpectrum answers in Rec.709, which is linear, so
+    // converting its answer loses nothing.
+    const auto roundTrip = [](const ChromaTable& table, const Vec3& rgb) {
+        SpectrumFit fit;
+        fit.chroma = LookUpChroma(table, rgb);
+        fit.scale = std::max({rgb.x, rgb.y, rgb.z, 0.0f});
+        return LinearSrgbToXyz(IntegrateSpectrum(fit));
+    };
+    for (const Vec3& colour : {Vec3{0.12f, 0.45f, 0.10f}, Vec3{0.10f, 0.30f, 0.35f}}) {
+        const Vec3 xyz = acescg->toXyz * colour;
+        const Vec3 asRec709 = acescg->toLinearRec709 * colour;
+        CHECK(std::min({asRec709.x, asRec709.y, asRec709.z}) < 0.0f);
+        const double viaWide = DeltaE2000(XyzToLab(xyz), XyzToLab(roundTrip(wide, colour)));
+        const double viaNarrow =
+            DeltaE2000(XyzToLab(xyz), XyzToLab(roundTrip(narrow, asRec709)));
+        std::printf("  ACEScg (%.2f, %.2f, %.2f): dE2000 %.2f through acescg, %.2f "
+                    "clipped to lin_rec709\n",
+                    colour.x, colour.y, colour.z, viaWide, viaNarrow);
+        CHECK(viaWide < 1.5);
+        CHECK(viaNarrow > 2.5 * viaWide);
+    }
 }
 
 /// The packet must estimate a spectral integral without bias.
@@ -3636,6 +3759,8 @@ int main()
     TestMunsellColorCheckerRoundTrips();
     TestEmissionUpsamplingPreservesColourAndMagnitude();
     TestChromaTableMatchesTheFit();
+    TestWorkingColorSpaces();
+    TestWideWorkingSpaceKeepsSaturatedColour();
     TestHeroPacketIntegratesUnbiased();
     TestBlackbodyLandsOnThePlanckianLocus();
     TestDispersionReproducesItsAbbeNumber();

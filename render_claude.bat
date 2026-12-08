@@ -78,6 +78,11 @@ IF "%~1"=="" (
   ECHO                                  with the stand-in sun and sky
   ECHO   HDCLAUDE_FALLBACK_BACKGROUND   default 0.18  grey behind a facingRatio
   ECHO                                  stage; 0 is black
+  ECHO   HDCLAUDE_WORKING_COLOR_SPACE   lin_rec709 ^(default^) or acescg: the
+  ECHO                                  RGB the EXR is in, and what colours
+  ECHO                                  outside Rec.709 upsample through. Pass
+  ECHO                                  the same to hdClaudeDisplayTransform
+  ECHO                                  --working-space
   ECHO   HDCLAUDE_ENVIRONMENT_INTENSITY default 1     stand-in sky, sunSky only
   ECHO   HDCLAUDE_SUN_INTENSITY         default 1     stand-in sun, sunSky only
   ECHO   HDCLAUDE_UP_AXIS               Y ^(default^) or Z, the stage's up axis,

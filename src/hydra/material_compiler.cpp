@@ -425,58 +425,24 @@ std::map<std::string, std::string> ResolvedTexturePaths(
 
 /// How the bytes behind an <image> node are to be read.
 ///
-/// MaterialX and USD each say this a different way and an asset uses whichever
-/// its exporter wrote:
-///
-///   * a `colorspace` attribute on the `file` input -- what a MaterialX
-///     document authors, and the only one of the three that is explicit;
-///   * a `sourceColorSpace` input -- what a `UsdUVTexture` authors, and what
-///     hdMtlx carries across as an input rather than as an attribute;
-///   * nothing at all, in which case the node's *type* is the answer. An
-///     `image` returning `color3` or `color4` is colour, and an 8-bit file
-///     holding it is sRGB-encoded; one returning `float`, `vector2` or
-///     `vector3` is data, and decoding data as sRGB is what turns a flat
-///     normal map into a tilt and a subtle bump into a dent.
-///
-/// The chess set relies on the third: its normal, roughness and metalness maps
-/// are JPEGs on `vector3` and `float` nodes with no colour space anywhere.
+/// The decision is `hdclaude::DecideImageColorSpace`'s, shared with the
+/// generator so that what the sampler decodes and what MaterialX converts
+/// afterwards cannot disagree: an sRGB curve is decoded here, before filtering,
+/// and every other declared space is read raw and converted by MaterialX.
 HdClaudeTextureColorSpace ImageColorSpace(const mx::NodePtr& node,
                                           const mx::InputPtr& fileInput)
 {
-    // Non-inherited on purpose. A document routinely declares its *working*
-    // space at the top -- the chess set says `colorspace="lin_rec709"` on
-    // <materialx> -- and reading that as the file's encoding would call every
-    // texture in it linear.
-    std::string declared = fileInput->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
-    if (declared.empty()) {
-        if (const mx::InputPtr source = node->getInput("sourceColorSpace")) {
-            declared = source->getValueString();
-        }
-    }
-    if (!declared.empty() && declared != "auto") {
-        // "auto" is `UsdUVTexture`'s default and its own word for "the file
-        // decides", so it is deliberately not a declaration; reading it as one
-        // would call every UsdPreviewSurface texture linear.
-        //
-        // `g22_rec709` is gamma 2.2 rather than the sRGB curve exactly, but the
-        // two differ only in the bottom of the ramp and the hardware decode is
-        // much closer to it than no decode at all.
-        return (declared == "srgb_texture" || declared == "sRGB" ||
-                declared == "g22_rec709")
-                   ? HdClaudeTextureColorSpace::Srgb
-                   : HdClaudeTextureColorSpace::Raw;
-    }
-
     const std::string& type = node->getType();
-    if (type == "color3" || type == "color4") {
-        return HdClaudeTextureColorSpace::Auto;
+    const bool colour =
+        type == "color3" || type == "color4" || type == "multioutput";
+    switch (hdclaude::DecideImageColorSpace(
+                hdclaude::AuthoredImageColorSpace(node, fileInput), colour)
+                .decode) {
+        case hdclaude::ImageDecode::Srgb: return HdClaudeTextureColorSpace::Srgb;
+        case hdclaude::ImageDecode::Raw:  return HdClaudeTextureColorSpace::Raw;
+        case hdclaude::ImageDecode::Auto: break;
     }
-    if (type == "multioutput") {
-        // A `UsdUVTexture` with `sourceColorSpace` left at its "auto" default,
-        // which USD defines as "the file decides".
-        return HdClaudeTextureColorSpace::Auto;
-    }
-    return HdClaudeTextureColorSpace::Raw;
+    return HdClaudeTextureColorSpace::Auto;
 }
 
 /// The UDIM tiles a `<UDIM>` path actually has, in ascending order.
@@ -694,25 +660,6 @@ void ResolvePrimvarReaders(const mx::DocumentPtr& document, const std::string& n
             readers.push_back(node);
         }
     }
-/// Whether `declared` and `authored` are the same tuple of floats under two
-/// spellings -- `color3` and `vector3`, `color4` and `vector4` -- on a node
-/// translated from one of USD's own shader types, where the two
-/// specifications disagree about the spelling and nothing else. A MaterialX
-/// document that types an input wrongly is still reported.
-bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& declared,
-                               const std::string& authored)
-{
-    static const std::set<std::string> kUsdNodes = {
-        "UsdPreviewSurface", "UsdUVTexture", "UsdTransform2d", "UsdPrimvarReader"};
-    if (kUsdNodes.count(node->getCategory()) == 0) {
-        return false;
-    }
-    const auto pair = [&](const char* a, const char* b) {
-        return (declared == a && authored == b) || (declared == b && authored == a);
-    };
-    return pair("color3", "vector3") || pair("color4", "vector4");
-}
-
 
     for (const mx::NodePtr& node : readers) {
         const mx::InputPtr varname = node->getInput("varname");
@@ -747,6 +694,25 @@ bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& decla
     }
 }
 
+/// Whether `declared` and `authored` are the same tuple of floats under two
+/// spellings -- `color3` and `vector3`, `color4` and `vector4` -- on a node
+/// translated from one of USD's own shader types, where the two
+/// specifications disagree about the spelling and nothing else. A MaterialX
+/// document that types an input wrongly is still reported.
+bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& declared,
+                               const std::string& authored)
+{
+    static const std::set<std::string> kUsdNodes = {
+        "UsdPreviewSurface", "UsdUVTexture", "UsdTransform2d", "UsdPrimvarReader"};
+    if (kUsdNodes.count(node->getCategory()) == 0) {
+        return false;
+    }
+    const auto pair = [&](const char* a, const char* b) {
+        return (declared == a && authored == b) || (declared == b && authored == a);
+    };
+    return pair("color3", "vector3") || pair("color4", "vector4");
+}
+
 /// Drop inputs the node's declaration does not have.
 ///
 /// A stage authored against a newer MaterialX than the one hdClaude links
@@ -755,23 +721,6 @@ bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& decla
 /// MaterialX then cannot resolve the node's definition at all, and a single
 /// unknown input costs the whole material and, because a material that fails
 /// to compile is reported rather than approximated, the whole scene.
-            } else if (declared->getType() != input->getType() &&
-                       SameTupleUnderUsdSpelling(node, declared->getType(),
-                                                 input->getType())) {
-                // USD's own shader types spell some inputs differently from
-                // MaterialX's definitions of them: `UsdUVTexture`'s `scale` and
-                // `bias` are `float4` in USD's specification and `color4` in
-                // MaterialX's, and hdMtlx carries the USD spelling across as
-                // `vector4`. The values are the same four floats, so the input
-                // is given MaterialX's type rather than dropped -- dropping it
-                // read every UsdPreviewSurface normal map, authored with a
-                // scale of 2 and a bias of -1, without its remap.
-                HdClaudeTrace("material %s: node '%s' input '%s' authored %s, "
-                              "read as MaterialX's %s",
-                              name.c_str(), node->getName().c_str(),
-                              input->getName().c_str(), input->getType().c_str(),
-                              declared->getType().c_str());
-                input->setType(declared->getType());
 ///
 /// Removing the input renders the material as the rest of its authored values
 /// say, which is what every other renderer does with an input it does not
@@ -806,6 +755,23 @@ void PruneUndeclaredInputs(const mx::DocumentPtr& document, const std::string& n
                 definition->getActiveInput(input->getName());
             if (!declared) {
                 mismatched.emplace_back(input->getName(), "no such input");
+            } else if (declared->getType() != input->getType() &&
+                       SameTupleUnderUsdSpelling(node, declared->getType(),
+                                                 input->getType())) {
+                // USD's own shader types spell some inputs differently from
+                // MaterialX's definitions of them: `UsdUVTexture`'s `scale` and
+                // `bias` are `float4` in USD's specification and `color4` in
+                // MaterialX's, and hdMtlx carries the USD spelling across as
+                // `vector4`. The values are the same four floats, so the input
+                // is given MaterialX's type rather than dropped -- dropping it
+                // read every UsdPreviewSurface normal map, authored with a
+                // scale of 2 and a bias of -1, without its remap.
+                HdClaudeTrace("material %s: node '%s' input '%s' authored %s, "
+                              "read as MaterialX's %s",
+                              name.c_str(), node->getName().c_str(),
+                              input->getName().c_str(), input->getType().c_str(),
+                              declared->getType().c_str());
+                input->setType(declared->getType());
             } else if (declared->getType() != input->getType()) {
                 // A renamed *type* is the other half of the same problem: the
                 // playground authors `geometry_opacity` as a colour where
@@ -1369,6 +1335,13 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
             hdclaude::PathTracerShaderGenerator::create();
         mx::GenContext context(generator);
         context.registerSourceCodeSearchPath(_sourceSearchPath);
+        // Every authored colour space resolved to linear Rec.709 in the code,
+        // which the working space takes from at the spectral boundary. What
+        // MaterialX cannot convert is said, not dropped.
+        for (const std::string& diagnostic :
+             hdclaude::PrepareColorManagement(*generator, context, document)) {
+            TF_WARN("hdClaude: material %s: %s", name.c_str(), diagnostic.c_str());
+        }
         // Values are baked in rather than driven through a uniform block. The
         // block would be the better long-term answer -- it lets a parameter
         // change avoid a recompile -- but it needs std140 offsets computed from
@@ -1517,6 +1490,9 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         mx::GenContext context(generator);
         context.registerSourceCodeSearchPath(_sourceSearchPath);
         context.getOptions().shaderInterfaceType = mx::SHADER_INTERFACE_REDUCED;
+        // As the surface is generated; anything unconvertible was reported
+        // there, from the same declarations.
+        hdclaude::PrepareColorManagement(*generator, context, document);
 
         // Its own scan and its own texture order. The two programs generate
         // separately and each numbers its samplers from zero, so a height map
@@ -2083,6 +2059,9 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
             mx::GenContext context(generator);
             context.registerSourceCodeSearchPath(_sourceSearchPath);
             context.getOptions().shaderInterfaceType = mx::SHADER_INTERFACE_REDUCED;
+            // As each material's surface is generated, which reported anything
+            // unconvertible already.
+            hdclaude::PrepareColorManagement(*generator, context, document);
 
             // Every path in the library was baked resolved when each material's
             // opacity was taken out, so the document is the only authority.

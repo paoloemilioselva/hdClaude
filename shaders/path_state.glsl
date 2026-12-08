@@ -126,6 +126,17 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // RenderSettings::currentFrame.
     float currentFrame;
     float currentTime;
+    // The working colour space (hdclaude/core/color_space.h), each 3x3 matrix
+    // as three rows padded to four: linear Rec.709 to the working space, which
+    // every colour is converted by as it becomes a spectrum, and CIE XYZ to
+    // it, which the film resolves to. Read through hdclaude_to_working and
+    // hdclaude_xyz_to_working.
+    vec4  linearRec709ToWorking[3];
+    vec4  xyzToWorking[3];
+    // Where the working space's own chromaticity table starts, for colours
+    // outside Rec.709 (hdclaude_upsample); zero when the working space is
+    // Rec.709 and there is none.
+    uint  wideChromaTableOffset;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;
@@ -1333,7 +1344,7 @@ vec4 hdclaude_reflectance_sigmoid(vec4 x)
 /// `rgb` is expected to have its largest component at one. Bilinear in the two
 /// free ratios, exact in the face, which is the same lookup `LookUpChroma`
 /// performs on the host so the two describe one function.
-vec3 hdclaude_chroma_coefficients(vec3 chroma, uint face)
+vec3 hdclaude_chroma_coefficients(vec3 chroma, uint face, uint tableOffset)
 {
     vec2 ratio;
     if (face == 0u)      { ratio = vec2(chroma.y, chroma.z); }
@@ -1348,7 +1359,7 @@ vec3 hdclaude_chroma_coefficients(vec3 chroma, uint face)
     uvec2 high = uvec2(min(low.x + 1u, size - 1u), min(low.y + 1u, size - 1u));
     vec2 t = position - vec2(low);
 
-    uint base = frame.chromaTableOffset + face * size * size * 3u;
+    uint base = tableOffset + face * size * size * 3u;
     vec3 result;
     for (uint component = 0u; component < 3u; ++component)
     {
@@ -1361,13 +1372,37 @@ vec3 hdclaude_chroma_coefficients(vec3 chroma, uint face)
     return result;
 }
 
-/// Upsample an authored RGB to the four lanes.
+/// Linear Rec.709 to the working colour space.
+///
+/// Every colour a material, a light or a texture hands the transport is
+/// linear Rec.709, because MaterialX resolves every authored colour space to
+/// it in the generated code. The working space is what that colour becomes a
+/// spectrum from, and the conversion has to come *before* any clamp: a
+/// saturated ACEScg colour arrives with a negative Rec.709 component and is
+/// whole again here.
+vec3 hdclaude_to_working(vec3 rgb)
+{
+    return vec3(dot(frame.linearRec709ToWorking[0].xyz, rgb),
+                dot(frame.linearRec709ToWorking[1].xyz, rgb),
+                dot(frame.linearRec709ToWorking[2].xyz, rgb));
+}
+
+/// CIE XYZ, adapted to the pipeline's D65, to the working colour space.
+vec3 hdclaude_xyz_to_working(vec3 xyz)
+{
+    return vec3(dot(frame.xyzToWorking[0].xyz, xyz),
+                dot(frame.xyzToWorking[1].xyz, xyz),
+                dot(frame.xyzToWorking[2].xyz, xyz));
+}
+
+/// One colour to the four lanes through one chromaticity table, in the
+/// table's own space.
 ///
 /// The magnitude is divided out and reapplied, so this is bounded by that
 /// magnitude and never negative -- a reflectance cannot create energy, and an
 /// emitter of any brightness is expressible. The same decomposition the host
 /// fitter uses (`hdclaude/core/spectrum.h`).
-vec4 hdclaude_upsample(vec3 rgb, vec4 lambda)
+vec4 hdclaude_upsample_through(vec3 rgb, vec4 lambda, uint tableOffset)
 {
     vec3 clamped = max(rgb, vec3(0.0));
     float scale = max(clamped.r, max(clamped.g, clamped.b));
@@ -1379,9 +1414,40 @@ vec4 hdclaude_upsample(vec3 rgb, vec4 lambda)
                     ? (clamped.r >= clamped.b ? 0u : 2u)
                     : (clamped.g >= clamped.b ? 1u : 2u);
 
-    vec3 c = hdclaude_chroma_coefficients(clamped / scale, face);
+    vec3 c = hdclaude_chroma_coefficients(clamped / scale, face, tableOffset);
     vec4 t = (lambda - kHdclaudeLambdaMin) / (kHdclaudeLambdaMax - kHdclaudeLambdaMin);
     return scale * hdclaude_reflectance_sigmoid((c.x * t + c.y) * t + c.z);
+}
+
+/// The part of the band below Rec.709's gamut, as a fraction of the colour's
+/// largest component, over which a colour moves from the Rec.709 table to the
+/// working space's: wide enough that crossing the boundary is not a seam.
+const float kHdclaudeGamutBlend = 0.05;
+
+/// Upsample an authored linear Rec.709 RGB to the four lanes.
+///
+/// A colour inside Rec.709 goes through the Rec.709 table, exactly as it
+/// always has -- that table fits it best, because a chromaticity table pins
+/// the largest channel to one, and many of a wide space's full-brightness
+/// chromaticities have no reflectance to fit (hdclaude/core/spectrum.h). A
+/// colour *outside* Rec.709, which arrives with a negative component when a
+/// material authored it in ACEScg, would be clipped by that table; with a
+/// wider working space it goes through the working space's own table instead,
+/// whole, blending in over `kHdclaudeGamutBlend` so the boundary is not seen.
+/// With `lin_rec709` there is no second table and it is clipped, as before.
+vec4 hdclaude_upsample(vec3 rgb, vec4 lambda)
+{
+    vec4 inside = hdclaude_upsample_through(rgb, lambda, frame.chromaTableOffset);
+    float lowest = min(rgb.r, min(rgb.g, rgb.b));
+    if (frame.wideChromaTableOffset == 0u || !(lowest < 0.0))
+    {
+        return inside;
+    }
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    float outside = clamp(-lowest / (kHdclaudeGamutBlend * max(peak, 1.0e-6)), 0.0, 1.0);
+    vec4 whole = hdclaude_upsample_through(hdclaude_to_working(rgb), lambda,
+                                           frame.wideChromaTableOffset);
+    return mix(inside, whole, outside);
 }
 
 /// Van de Hulst's inversion: the single-scattering albedo a walk must be given
@@ -1556,7 +1622,7 @@ vec4 hdclaude_upsample_emission(vec3 rgb, vec4 lambda)
 /// dispersion or fog, runs in one -- so it scales this as it scales a spectrum.
 vec4 hdclaude_film_emission(vec3 rgb, vec4 lambda)
 {
-    return frame.facingRatio != 0u ? vec4(rgb, 0.0)
+    return frame.facingRatio != 0u ? vec4(hdclaude_to_working(rgb), 0.0)
                                    : hdclaude_upsample_emission(rgb, lambda);
 }
 

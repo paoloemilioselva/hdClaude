@@ -239,10 +239,12 @@ void main()
 
         uint pixel = pathPixel.values[path];
         guideSurface.values[3u * pixel] = vec4(normal, roughness);
+        // In the working space, as the film's colour is: a denoiser or a
+        // reconstruction divides one by the other.
         guideSurface.values[3u * pixel + 1u] =
-            vec4(max(hdclaude_bsdf.guideDiffuse, vec3(0.0)), 0.0);
+            vec4(max(hdclaude_to_working(hdclaude_bsdf.guideDiffuse), vec3(0.0)), 0.0);
         guideSurface.values[3u * pixel + 2u] =
-            vec4(max(hdclaude_bsdf.guideSpecular, vec3(0.0)), 0.0);
+            vec4(max(hdclaude_to_working(hdclaude_bsdf.guideSpecular), vec3(0.0)), 0.0);
 
         // The probe the specular hit distance is measured along: the view
         // reflected about the normal the closures answer to, which is the

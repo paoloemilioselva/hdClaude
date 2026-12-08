@@ -8,6 +8,7 @@
 // Reading and writing go through Hio, which is already a dependency of the
 // delegate, so the gallery pipeline adds no image library of its own.
 
+#include "hdclaude/core/color_space.h"
 #include "hdclaude/core/display.h"
 
 #include "pxr/imaging/hio/image.h"
@@ -29,7 +30,8 @@ namespace {
 int Usage()
 {
     std::cerr << "Usage: hdClaudeDisplayTransform <linear-input> "
-                 "<display-output> [--exposure <stops>]\n";
+                 "<display-output> [--exposure <stops>] "
+                 "[--working-space <lin_rec709|acescg>]\n";
     return 2;
 }
 
@@ -43,15 +45,27 @@ std::uint8_t ToByte(float unit)
 
 int main(int argc, char** argv)
 try {
-    if (argc != 3 && argc != 5) {
+    if (argc < 3 || (argc - 3) % 2 != 0) {
         return Usage();
     }
     float exposure = 0.0f;
-    if (argc == 5) {
-        if (std::string(argv[3]) != "--exposure") {
+    // The space the render's RGB is in: the delegate's working colour space,
+    // which an EXR does not record. Converted to Rec.709 before the display
+    // encoding, which is sRGB's.
+    const hdclaude::WorkingColorSpace* space = &hdclaude::LinearRec709WorkingSpace();
+    for (int i = 3; i + 1 < argc; i += 2) {
+        const std::string option = argv[i];
+        if (option == "--exposure") {
+            exposure = std::stof(argv[i + 1]);
+        } else if (option == "--working-space") {
+            space = hdclaude::FindWorkingColorSpace(argv[i + 1]);
+            if (space == nullptr) {
+                std::cerr << "Not a working colour space: " << argv[i + 1] << '\n';
+                return Usage();
+            }
+        } else {
             return Usage();
         }
-        exposure = std::stof(argv[4]);
     }
 
     // Raw, unflipped: the renderer's row 0 is the bottom of the image and the
@@ -85,7 +99,9 @@ try {
     std::vector<std::uint8_t> display(pixels * 4);
     for (std::size_t pixel = 0; pixel < pixels; ++pixel) {
         const hdclaude::Vec3 encoded = hdclaude::SceneLinearToDisplaySrgb(
-            {linear[pixel * 4], linear[pixel * 4 + 1], linear[pixel * 4 + 2]},
+            space->toLinearRec709 * hdclaude::Vec3{linear[pixel * 4],
+                                                   linear[pixel * 4 + 1],
+                                                   linear[pixel * 4 + 2]},
             exposure);
         display[pixel * 4 + 0] = ToByte(encoded.x);
         display[pixel * 4 + 1] = ToByte(encoded.y);

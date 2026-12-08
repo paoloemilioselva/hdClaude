@@ -126,8 +126,27 @@ set HDCLAUDE_SUBDIVISION_LEVEL=2      :: 0 to 10; default 0, the control cage
 set HDCLAUDE_EXPOSURE=0               :: stops, applied after the film resolves
 set HDCLAUDE_FALLBACK_LIGHTING=sunSky :: a stage with no lights; default facingRatio
 set HDCLAUDE_FALLBACK_BACKGROUND=0    :: its background grey; default 0.18
+set HDCLAUDE_WORKING_COLOR_SPACE=acescg :: the output's RGB; default lin_rec709
 set HDCLAUDE_DEVICE=5060              :: substring of the GPU to select
 ```
+
+**Colour spaces.** Every colour space a MaterialX document declares -- on a
+value, on a texture, or on the document as its working space -- is converted
+to linear Rec.709 in the generated code by MaterialX's own colour library,
+as MaterialX's renderers do. A name MaterialX does not define is reported and
+read as linear Rec.709. An sRGB texture is decoded by the sampler before
+filtering; every other declared encoding is read raw and converted exactly.
+
+The `Working color space` (`HDCLAUDE_WORKING_COLOR_SPACE`) is where that
+colour goes next: the RGB the color AOV and the albedo AOVs are in, and how
+colours outside Rec.709 become spectra. In `lin_rec709`, the default, such a
+colour is clipped to Rec.709 first. In `acescg` it is upsampled through an
+ACEScg table whole, which keeps the saturated colours a spectrum can carry and
+Rec.709 cannot; colours inside Rec.709 render exactly as before. Match it to
+the host's scene-linear space: an ACES OCIO config's `scene_linear` role is
+ACEScg, so set `acescg` when viewing through one. OpenUSD's names
+`lin_rec709_scene` and `lin_ap1_scene` are accepted too. For a usdrecord EXR,
+pass the same space to `hdClaudeDisplayTransform --working-space`.
 
 A stage with no lights of its own (no UsdLux light, no dome) is not lit by
 default. Each surface shows its material's albedo times the cosine to the eye,

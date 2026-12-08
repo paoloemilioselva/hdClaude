@@ -1,5 +1,6 @@
 #include "render_pass.h"
 
+#include "hdclaude/core/color_space.h"
 #include "hdclaude/core/environment.h"
 
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include "pxr/base/tf/diagnostic.h"
 #include "pxr/base/tf/enum.h"
 #include "pxr/base/tf/getenv.h"
+#include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/plug/plugin.h"
 #include "pxr/base/plug/registry.h"
 #include "pxr/base/tf/hash.h"
@@ -83,6 +85,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (textureQuality)
                          (textureMemoryLimit)
                          (textureCompression)
+                         (workingColorSpace)
                          (denoiser)
                          (denoiserQuality)
                          (denoiserDevice)
@@ -1465,6 +1468,24 @@ void HdClaudeRenderPass::_Execute(
     settings.reconstructionModel = model;
     settings.currentFrame = _currentFrame;
     settings.timeCodesPerSecond = _timeCodesPerSecond;
+    // Reported once per name, and rendered as the default rather than guessed
+    // at: a misspelled space would otherwise be a plausible picture in the
+    // wrong primaries.
+    {
+        std::string workingSpace = _renderDelegate->GetRenderSetting<std::string>(
+            _tokens->workingColorSpace, std::string("lin_rec709"));
+        if (hdclaude::FindWorkingColorSpace(workingSpace) == nullptr) {
+            if (_reportedWorkingColorSpace != workingSpace) {
+                _reportedWorkingColorSpace = workingSpace;
+                TF_WARN("hdClaude: \"%s\" is not a working color space hdClaude "
+                        "knows, so it renders in lin_rec709. Use one of: %s.",
+                        workingSpace.c_str(),
+                        TfStringJoin(hdclaude::WorkingColorSpaceNames(), ", ").c_str());
+            }
+            workingSpace = "lin_rec709";
+        }
+        settings.workingColorSpace = workingSpace;
+    }
     settings.lightGeometry = _renderDelegate->GetRenderSetting<bool>(
         _tokens->lightGeometry, false);
     // Named rather than numbered, and matched exactly: anything that is not

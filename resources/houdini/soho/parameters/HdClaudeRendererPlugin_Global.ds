@@ -262,6 +262,32 @@
         disablewhen "{ lightGeometry_control == block } { lightGeometry_control == none }"
     }
     parm {
+        name    "workingColorSpace_control"
+        label   "Working color space"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "workingColorSpace"
+        label   "Working color space"
+        type    string
+        size    1
+        default { "lin_rec709" }
+        parmtag { "spare_category" "Color" }
+        parmtag { "usdvaluetype" "string" }
+        menu {
+            "lin_rec709" "lin_rec709"
+            "acescg" "acescg"
+        }
+        disablewhen "{ workingColorSpace_control == block } { workingColorSpace_control == none }"
+    }
+    parm {
         name    "subdivisionLevel_control"
         label   "Subdivision level"
         type    string

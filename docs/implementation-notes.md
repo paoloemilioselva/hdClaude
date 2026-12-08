@@ -9265,3 +9265,86 @@ RenderMan. The Real_Time variant references the same images as PNGs and
 renders as authored. These failures appear in the render stats
 (`materialFallbacks`), which usdrecord does not print, so a usdrecord render
 shows magenta without any console message.
+
+## 2026-12-08 -- Colour spaces, and a working colour space for the spectral boundary
+
+**What was missing.** Only the sRGB transfer curve of a texture was honoured.
+Every other declared colour space -- `acescg` on a value, `g22_rec709` or
+`lin_adobergb` on a texture, a document whose working space is ACEScg -- was
+read as linear Rec.709, and a name hdClaude did not recognise was read as raw
+data without a word. The film resolved to linear Rec.709 only.
+
+**MaterialX's side.** `PrepareColorManagement` registers MaterialX's own
+`DefaultColorManagementSystem` on every generator, with `lin_rec709` as the
+target. MaterialX's colour library converts *to* `lin_rec709` and to nothing
+else, in 1.39.3, 1.39.4 and 1.39.5 alike, and it is what MaterialX's own GLSL
+renderers do. No generated program therefore depends on the working space,
+and switching it compiles nothing. Textures need one rule, because the sampler
+decodes the sRGB curve before filtering: an image declared in a space whose
+curve *is* sRGB's (`srgb_texture`, `sRGB`, `srgb_displayp3`) is decoded by the
+sampler and handed to MaterialX as the linear space that leaves; every other
+declared space is read raw and converted by MaterialX exactly. That makes
+`g22_rec709` exact where it used to be approximated by the sRGB curve. An
+untagged colour image is given `lin_rec709` explicitly, so a document's
+working space is not read as its files' encoding, which is the reading this
+code has always held to. The authored name is kept in
+`hdclaude_authoredcolorspace` on the file input, because the texture requests
+are collected after generation and must see what was authored, not what
+MaterialX was told. A name MaterialX does not define (`ACES - ACEScg`, an OCIO
+name) is reported once per material and removed, so it reads as `lin_rec709`
+rather than being skipped with a message on stderr.
+
+**The working colour space.** `lin_rec709` (default) or `acescg`, a render
+setting and `HDCLAUDE_WORKING_COLOR_SPACE`; OpenUSD's `lin_rec709_scene` and
+`lin_ap1_scene` are accepted. ACEScg is related to XYZ through a Bradford
+adaptation from the ACES white to the pipeline's own D65, as OCIO's ACES
+configs do; its conversion to Rec.709 agrees with MaterialX cmlib's matrix to
+2e-4. It sets the film's primaries, the albedo guides' and AOVs', and the
+facing-ratio colour.
+
+**Why colours inside Rec.709 keep the Rec.709 table.** The first version
+upsampled every colour through an ACEScg chromaticity table. A Rec.709 red
+came back 2.9 dE2000 off through it, against 0.09 through the Rec.709 table.
+The table pins a chromaticity's largest channel to one, and many of a wide
+space's full-brightness chromaticities have no reflectance at all -- the
+sigmoid is bounded by one at every wavelength -- so those cells hold the
+closest fit, and bilinear interpolation carries their error inward. Jakob and
+Hanika avoid this with a third, brightness axis, which costs far more than a
+runtime build can. So `hdclaude_upsample` uses the Rec.709 table for every
+colour inside Rec.709, exactly as before, and the working space's table only
+for colours outside it, blending over the 5% of the colour's peak below zero
+so the gamut boundary is not a seam. Measured: an ACEScg render of a lit
+quad, converted back to Rec.709, matches the Rec.709 render to 4e-7; an
+emitter authored outside Rec.709 resolves 1.10 dE2000 from what was authored
+in ACEScg and 3.89 in Rec.709, where it is clipped.
+
+**Building a wide table.** Filled from the saturated corner, as the Rec.709
+table is, the ACEScg table was 26 dE2000 off for Rec.709 colours: the
+corner's fits cannot converge, and each seeded the next. Filling from white
+outward, retrying an unconverged seeded fit from cold, and capping a wide
+table's fits at 80 iterations (the unreachable cells otherwise run all 600)
+brings it to 1.8 s on three threads, one per face. The Rec.709 table is built
+exactly as before, so the default renders what it rendered. Each table is
+built once per process.
+
+**Not done.** `UsdColorSpaceAPI` is not read (docs/usd-proposals.md); a
+light's colour, `displayColor` and a dome's texels are taken as linear
+Rec.709. A float texture declared `srgb_texture` is still read linear: the
+loader decides float-ness after generation, and nothing in the gallery does
+it.
+
+**Measured on a chart.** The Met's Digital ColorChecker SG asset
+(`DCSG_MMAGrayscale_Umbrellas_Stager_PhysicalLights_HDRI_061526.usdz`, camera
+`render_camera_n3d`, 1600 px, 256 spp, OpenUSD 26.08) was rendered three
+times through usdrecord: as authored, and with a session layer setting the
+chart's `UsdUVTexture` to flat white and to flat black through `scale` and
+`bias`. Each patch's albedo is then (chart - black) / (white - black), which
+removes the uneven lighting and the specular floor, and is compared with the
+chart texture's sRGB-decoded value. Over the 140 patches: mean 0.42 dE2000,
+median 0.32, worst 1.81, identical in `lin_rec709` and `acescg`, as it must
+be for a chart whose every colour is inside Rec.709. The largest errors are
+neutrals: the texture's greys lean slightly green and come back slightly more
+neutral. The measurement needed the `scale` and `bias` fix of the same day --
+before it, the override changed nothing. One more thing it showed: usdrecord's
+EXRs carry a `chromaticities` attribute saying Rec.709 whatever the working
+space is; Hio writes it, and a render delegate has no say in it.

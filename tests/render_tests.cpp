@@ -1394,6 +1394,99 @@ int main()
             CHECK_NEAR(centre.r / centre.g, 1.0, 0.25);
         }
 
+        // --- Working colour space ---------------------------------------------
+        //
+        // The working space changes the film's primaries and nothing about the
+        // transport of a colour inside Rec.709, which still upsamples through
+        // the Rec.709 table. So the lit red quad, rendered in ACEScg and
+        // converted back to Rec.709, must be the Rec.709 render to within the
+        // rounding of a matrix product: the sampler is deterministic, so the
+        // two renders trace the same paths.
+        //
+        // And it changes what happens to a colour *outside* Rec.709. An
+        // emitter authored in ACEScg outside Rec.709 arrives with a negative
+        // Rec.709 component; in lin_rec709 it is clipped before it becomes a
+        // spectrum, and in acescg it goes through the ACEScg table whole. Seen
+        // directly, its colour must come back closer to what was authored --
+        // measured in XYZ, which is independent of either space.
+        {
+            const WorkingColorSpace* acescg = FindWorkingColorSpace("acescg");
+            CHECK(acescg != nullptr);
+
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 1, true});
+            tracer.SetScene(scene, materials);
+
+            RenderSettings rec709 = settings;
+            rec709.workingColorSpace = "lin_rec709";
+            RenderSettings aces = settings;
+            aces.workingColorSpace = "acescg";
+            const std::vector<float> narrow =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), rec709);
+            const std::vector<float> wide =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), aces);
+            double worst = 0.0;
+            double scale = 0.0;
+            for (std::size_t i = 0; i + 3 < narrow.size(); i += 4) {
+                const Vec3 back = acescg->toLinearRec709 *
+                                  Vec3{wide[i], wide[i + 1], wide[i + 2]};
+                worst = std::max({worst, std::fabs(double(back.x) - narrow[i]),
+                                  std::fabs(double(back.y) - narrow[i + 1]),
+                                  std::fabs(double(back.z) - narrow[i + 2])});
+                scale = std::max({scale, double(narrow[i]), double(narrow[i + 1]),
+                                  double(narrow[i + 2])});
+            }
+            std::printf("  acescg render back in lin_rec709: worst difference %.2e "
+                        "of a peak of %.3f\n",
+                        worst, scale);
+            CHECK(worst < 1.0e-4 * std::max(scale, 1.0));
+
+            // An emitter seen directly: a rect light facing the camera and
+            // filling the frame, in a colour outside Rec.709.
+            const Vec3 authored{0.12f, 0.45f, 0.10f};  // ACEScg
+            const Vec3 target = acescg->toXyz * authored;
+            const Vec3 radiance = acescg->toLinearRec709 * authored;
+            Scene lit;
+            Light rect;
+            rect.type = static_cast<std::uint32_t>(LightType::Rect);
+            rect.position[2] = 1.0f;
+            rect.direction[2] = 1.0f;
+            rect.uAxis[0] = 8.0f;
+            rect.vAxis[1] = 8.0f;
+            rect.area = 16.0f * 16.0f;
+            rect.radiance[0] = radiance.x;
+            rect.radiance[1] = radiance.y;
+            rect.radiance[2] = radiance.z;
+            lit.lights.push_back(rect);
+            tracer.SetScene(lit, materials);
+
+            RenderSettings seen = settings;
+            seen.samplesPerPixel = 64;
+            for (float& channel : seen.environmentColor) {
+                channel = 0.0f;
+            }
+            seen.workingColorSpace = "lin_rec709";
+            const Pixel clipped =
+                Window(tracer.Render(kWidth, kHeight, LookDownZ(4.0f), seen), 0.5f,
+                       0.5f, 24);
+            seen.workingColorSpace = "acescg";
+            const Pixel whole =
+                Window(tracer.Render(kWidth, kHeight, LookDownZ(4.0f), seen), 0.5f,
+                       0.5f, 24);
+            const double viaRec709 = DeltaE2000(
+                XyzToLab(target),
+                XyzToLab(LinearSrgbToXyz({clipped.r, clipped.g, clipped.b})));
+            const double viaAces = DeltaE2000(
+                XyzToLab(target),
+                XyzToLab(acescg->toXyz * Vec3{whole.r, whole.g, whole.b}));
+            std::printf("  ACEScg emitter outside Rec.709: dE2000 %.2f in acescg, "
+                        "%.2f in lin_rec709\n",
+                        viaAces, viaRec709);
+            CHECK(viaAces < 2.0);
+            CHECK(viaRec709 > 2.0 * viaAces);
+        }
+
         // --- No lights: facing ratio -------------------------------------------
         //
         // A scene with no light and no dome, shaded by facing ratio rather than

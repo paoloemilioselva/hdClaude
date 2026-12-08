@@ -44,11 +44,9 @@ void main()
         xyz *= frame.spectralNormalisation / (4.0 * density);
     }
 
-    // XYZ (D65-adapted) to linear sRGB, the same matrix `XyzToLinearSrgb` uses.
-    vec3 rgb = vec3(
-        3.2404542 * xyz.x - 1.5371385 * xyz.y - 0.4985314 * xyz.z,
-        -0.9692660 * xyz.x + 1.8760108 * xyz.y + 0.0415560 * xyz.z,
-        0.0556434 * xyz.x - 0.2040259 * xyz.y + 1.0572252 * xyz.z);
+    // XYZ (D65-adapted) to the working colour space: `XyzToLinearSrgb` in
+    // the default, lin_rec709 (hdclaude/core/color_space.h).
+    vec3 rgb = hdclaude_xyz_to_working(xyz);
 
     // A facing-ratio frame carries colour rather than a spectrum, so there is
     // nothing to integrate (hdclaude_film_emission).

@@ -173,6 +173,7 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     std::string _reportedCurveGeometry;
     std::string _reportedDepthStyle;
     std::string _reportedTextureQuality;
+    std::string _reportedWorkingColorSpace;
     /// The texture memory limit last handed to the tracer, in bytes, and the
     /// last shortfall reported against it.
     std::uint64_t _textureMemoryLimit = 0;

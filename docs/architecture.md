@@ -76,8 +76,12 @@ Path throughput is carried on **four correlated hero wavelengths** in a `vec4`.
 Authored RGB reflectances are upsampled to smooth, bounded, energy-conserving
 spectra (Jakob-Hanika sigmoid polynomials); emission uses a separate unbounded
 upsampling; IOR is wavelength-dependent where the material says so. The virtual
-sensor integrates CIE XYZ and converts to linear sRGB once, at the film. RGB is
-an asset-input and display-output format only.
+sensor integrates CIE XYZ and converts to the working colour space once, at the
+film -- linear Rec.709 by default, ACEScg when asked
+(`hdclaude/core/color_space.h`). RGB is an asset-input and display-output
+format only: MaterialX resolves every authored colour space to linear Rec.709
+inside a material, and the upsampling takes it from there, through the working
+space's own table for colours outside Rec.709.
 
 Four lanes rather than three: a `vec4` is the natural GPU register width, hero
 wavelength MIS is materially better with four samples, and the interactive

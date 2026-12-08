@@ -380,6 +380,75 @@ mx::DocumentPtr LoadMaterialXLibraries(const mx::FilePath& stdlibDir,
 /// The same, using the paths compiled in at build time.
 mx::DocumentPtr LoadDefaultMaterialXLibraries();
 
+/// How the bytes of an image file are decoded before a material sees them.
+enum class ImageDecode : std::uint8_t {
+    /// The file decides: Hio's answer for an 8-bit image, linear for float.
+    Auto,
+    /// The sRGB transfer function, decoded by the sampler before filtering.
+    Srgb,
+    /// No decode: linear data, or a curve MaterialX applies after sampling.
+    Raw,
+};
+
+/// What hdClaude does with one image's declared colour space.
+///
+/// MaterialX converts an image's colour space after the texel is read; hdClaude
+/// decodes the sRGB curve in the sampler, before filtering, because filtering
+/// encoded values averages the wrong thing. So an image declared in a space
+/// whose curve *is* sRGB's is decoded by the sampler, and MaterialX is told the
+/// linear space that leaves (`srgb_texture` becomes `lin_rec709`,
+/// `srgb_displayp3` becomes `lin_displayp3`). Every other declared space is
+/// read raw and converted by MaterialX exactly -- `g22_rec709`'s gamma 2.2
+/// included, which the sampler can only approximate.
+struct ImageColorSpaceDecision {
+    ImageDecode decode = ImageDecode::Auto;
+    /// The space MaterialX converts the sampled colour from. Empty for a data
+    /// image, which has no colour space to convert.
+    std::string materialxSource;
+    /// False when the declared name is no colour space MaterialX defines.
+    bool known = true;
+};
+
+/// Decide for an image declared `authored` (empty when nothing was declared;
+/// `auto`, `sRGB` and `raw` are `UsdUVTexture`'s `sourceColorSpace` words)
+/// whose node returns colour when `colour` is true.
+ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool colour);
+
+/// The attribute an image's `file` input keeps its authored colour space in,
+/// once `PrepareColorManagement` has rewritten `colorspace` for MaterialX.
+inline constexpr const char* kAuthoredColorSpaceAttribute = "hdclaude_authoredcolorspace";
+
+/// The colour space an image's `file` input declared: the authored one when
+/// `PrepareColorManagement` has run, its `colorspace` attribute -- not
+/// inherited, since a document's own `colorspace` names its working space and
+/// not its files' encoding -- or the node's `sourceColorSpace` input, which is
+/// how a `UsdUVTexture` says it.
+std::string AuthoredImageColorSpace(const mx::NodePtr& node, const mx::InputPtr& file);
+
+/// Resolve every colour space a document declares to linear Rec.709 in the
+/// generated code, and return what could not be resolved, one line each.
+///
+/// Registers MaterialX's own colour management system on `generator`, with
+/// linear Rec.709 as its target: MaterialX's colour library converts *to*
+/// linear Rec.709 and to nothing else, in every version hdClaude builds
+/// against, and it is what MaterialX's own GLSL renderers do. The working space
+/// takes it from there at the spectral boundary (hdclaude/core/color_space.h),
+/// so no generated program depends on the working space.
+///
+/// Then rewrites `document` so that MaterialX converts what it should:
+///  - every image's `file` input is given the space `DecideImageColorSpace`
+///    says MaterialX converts from, with the authored name kept in
+///    `kAuthoredColorSpaceAttribute`; a colour image that declared nothing is
+///    given `lin_rec709`, so a document's working space is not read as its
+///    files' encoding;
+///  - a declared space MaterialX has no conversion for is reported and
+///    removed, so it is read as linear Rec.709 rather than dropped silently.
+///
+/// Idempotent, so every generation of one document can call it.
+std::vector<std::string> PrepareColorManagement(mx::ShaderGenerator& generator,
+                                                mx::GenContext& context,
+                                                const mx::DocumentPtr& document);
+
 /// The effective Abbe number a document's surface authors, or zero for none.
 ///
 /// The one material property that cannot travel inside the generated program.

@@ -18,6 +18,8 @@
 
 namespace hdclaude {
 
+struct WorkingColorSpace;
+
 /// Number of correlated hero wavelengths carried per path.
 ///
 /// Four, not three: a vec4 is the natural GPU register and memory width, so
@@ -429,7 +431,7 @@ struct ChromaTable {
     }
 };
 
-/// Build the table.
+/// Build the table for linear Rec.709.
 ///
 /// Each fit is seeded from the one before it in scan order, which is what keeps
 /// this to a fraction of a second: neighbouring chromaticities have
@@ -437,11 +439,21 @@ struct ChromaTable {
 /// iterations where a cold one takes dozens.
 ChromaTable BuildChromaTable();
 
+/// Build the table for a working colour space (color_space.h): each cell is
+/// a chromaticity *in that space*, fitted to its XYZ.
+///
+/// A wide space's most saturated cells have no reflectance spectrum at all --
+/// a reflectance is bounded by one at every wavelength, and the most saturated
+/// colours a reflector can produce do not reach ACEScg's primaries -- so those
+/// cells hold the closest fit, which is the closest a physical surface can come.
+ChromaTable BuildChromaTable(const WorkingColorSpace& space);
+
 /// Look a chromaticity up in the table, bilinearly, exactly as the GPU does.
+/// The colour is in the space the table was built for.
 ///
 /// Exposed so the two can be tested against each other: a table the shader
 /// reads differently from the host is a table that describes nothing.
-SigmoidCoefficients LookUpChroma(const ChromaTable& table, const Vec3& linearSrgb);
+SigmoidCoefficients LookUpChroma(const ChromaTable& table, const Vec3& rgb);
 
 // ---------------------------------------------------------------------------
 // Colour difference

@@ -91,6 +91,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (textureQuality)
                          (textureMemoryLimit)
                          (textureCompression)
+                         (workingColorSpace)
                          (diffuseAlbedo)
                          (specularAlbedo)
                          (roughness));
@@ -114,6 +115,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->environmentIntensity, "HDCLAUDE_ENVIRONMENT_INTENSITY"},
         {_tokens->sunIntensity, "HDCLAUDE_SUN_INTENSITY"},
         {_tokens->fallbackLighting, "HDCLAUDE_FALLBACK_LIGHTING"},
+        {_tokens->workingColorSpace, "HDCLAUDE_WORKING_COLOR_SPACE"},
         {_tokens->fallbackBackground, "HDCLAUDE_FALLBACK_BACKGROUND"},
         {_tokens->lightGeometry, "HDCLAUDE_LIGHT_GEOMETRY"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
@@ -921,6 +923,20 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // rays see it: every other path ends at the surface it reaches.
         {"Fallback background", _tokens->fallbackBackground,
          VtValue(float(TfGetenvDouble("HDCLAUDE_FALLBACK_BACKGROUND", 0.18)))},
+
+        // The RGB space colours become spectra from, and the color AOV and the
+        // albedo AOVs are in. MaterialX resolves every authored colour space
+        // to linear Rec.709 inside a material, as its own renderers do; this
+        // is where that colour goes next. A wide space matters to a spectral
+        // renderer: a saturated ACEScg colour has a negative Rec.709 component,
+        // and resolving to Rec.709 would clip it before it became a spectrum.
+        //
+        // Accepted: lin_rec709 (the default), acescg. Set it to the space the
+        // host's colour management calls scene-linear -- an ACES OCIO config's
+        // scene_linear role is ACEScg -- or the host shows the image in the
+        // wrong primaries. Anything else is reported and renders lin_rec709.
+        {"Working color space", _tokens->workingColorSpace,
+         VtValue(std::string(TfGetenv("HDCLAUDE_WORKING_COLOR_SPACE", "lin_rec709")))},
 
         // The stand-in sun and sky, with `Fallback lighting` at sunSky. They
         // are real render settings rather than hidden constants because

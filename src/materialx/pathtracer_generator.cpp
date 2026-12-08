@@ -9,6 +9,7 @@
 #else
 #include <MaterialXGenShader/Nodes/HwImageNode.h>
 #endif
+#include <MaterialXGenShader/DefaultColorManagementSystem.h>
 #include <MaterialXGenShader/ShaderGraph.h>
 #include <MaterialXGenShader/ShaderStage.h>
 
@@ -1380,6 +1381,165 @@ mx::DocumentPtr LoadDefaultMaterialXLibraries()
 {
     return LoadMaterialXLibraries(mx::FilePath(HDCLAUDE_MATERIALX_STDLIB_DIR),
                                   mx::FilePath(HDCLAUDE_MTLX_LIBRARY_DIR));
+}
+
+// ---------------------------------------------------------------------------
+// Colour management
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// The space MaterialX's colour library converts to, and the one hdClaude's
+/// generated code computes in.
+const std::string kLinearRec709 = "lin_rec709";
+
+/// The colour spaces MaterialX's colour library can convert to linear Rec.709,
+/// asked of the library itself so a MaterialX that adds one is honoured.
+bool MaterialXConverts(const mx::ColorManagementSystem& cms, const std::string& space)
+{
+    return space == kLinearRec709 ||
+           cms.supportsTransform(
+               mx::ColorSpaceTransform(space, kLinearRec709, mx::Type::COLOR3));
+}
+
+bool ReturnsColour(const mx::NodePtr& node)
+{
+    const std::string& type = node->getType();
+    // A `UsdUVTexture` is `multioutput`; its `rgb` output is the colour.
+    return type == "color3" || type == "color4" || type == "multioutput";
+}
+
+}  // namespace
+
+ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool colour)
+{
+    ImageColorSpaceDecision decision;
+    // "auto" is `UsdUVTexture`'s default and its own word for "the file
+    // decides", so it is not a declaration; reading it as one would call
+    // every UsdPreviewSurface texture linear.
+    if (authored.empty() || authored == "auto") {
+        // A colour image that says nothing is read as the file says and taken
+        // to be Rec.709, which is what every 8-bit colour file is unless told
+        // otherwise. A data image -- `float`, `vector2`, `vector3` -- is raw,
+        // because decoding data as sRGB is what turns a flat normal map into
+        // a tilt and a subtle bump into a dent (the chess set's maps are
+        // JPEGs on `vector3` and `float` nodes with nothing declared).
+        decision.decode = colour ? ImageDecode::Auto : ImageDecode::Raw;
+        decision.materialxSource = colour ? kLinearRec709 : std::string();
+        return decision;
+    }
+    // `sRGB` is `UsdUVTexture`'s spelling of `srgb_texture`.
+    if (authored == "srgb_texture" || authored == "sRGB") {
+        decision.decode = ImageDecode::Srgb;
+        decision.materialxSource = colour ? kLinearRec709 : std::string();
+        return decision;
+    }
+    if (authored == "srgb_displayp3") {
+        decision.decode = ImageDecode::Srgb;
+        decision.materialxSource = colour ? "lin_displayp3" : std::string();
+        return decision;
+    }
+    // `raw` is `UsdUVTexture`'s word for data: no decode, no conversion.
+    if (authored == "raw") {
+        decision.decode = ImageDecode::Raw;
+        decision.materialxSource = colour ? kLinearRec709 : std::string();
+        return decision;
+    }
+    // Anything else is read raw, and MaterialX applies the whole conversion
+    // after sampling, curve included. Whether MaterialX knows the name is the
+    // caller's to establish (`PrepareColorManagement`), which has the library.
+    decision.decode = ImageDecode::Raw;
+    decision.materialxSource = colour ? authored : std::string();
+    return decision;
+}
+
+std::string AuthoredImageColorSpace(const mx::NodePtr& node, const mx::InputPtr& file)
+{
+    if (file->hasAttribute(kAuthoredColorSpaceAttribute)) {
+        return file->getAttribute(kAuthoredColorSpaceAttribute);
+    }
+    std::string declared = file->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+    if (declared.empty()) {
+        if (const mx::InputPtr source = node->getInput("sourceColorSpace")) {
+            declared = source->getValueString();
+        }
+    }
+    return declared;
+}
+
+std::vector<std::string> PrepareColorManagement(mx::ShaderGenerator& generator,
+                                                mx::GenContext& context,
+                                                const mx::DocumentPtr& document)
+{
+    std::vector<std::string> diagnostics;
+    mx::DefaultColorManagementSystemPtr cms =
+        mx::DefaultColorManagementSystem::create(generator.getTarget());
+    cms->loadLibrary(document);
+    generator.setColorManagementSystem(cms);
+    context.getOptions().targetColorSpaceOverride = kLinearRec709;
+
+    // Once per name, at the first place it appears: an asset that spells a
+    // space its own way usually does so on every texture, and eighty lines of
+    // one mistake hide the second.
+    std::set<std::string> reported;
+    const auto unknown = [&](const std::string& where, const std::string& space) {
+        if (reported.insert(space).second) {
+            diagnostics.push_back(
+                "colour space '" + space + "' (first on " + where +
+                ") is not one MaterialX has a conversion for; it is read as "
+                "lin_rec709");
+        }
+    };
+
+    // The document's own colour space is its working space: what every colour
+    // in it that declares nothing is in.
+    {
+        const std::string working =
+            document->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        if (!working.empty() && !MaterialXConverts(*cms, working)) {
+            unknown("the document", working);
+            document->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        }
+    }
+
+    for (const mx::ElementPtr& element : document->traverseTree()) {
+        if (!element || element == document) {
+            continue;
+        }
+        if (mx::NodePtr node = element->asA<mx::Node>()) {
+            for (const mx::InputPtr& input : node->getInputs()) {
+                if (input->getType() != "filename") {
+                    continue;
+                }
+                const std::string authored = AuthoredImageColorSpace(node, input);
+                ImageColorSpaceDecision decision =
+                    DecideImageColorSpace(authored, ReturnsColour(node));
+                if (!decision.materialxSource.empty() &&
+                    !MaterialXConverts(*cms, decision.materialxSource)) {
+                    unknown("image '" + node->getNamePath() + "'", authored);
+                    decision.materialxSource = kLinearRec709;
+                }
+                input->setAttribute(kAuthoredColorSpaceAttribute, authored);
+                if (decision.materialxSource.empty()) {
+                    input->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+                } else {
+                    input->setColorSpace(decision.materialxSource);
+                }
+            }
+        }
+        // Any other declaration: a value input, a node, a graph. An image's
+        // `file` input was settled above, and says so by its attribute.
+        const std::string declared =
+            element->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        if (declared.empty() || element->hasAttribute(kAuthoredColorSpaceAttribute)) {
+            continue;
+        }
+        if (!MaterialXConverts(*cms, declared)) {
+            unknown("'" + element->getNamePath() + "'", declared);
+            element->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        }
+    }
+    return diagnostics;
 }
 
 namespace {

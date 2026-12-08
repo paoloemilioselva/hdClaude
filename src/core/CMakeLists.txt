@@ -8,6 +8,7 @@
 # ---------------------------------------------------------------------------
 
 add_library(hdClaudeCore STATIC
+    color_space.cpp
     curve_sweep.cpp
     display.cpp
     gaussian_splats.cpp
@@ -30,7 +31,10 @@ target_include_directories(hdClaudeCore PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-target_link_libraries(hdClaudeCore PUBLIC hdClaudeProjectOptions)
+# The chromaticity table's faces are fitted on threads (spectrum.cpp); on Linux
+# std::thread needs the platform's thread library linked.
+find_package(Threads REQUIRED)
+target_link_libraries(hdClaudeCore PUBLIC hdClaudeProjectOptions Threads::Threads)
 
 set_target_properties(hdClaudeCore PROPERTIES
     POSITION_INDEPENDENT_CODE ON

@@ -15,6 +15,8 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -392,6 +394,15 @@ struct FrameBlock {
     /// and `time` nodes. See RenderSettings::currentFrame.
     float currentFrame;
     float currentTime;
+    /// The working colour space, as three rows of a 3x3 matrix each padded to
+    /// four: linear Rec.709 to the working space, which every colour crossing
+    /// into the spectral transport is converted by, and CIE XYZ to it, which
+    /// the film resolves to. See hdclaude/core/color_space.h.
+    float linearRec709ToWorking[12];
+    float xyzToWorking[12];
+    /// Where the working space's own chromaticity table starts, or zero when
+    /// the working space is Rec.709 and colours outside it are clipped.
+    std::uint32_t wideChromaTableOffset;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -912,6 +923,25 @@ PathTracer::~PathTracer()
     }
 }
 
+namespace {
+
+/// A space's chromaticity table, built once per process: Rec.709's takes most
+/// of a second and a wide space's longer, and a viewport that switches working
+/// space back and forth should pay for each once.
+const ChromaTable& CachedChromaTable(const WorkingColorSpace& space)
+{
+    static std::mutex mutex;
+    static std::map<const WorkingColorSpace*, ChromaTable> tables;
+    std::lock_guard<std::mutex> lock(mutex);
+    auto found = tables.find(&space);
+    if (found == tables.end()) {
+        found = tables.emplace(&space, BuildChromaTable(space)).first;
+    }
+    return found->second;
+}
+
+}  // namespace
+
 void PathTracer::BuildSpectralTables()
 {
     // The colour matching functions and the illuminant, sampled at 5 nm across
@@ -948,12 +978,26 @@ void PathTracer::BuildSpectralTables()
     _spectralNormalisation =
         luminous > 0.0 ? static_cast<float>(1.0 / luminous) : 1.0f;
 
+    // Two tables, always: Rec.709's, which every colour inside Rec.709 is
+    // upsampled through, and the working space's, for colours outside it
+    // (hdclaude_upsample). Both are always present so the buffer is one size in
+    // every working space; with Rec.709 the second is a copy nothing reads.
     _chromaTableOffset = static_cast<std::uint32_t>(data.size());
-    const ChromaTable table = BuildChromaTable();
+    const ChromaTable& table = CachedChromaTable(LinearRec709WorkingSpace());
     _chromaTableSize = static_cast<std::uint32_t>(table.size);
     data.insert(data.end(), table.coefficients.begin(), table.coefficients.end());
+    const bool wide = !_workingSpace->fromLinearRec709.IsIdentity();
+    _wideChromaTableOffset = wide ? static_cast<std::uint32_t>(data.size()) : 0u;
+    const ChromaTable& wideTable =
+        wide ? CachedChromaTable(*_workingSpace) : table;
+    data.insert(data.end(), wideTable.coefficients.begin(),
+                wideTable.coefficients.end());
 
     const VkDeviceSize size = data.size() * sizeof(float);
+    // A new working space rewrites the buffer it already has: the table is the
+    // same size in every space, so the descriptor sets that point at it stand.
+    const bool rewrite = _spectralTables.Handle() != VK_NULL_HANDLE &&
+                         _spectralTables.Size() == size;
     BufferDescription staging;
     staging.size = size;
     staging.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -962,7 +1006,9 @@ void PathTracer::BuildSpectralTables()
     VulkanBuffer upload(_allocator, staging);
     upload.Write(data.data(), size);
 
-    _spectralTables = MakeStorage(_allocator, size, "spectralTables");
+    if (!rewrite) {
+        _spectralTables = MakeStorage(_allocator, size, "spectralTables");
+    }
     _context.SubmitImmediate([&](VkCommandBuffer command) {
         VkBufferCopy region{};
         region.size = size;
@@ -3486,11 +3532,32 @@ std::vector<float> PathTracer::Render(std::uint32_t width, std::uint32_t height,
     return EndFrame(BeginFrame(description)).image;
 }
 
+void PathTracer::UseWorkingColorSpace(const std::string& name)
+{
+    // An unknown name is the caller's to report; the renderer keeps to the
+    // space it can describe rather than guessing at one.
+    const WorkingColorSpace* space = FindWorkingColorSpace(name);
+    if (space == nullptr) {
+        space = &LinearRec709WorkingSpace();
+    }
+    if (space == _workingSpace) {
+        return;
+    }
+    // The table is read by every kernel of a frame in flight, so it changes
+    // only once the device has finished with it. A change of working space is
+    // a change of what every accumulated sample means, and the caller resets
+    // the film with it.
+    _context.WaitIdle();
+    _workingSpace = space;
+    BuildSpectralTables();
+}
+
 std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                                      const RenderCamera& camera,
                                      const RenderSettings& settings)
 {
     _context.RequireLive("PathTracer::Trace");
+    UseWorkingColorSpace(settings.workingColorSpace);
 
     const std::uint32_t paths = width * height;
 
@@ -3647,7 +3714,17 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.spectralSamples = _spectralSamples;
     block.chromaTableOffset = _chromaTableOffset;
     block.chromaTableSize = _chromaTableSize;
+    block.wideChromaTableOffset = _wideChromaTableOffset;
     block.spectralNormalisation = _spectralNormalisation;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            block.linearRec709ToWorking[row * 4 + column] =
+                _workingSpace->fromLinearRec709(row, column);
+            block.xyzToWorking[row * 4 + column] = _workingSpace->fromXyz(row, column);
+        }
+        block.linearRec709ToWorking[row * 4 + 3] = 0.0f;
+        block.xyzToWorking[row * 4 + 3] = 0.0f;
+    }
     block.environmentTemperature = _domeColorTemperature;
     block.environmentTemperatureScale = _domeTemperatureScale;
     std::memcpy(block.domeWorldToLight, _domeWorldToLight,

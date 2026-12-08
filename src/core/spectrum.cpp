@@ -1,9 +1,12 @@
 #include "hdclaude/core/spectrum.h"
 
+#include "hdclaude/core/color_space.h"
+
 #include "hdclaude/core/photometry.h"
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 namespace hdclaude {
 namespace {
@@ -521,11 +524,12 @@ Decomposed Decompose(const Vec3& linearSrgb)
 ///
 /// Split out from `FitSpectrum` because the table builder wants to seed each
 /// fit from its neighbour, which is the whole reason the table is cheap to
-/// build.
-SigmoidCoefficients FitChroma(const Vec3& chroma, const SigmoidCoefficients& seed,
-                              bool useSeed)
+/// build. `finalDistance`, when given, receives the distance in L*a*b* the fit
+/// stopped at.
+SigmoidCoefficients FitChroma(const Vec3& targetXyz, const SigmoidCoefficients& seed,
+                              bool useSeed, double* finalDistance = nullptr,
+                              int maxIterations = 600)
 {
-    const Vec3 targetXyz = LinearSrgbToXyz(chroma);
     const Vec3d targetLab = LabDouble({static_cast<double>(targetXyz.x),
                                        static_cast<double>(targetXyz.y),
                                        static_cast<double>(targetXyz.z)});
@@ -574,7 +578,7 @@ SigmoidCoefficients FitChroma(const Vec3& chroma, const SigmoidCoefficients& see
     residual(coefficients, error);
     double damping = 1.0e-3;
 
-    for (int iteration = 0; iteration < 600; ++iteration) {
+    for (int iteration = 0; iteration < maxIterations; ++iteration) {
         if (squaredNorm(error) < 1.0e-18) {
             break;
         }
@@ -665,6 +669,9 @@ SigmoidCoefficients FitChroma(const Vec3& chroma, const SigmoidCoefficients& see
         }
     }
 
+    if (finalDistance) {
+        *finalDistance = std::sqrt(squaredNorm(error));
+    }
     return {static_cast<float>(coefficients[0]),
             static_cast<float>(coefficients[1]),
             static_cast<float>(coefficients[2])};
@@ -683,7 +690,7 @@ SpectrumFit FitSpectrum(const Vec3& linearSrgb)
         fit.chroma = {0.0f, 0.0f, -1.0e4f};
         return fit;
     }
-    fit.chroma = FitChroma(decomposed.chroma, {}, false);
+    fit.chroma = FitChroma(LinearSrgbToXyz(decomposed.chroma), {}, false);
     return fit;
 }
 
@@ -1073,27 +1080,68 @@ Vec3 CellChroma(int face, float a, float b)
 
 ChromaTable BuildChromaTable()
 {
+    return BuildChromaTable(LinearRec709WorkingSpace());
+}
+
+/// The L*a*b* distance a seeded fit must reach before its seed is trusted: a
+/// fiftieth of a just-noticeable difference.
+constexpr double kSeededFitTolerance = 0.05;
+
+/// How long a wide space's fits may run. Its outermost cells have no
+/// reflectance and their fits never converge, so without a cap they run to the
+/// full 600 iterations each and the table takes sixteen seconds instead of
+/// under four. The cells a wide table is *for* -- colours outside Rec.709 that a
+/// reflector can still produce -- converge well within it: measured on the
+/// saturated greens and cyans in core_tests, capping moves their round trip by
+/// under 0.1 dE2000.
+constexpr int kWideFitIterations = 80;
+
+ChromaTable BuildChromaTable(const WorkingColorSpace& space)
+{
     ChromaTable table;
     table.size = kChromaTableSize;
     table.coefficients.assign(static_cast<std::size_t>(kChromaTableFaces) *
                                   table.size * table.size * 3,
                               0.0f);
 
-    for (int face = 0; face < kChromaTableFaces; ++face) {
+    // Rec.709 is filled exactly as it always was, from the saturated corner,
+    // so the default renders what it rendered. A wider space is filled from
+    // white outward: its most saturated cells have no reflectance at all, so
+    // their fits stop far from the target with coefficients run out to
+    // wherever the optimiser gave up, and a neighbour seeded from one of those
+    // starts against the same wall. Filled from white, every seed comes from a
+    // cell nearer white than the one it seeds, and a seeded fit that still did
+    // not converge is tried again from cold, keeping the closer of the two.
+    const bool fromWhite = !space.fromLinearRec709.IsIdentity();
+    const int iterations = fromWhite ? kWideFitIterations : 600;
+    const int last = table.size - 1;
+    // The faces share nothing -- each seeds only from its own cells -- so they
+    // are fitted at once, and the table is the same whichever finishes first.
+    const auto fillFace = [&](int face) {
         SigmoidCoefficients seed;
         bool haveSeed = false;
-        for (int j = 0; j < table.size; ++j) {
-            // Restart each row from the row above rather than from the end of
+        for (int row = 0; row < table.size; ++row) {
+            const int j = fromWhite ? last - row : row;
+            // Restart each row from the row before rather than from the end of
             // the previous one, which is a discontinuity in the parameter.
             SigmoidCoefficients rowSeed = seed;
             bool haveRowSeed = haveSeed;
-            for (int i = 0; i < table.size; ++i) {
-                const float a =
-                    static_cast<float>(i) / static_cast<float>(table.size - 1);
-                const float b =
-                    static_cast<float>(j) / static_cast<float>(table.size - 1);
-                const SigmoidCoefficients fitted =
-                    FitChroma(CellChroma(face, a, b), rowSeed, haveRowSeed);
+            for (int column = 0; column < table.size; ++column) {
+                const int i = fromWhite ? last - column : column;
+                const float a = static_cast<float>(i) / static_cast<float>(last);
+                const float b = static_cast<float>(j) / static_cast<float>(last);
+                const Vec3 target = space.toXyz * CellChroma(face, a, b);
+                double distance = 0.0;
+                SigmoidCoefficients fitted = FitChroma(
+                    target, rowSeed, haveRowSeed, &distance, iterations);
+                if (fromWhite && haveRowSeed && distance > kSeededFitTolerance) {
+                    double coldDistance = 0.0;
+                    const SigmoidCoefficients cold =
+                        FitChroma(target, {}, false, &coldDistance, iterations);
+                    if (coldDistance < distance) {
+                        fitted = cold;
+                    }
+                }
 
                 const std::size_t index =
                     ((static_cast<std::size_t>(face) * table.size + j) *
@@ -1106,22 +1154,30 @@ ChromaTable BuildChromaTable()
 
                 rowSeed = fitted;
                 haveRowSeed = true;
-                if (i == 0) {
+                if (column == 0) {
                     seed = fitted;
                     haveSeed = true;
                 }
             }
         }
+    };
+    std::vector<std::thread> workers;
+    for (int face = 1; face < kChromaTableFaces; ++face) {
+        workers.emplace_back(fillFace, face);
+    }
+    fillFace(0);
+    for (std::thread& worker : workers) {
+        worker.join();
     }
     return table;
 }
 
-SigmoidCoefficients LookUpChroma(const ChromaTable& table, const Vec3& linearSrgb)
+SigmoidCoefficients LookUpChroma(const ChromaTable& table, const Vec3& rgb)
 {
     if (!table.Valid()) {
         return {};
     }
-    const Decomposed decomposed = Decompose(linearSrgb);
+    const Decomposed decomposed = Decompose(rgb);
     if (!(decomposed.scale > 0.0f)) {
         return {0.0f, 0.0f, -1.0e4f};
     }

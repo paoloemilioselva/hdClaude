@@ -130,6 +130,20 @@
         parmtag { "usdvaluetype" "bool" }
     }
     parm {
+        name    "workingColorSpace"
+        label   "Working color space"
+        type    string
+        size    1
+        default { "lin_rec709" }
+        parmtag { "spare_category" "Color" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+        menu {
+            "lin_rec709" "lin_rec709"
+            "acescg" "acescg"
+        }
+    }
+    parm {
         name    "subdivisionLevel"
         label   "Subdivision level"
         type    int

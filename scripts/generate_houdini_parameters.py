@@ -47,6 +47,7 @@ FOLDERS = [
     ("Lighting", ["exposure", "fallbackLighting", "fallbackBackground",
                   "environmentIntensity", "sunIntensity", "upAxis",
                   "metersPerUnit", "lightGeometry"]),
+    ("Color", ["workingColorSpace"]),
     ("Geometry", ["subdivisionLevel", "adaptiveSubdivision", "perFaceSubdivision",
                   "subdivisionEdgePixels", "subdivisionOffScreenLevel",
                   "subdivisionFaceBudget", "subdivisionFollowsCamera",
@@ -72,13 +73,14 @@ FOLDERS = [
 # Settings LOP, and would bury the controls that matter while looking. Output
 # is what the viewport itself reads: the package sets the depth style to the
 # one UsdRenderers.json declares, and a viewport control could only break it.
-VIEWPORT_FOLDERS = {"Sampling", "Lighting", "Geometry", "Textures",
+VIEWPORT_FOLDERS = {"Sampling", "Lighting", "Color", "Geometry", "Textures",
                     "Memory", "Reconstruction", "Denoising"}
 
 # The values a string setting accepts, as the delegate parses them.
 MENUS = {
     "upAxis": ["Y", "Z"],
     "fallbackLighting": ["facingRatio", "sunSky"],
+    "workingColorSpace": ["lin_rec709", "acescg"],
     "depthStyle": ["opengl", "linear"],
     "curveGeometry": ["implicit", "swept"],
     "textureQuality": ["high", "medium", "low"],
