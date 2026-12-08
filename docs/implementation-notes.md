@@ -9468,3 +9468,31 @@ render test shows where the lobe points: a glossy conductor card turned 45
 degrees, with a small light just above the camera, reads 0.05 at its centre as
 an ordinary reflection and 20.3 retroreflective. `ReportRetroreflection` is
 gone with the gap it reported.
+
+## 2026-12-09 -- A dome stored top row first
+
+Stirling's two variants through `/Cameras/WideCam` (ACEScg, 1024 spp, OIDN)
+differed most where they should not: the background. Both domes are the same
+atrium, `Pixar_Atrium.tex` against `Pixar_Atrium.hdr`, but the Offline render
+showed shelves and windows behind the car, where the Real_Time one showed the
+ground the camera was looking down at. The `.tex` is OpenEXR read as authored,
+so its rows are top first (`TextureImage::topDown`). The material texture
+lookup honours that flag. The dome has its own binding and its own lookup
+(`hdclaude_environment`), and its importance-sampling distribution is built on
+the host from the image's rows, and both read the rows bottom-up. So every
+top-row-first dome -- the new OpenEXR path, and a DDS dome before it -- was
+drawn and sampled upside down.
+
+The distribution now reads a top-down map's rows from the other end, and the
+frame block carries `domeTopDown`, set from the same decoded image the
+distribution is built from (a deferred image knows its row order only once
+decoded), which flips `v` in the lookup. A render test lights a dome above the
+horizon only and turns a quad to face it: 0.6829 from the map stored either
+way, against 0.1166 from the sky below.
+
+After the fix the variants agree: the background is identical, the wood floor
+within 0.6%, a door within 2%, the hood within 3 to 4% where the grime textures
+differ, and 7% mean per-pixel difference in all. The same renders showed the
+`colorInteropID` report saying a material read a file "as none", the unknown
+name it declared, where it reads it as `lin_rec709`; it now names the space
+MaterialX converts from.

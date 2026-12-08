@@ -410,6 +410,9 @@ struct FrameBlock {
     /// Where the working space's own chromaticity table starts, or zero when
     /// the working space is Rec.709 and colours outside it are clipped.
     std::uint32_t wideChromaTableOffset;
+    /// 1 when the dome's map stores its rows top first. See
+    /// hdclaude_environment.
+    std::uint32_t domeTopDown;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -2422,6 +2425,9 @@ void PathTracer::SetScene(const Scene& publishedScene,
             if (dome->Deferred() && dome->decode(&decoded, &error)) {
                 map = &decoded;
             }
+            // A deferred image knows its row order only once decoded, which
+            // is here; the environment lookup reads it with the distribution.
+            _domeTopDown = map->topDown;
             distribution = BuildEnvironmentDistribution(*map);
         }
 
@@ -3722,6 +3728,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.chromaTableOffset = _chromaTableOffset;
     block.chromaTableSize = _chromaTableSize;
     block.wideChromaTableOffset = _wideChromaTableOffset;
+    block.domeTopDown = _domeTopDown ? 1u : 0u;
     block.spectralNormalisation = _spectralNormalisation;
     for (int row = 0; row < 3; ++row) {
         for (int column = 0; column < 3; ++column) {

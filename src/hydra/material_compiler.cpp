@@ -586,12 +586,19 @@ std::string ImageReadAs(const mx::NodePtr& node, const mx::InputPtr& file)
     if (type != "color3" && type != "color4" && type != "multioutput") {
         return std::string();
     }
-    std::string read =
-        hdclaude::MaterialXColorSpaceName(hdclaude::AuthoredImageColorSpace(node, file));
-    if (read.empty() || read == "auto" || read == "raw") {
-        return "lin_rec709";
+    const std::string authored = hdclaude::AuthoredImageColorSpace(node, file);
+    // An sRGB curve is decoded by the sampler, so what the file is read as is
+    // the encoded space it declared.
+    if (hdclaude::DecideImageColorSpace(authored, true).decode ==
+        hdclaude::ImageDecode::Srgb) {
+        const std::string read = hdclaude::MaterialXColorSpaceName(authored);
+        return read == "sRGB" ? std::string("srgb_texture") : read;
     }
-    return read == "sRGB" ? std::string("srgb_texture") : read;
+    // Otherwise it is the space MaterialX converts from, which
+    // PrepareColorManagement has settled on the input by now: linear Rec.709
+    // for one that declared nothing, `raw`, or a name MaterialX does not know.
+    const std::string converted = file->getColorSpace();
+    return converted.empty() ? std::string("lin_rec709") : converted;
 }
 
 HdClaudeMaterialCompiler::TextureRequest ResolveTexturePath(

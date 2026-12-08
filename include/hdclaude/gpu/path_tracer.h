@@ -1189,6 +1189,8 @@ class PathTracer {
     std::uint32_t _chromaTableOffset = 0;
     std::uint32_t _chromaTableSize = 0;
     std::uint32_t _wideChromaTableOffset = 0;
+    /// Whether the dome's map stores its rows top first.
+    bool _domeTopDown = false;
     float _spectralNormalisation = 1.0f;
 
     VulkanBuffer _environmentDistribution;

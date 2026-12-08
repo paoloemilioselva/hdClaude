@@ -3957,6 +3957,62 @@ int main()
             CHECK_NEAR(centre.b, 0.8, 0.05);
         }
 
+        // --- A dome stored top row first ---------------------------------------
+        //
+        // An OpenEXR or DDS file read as authored keeps its rows top first
+        // (TextureImage::topDown). As a material's texture that was honoured;
+        // as a dome's it was not -- the environment lookup and the sampling
+        // distribution both read the rows bottom-up -- so such a sky was drawn
+        // upside down: Stirling's atrium showed its shelves where the floor
+        // should be. A quad turned to face up and toward the camera, under a
+        // sky lit only above the horizon, must receive the same light from the
+        // map stored either way; and more than from the same sky lit only
+        // below, which is what says the test can tell up from down at all.
+        {
+            const float tilt = -0.25f * 3.14159265f;
+            Transform3x4 upward;
+            upward.m[5] = std::cos(tilt);  upward.m[6] = -std::sin(tilt);
+            upward.m[9] = std::sin(tilt);  upward.m[10] = std::cos(tilt);
+
+            RenderSettings sky = settings;
+            sky.lightGeometry = true;
+            sky.samplesPerPixel = 256;
+            sky.maxBounces = 2;
+            for (int i = 0; i < 3; ++i) {
+                sky.environmentColor[i] = 1.0f;
+                sky.sunRadiance[i] = 0.0f;
+            }
+            const auto receives = [&](const TextureImage& map) {
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.instances.push_back({0, upward, 0, true});
+                scene.textures.push_back(std::make_shared<const TextureImage>(map));
+                scene.domeTexture = 0;
+                scene.hasDomeLight = true;
+                tracer.SetScene(scene, {materials[0]});
+                return Luminance(Window(
+                    tracer.Render(kWidth, kHeight, LookDownZ(4.0f), sky), 0.5f, 0.5f, 10));
+            };
+            const TextureImage above =
+                MakeDome(64, 32, [](float, float v) { return v > 0.5f; });
+            TextureImage flipped = above;
+            const std::size_t row = flipped.texels.size() / flipped.height;
+            for (std::uint32_t y = 0; y < flipped.height; ++y) {
+                std::memcpy(flipped.texels.data() + y * row,
+                            above.texels.data() + (above.height - 1u - y) * row, row);
+            }
+            flipped.topDown = true;
+            const float fromAbove = receives(above);
+            const float fromFlipped = receives(flipped);
+            const float fromBelow =
+                receives(MakeDome(64, 32, [](float, float v) { return v < 0.5f; }));
+            std::printf("  top-down dome: sky above %.4f, the same stored top first "
+                        "%.4f, sky below %.4f\n",
+                        fromAbove, fromFlipped, fromBelow);
+            CHECK(fromAbove > 1.5f * fromBelow);
+            CHECK_NEAR(fromFlipped, fromAbove, 0.05 * fromAbove);
+        }
+
         // --- Half a sky, and which half -----------------------------------
         //
         // The furnace above pins the measure but not the *orientation*: a

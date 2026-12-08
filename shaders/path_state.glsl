@@ -137,6 +137,9 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // outside Rec.709 (hdclaude_upsample); zero when the working space is
     // Rec.709 and there is none.
     uint  wideChromaTableOffset;
+    // 1 when the dome's map stores its rows top first (TextureImage::topDown),
+    // which hdclaude_environment reads upside down to match.
+    uint  domeTopDown;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;
@@ -1814,6 +1817,12 @@ vec3 hdclaude_environment(vec3 direction)
     vec3 d = normalize((frame.domeWorldToLight * vec4(direction, 0.0)).xyz);
     float u = (atan(d.z, d.x) + 1.57079632679) * (1.0 / 6.28318530718);
     float v = 1.0 - acos(clamp(d.y, -1.0, 1.0)) * (1.0 / 3.14159265359);
+    // Unless the map stores its rows top first -- an OpenEXR or DDS file read
+    // as authored -- when straight up is its first row, at v = 0.
+    if (frame.domeTopDown != 0u)
+    {
+        v = 1.0 - v;
+    }
     return texture(hdclaude_dome, vec2(u, v)).rgb * frame.environmentColor.rgb;
 }
 

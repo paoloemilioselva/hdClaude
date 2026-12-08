@@ -202,8 +202,13 @@ EnvironmentDistribution BuildEnvironmentDistribution(const TextureImage& map)
             float total = 0.0f;
             std::uint32_t count = 0;
             for (std::uint32_t sy = y0; sy < y1 && sy < map.height; ++sy) {
+                // Row y of the distribution is bottom-up whatever order the
+                // image stores its rows in; a top-row-first map -- an OpenEXR
+                // or DDS file read as authored (TextureImage::topDown) -- is
+                // read from the other end, or its sky is sampled as ground.
+                const std::uint32_t row = map.topDown ? map.height - 1u - sy : sy;
                 for (std::uint32_t sx = x0; sx < x1 && sx < map.width; ++sx) {
-                    total += Luminance(map, sx, sy);
+                    total += Luminance(map, sx, row);
                     ++count;
                 }
             }
