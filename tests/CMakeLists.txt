@@ -217,7 +217,8 @@ if(HDCLAUDE_ENABLE_MATERIALX)
             "usd_landing_page|landing_page"
             "usd_cornell_box|cornell_box_reference"
             "usd_physical_illuminant|physical_illuminant"
-            "usd_physical_brightness|physical_brightness")
+            "usd_physical_brightness|physical_brightness"
+            "usd_uv_texture_remap|uv_texture_remap")
       string(REPLACE "|" ";" _usd_test "${_usd_test}")
       list(GET _usd_test 0 _name)
       list(GET _usd_test 1 _script)

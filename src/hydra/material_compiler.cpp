@@ -694,6 +694,25 @@ void ResolvePrimvarReaders(const mx::DocumentPtr& document, const std::string& n
             readers.push_back(node);
         }
     }
+/// Whether `declared` and `authored` are the same tuple of floats under two
+/// spellings -- `color3` and `vector3`, `color4` and `vector4` -- on a node
+/// translated from one of USD's own shader types, where the two
+/// specifications disagree about the spelling and nothing else. A MaterialX
+/// document that types an input wrongly is still reported.
+bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& declared,
+                               const std::string& authored)
+{
+    static const std::set<std::string> kUsdNodes = {
+        "UsdPreviewSurface", "UsdUVTexture", "UsdTransform2d", "UsdPrimvarReader"};
+    if (kUsdNodes.count(node->getCategory()) == 0) {
+        return false;
+    }
+    const auto pair = [&](const char* a, const char* b) {
+        return (declared == a && authored == b) || (declared == b && authored == a);
+    };
+    return pair("color3", "vector3") || pair("color4", "vector4");
+}
+
 
     for (const mx::NodePtr& node : readers) {
         const mx::InputPtr varname = node->getInput("varname");
@@ -736,6 +755,23 @@ void ResolvePrimvarReaders(const mx::DocumentPtr& document, const std::string& n
 /// MaterialX then cannot resolve the node's definition at all, and a single
 /// unknown input costs the whole material and, because a material that fails
 /// to compile is reported rather than approximated, the whole scene.
+            } else if (declared->getType() != input->getType() &&
+                       SameTupleUnderUsdSpelling(node, declared->getType(),
+                                                 input->getType())) {
+                // USD's own shader types spell some inputs differently from
+                // MaterialX's definitions of them: `UsdUVTexture`'s `scale` and
+                // `bias` are `float4` in USD's specification and `color4` in
+                // MaterialX's, and hdMtlx carries the USD spelling across as
+                // `vector4`. The values are the same four floats, so the input
+                // is given MaterialX's type rather than dropped -- dropping it
+                // read every UsdPreviewSurface normal map, authored with a
+                // scale of 2 and a bias of -1, without its remap.
+                HdClaudeTrace("material %s: node '%s' input '%s' authored %s, "
+                              "read as MaterialX's %s",
+                              name.c_str(), node->getName().c_str(),
+                              input->getName().c_str(), input->getType().c_str(),
+                              declared->getType().c_str());
+                input->setType(declared->getType());
 ///
 /// Removing the input renders the material as the rest of its authored values
 /// say, which is what every other renderer does with an input it does not
