@@ -410,8 +410,10 @@ struct ImageColorSpaceDecision {
 };
 
 /// Decide for an image declared `authored` (empty when nothing was declared;
-/// `auto`, `sRGB` and `raw` are `UsdUVTexture`'s `sourceColorSpace` words)
-/// whose node returns colour when `colour` is true.
+/// `auto`, `sRGB` and `raw` are `UsdUVTexture`'s `sourceColorSpace` words;
+/// OpenUSD's Color Interop Forum names, such as `srgb_rec709_scene` and
+/// `lin_ap1_scene`, are read as the MaterialX spaces they are) whose node
+/// returns colour when `colour` is true.
 ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool colour);
 
 /// The attribute an image's `file` input keeps its authored colour space in,

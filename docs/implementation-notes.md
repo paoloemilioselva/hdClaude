@@ -9327,11 +9327,23 @@ brings it to 1.8 s on three threads, one per face. The Rec.709 table is built
 exactly as before, so the default renders what it rendered. Each table is
 built once per process.
 
-**Not done.** `UsdColorSpaceAPI` is not read (docs/usd-proposals.md); a
-light's colour, `displayColor` and a dome's texels are taken as linear
-Rec.709. A float texture declared `srgb_texture` is still read linear: the
-loader decides float-ness after generation, and nothing in the gallery does
-it.
+**Not done.** A light's colour, `displayColor` and a dome's texels are taken as
+linear Rec.709: Hydra does not pass their `UsdColorSpaceAPI` colour space to a
+scene delegate (docs/usd-proposals.md). A float texture declared
+`srgb_texture` is still read linear: the loader decides float-ness after
+generation, and nothing in the gallery does it.
+
+**`UsdColorSpaceAPI` on shading, corrected the same day.** The first version
+of these notes said Hydra did not carry the API at all. It does, for shader
+inputs: UsdImaging resolves each input's colour space and stores it as a
+`colorSpace:<input>` parameter, and hdMtlx sets it as the MaterialX input's
+`colorspace`. A material declaring `colorSpace:name = lin_ap1_scene` arrived
+with `colorspace="lin_ap1_scene"` on its `diffuseColor`. MaterialX 1.39.5
+converted it; 1.39.3, inside OpenUSD 26.03, reported it unknown and read it
+as Rec.709. The Interop names are now translated to MaterialX's before
+MaterialX sees them (`CanonicalColorSpace`), so both convert it. The
+`HdRenderSettings` Bprim, which carries `UsdRenderSettings.renderingColorSpace`
+-- OpenUSD's own name for the working colour space -- is not implemented yet.
 
 **Measured on a chart.** The Met's Digital ColorChecker SG asset
 (`DCSG_MMAGrayscale_Umbrellas_Stager_PhysicalLights_HDRI_061526.usdz`, camera

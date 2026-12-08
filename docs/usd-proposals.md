@@ -185,26 +185,48 @@ adapter of its own.
 
 ## Colour spaces
 
-- **Status (2026-12-08):** landed. OpenUSD ships `GfColorSpace` and
-  `UsdColorSpaceAPI` (26.03 and later; `colorSpace:name` on a prim, inherited
-  down the namespace), with the Color Interop Forum's names: `lin_rec709_scene`,
-  `lin_ap1_scene`, and the rest. MaterialX has its own colour space attributes
-  and its own names (`lin_rec709`, `acescg`), with a colour library that
-  converts each to `lin_rec709`.
-- **hdClaude:** MaterialX's side in full: every declared colour space on a
-  value, a texture or a document is converted by MaterialX's library, and a
-  name it does not define is reported. The working colour space, which the
-  film resolves to and colours outside Rec.709 are upsampled through, is a
-  render setting (`Working color space`) taking either naming:
-  `lin_rec709`/`lin_rec709_scene` or `acescg`/`lin_ap1_scene`.
-- **Not read:** `UsdColorSpaceAPI`. A colour USD authors outside a MaterialX
-  document -- `displayColor`, a light's `inputs:color`, a `UsdUVTexture`'s
-  values -- is taken as linear Rec.709, which is the API's own fallback, so a
-  stage that declares another space on those prims renders them in the wrong
-  primaries. Hydra does not carry the API's value to a render delegate today;
-  reading it means resolving it on the scene-index side.
-- **Open item:** read `colorSpace:name` for lights, primvars and USD-native
-  shading once Hydra carries it, through `GfColorSpace`'s own conversion.
+- **Status (2026-12-08):** landed. OpenUSD ships `GfColorSpace`,
+  `UsdColorSpaceAPI` (`colorSpace:name` on a prim, inherited down the
+  namespace, resolved per attribute by `ComputeColorSpaceName`) and
+  `UsdRenderSettings.renderingColorSpace` ("a renderer's working (linear)
+  colorSpace where all the renderer/shader math is expected to happen"), all in
+  26.03 and 26.08, with the Color Interop Forum's names: `lin_rec709_scene`,
+  `lin_ap1_scene`, `srgb_rec709_scene`, `data`, and the rest. MaterialX has
+  its own names (`lin_rec709`, `acescg`, `srgb_texture`) and a colour library
+  that converts each to `lin_rec709`; 1.39.5 also understands the Interop
+  names, 1.39.3 does not.
+- **What Hydra carries, and to whom:**
+  - *Shader inputs:* yes. UsdImaging resolves each input's colour space
+    (a `UsdUVTexture` file's `sourceColorSpace`, else `UsdColorSpaceAPI`) and
+    stores it in `HdMaterialNetwork2` as a `colorSpace:<input>` parameter;
+    hdMtlx sets it as the MaterialX input's `colorspace`. Verified: a material
+    declaring `colorSpace:name = lin_ap1_scene` arrives as
+    `colorspace="lin_ap1_scene"` on its `diffuseColor`, and nothing is added
+    when nothing is declared.
+  - *Primvars* (`displayColor`): the scene index's primvar schema has a
+    `colorSpace`, but the scene-delegate interface hdClaude syncs from does not
+    pass it.
+  - *Light colours:* not carried.
+  - *`renderingColorSpace`:* through the `HdRenderSettings` Bprim
+    (`GetRenderingColorSpace`), which hdClaude does not implement.
+- **hdClaude:** every declared colour space on a value, a texture or a
+  document is converted by MaterialX's library; the Interop names are
+  translated to MaterialX's first, so `UsdColorSpaceAPI` works with every
+  MaterialX hdClaude builds against (`data`, `raw` and `identity` convert
+  nothing; `unknown` declares nothing; `srgb_ap1_scene` on a texture is
+  decoded by the sampler and converted as `acescg`). The four with no
+  MaterialX conversion -- `lin_ap0_scene`, `lin_rec2020_scene`,
+  `lin_ciexyzd65_scene`, `g24_rec709_scene` -- are reported and read as
+  `lin_rec709`. The working colour space is a render setting
+  (`Working color space`), taking `lin_rec709`/`lin_rec709_scene` or
+  `acescg`/`lin_ap1_scene`.
+- **Open items:**
+  - Implement the `HdRenderSettings` Bprim and take the working space from
+    `renderingColorSpace` when a stage authors one, so the stage rather than
+    the environment says it.
+  - `displayColor` and light colours are taken as linear Rec.709, the API's
+    own fallback, until Hydra passes their colour space to a scene delegate.
+  - Rec.2020 and ACES2065-1 inputs need conversions MaterialX does not ship.
 
 ## physLight (Weta FX)
 

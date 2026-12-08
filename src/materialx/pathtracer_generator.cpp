@@ -1409,10 +1409,47 @@ bool ReturnsColour(const mx::NodePtr& node)
     return type == "color3" || type == "color4" || type == "multioutput";
 }
 
+/// What a declared colour space means here: MaterialX's name for it, `raw` for
+/// data, or empty for "nothing declared".
+///
+/// OpenUSD names colour spaces as the Color Interop Forum does (`GfColorSpace`,
+/// `UsdColorSpaceAPI`), and UsdImaging hands those names on: a shader input's
+/// resolved `colorSpace:name` reaches hdMtlx as the MaterialX input's
+/// `colorspace`. MaterialX 1.39.5 understands them; 1.39.3, inside OpenUSD
+/// 26.03, does not, and read `lin_ap1_scene` as an unknown space. They are the
+/// same spaces under the standard's own names, so they are translated, not
+/// guessed at. The four with no MaterialX conversion -- `lin_ap0_scene`,
+/// `lin_rec2020_scene`, `lin_ciexyzd65_scene`, `g24_rec709_scene` -- are left as
+/// they are, to be reported. `srgb_ap1_scene` is translated only on a texture,
+/// where the sampler's sRGB decode leaves linear AP1.
+std::string CanonicalColorSpace(const std::string& name)
+{
+    static const std::map<std::string, std::string> kInteropNames = {
+        {"lin_rec709_scene", "lin_rec709"},
+        {"lin_ap1_scene", "acescg"},
+        {"lin_p3d65_scene", "lin_displayp3"},
+        {"lin_adobergb_scene", "lin_adobergb"},
+        {"srgb_rec709_scene", "srgb_texture"},
+        {"g22_rec709_scene", "g22_rec709"},
+        {"g18_rec709_scene", "g18_rec709"},
+        {"g22_ap1_scene", "g22_ap1"},
+        {"srgb_p3d65_scene", "srgb_displayp3"},
+        {"g22_adobergb_scene", "adobergb"},
+        // Data, under each of its spellings: no curve, no conversion.
+        {"data", "raw"},
+        {"identity", "raw"},
+        // Declared as not known, which says nothing.
+        {"unknown", ""},
+    };
+    const auto found = kInteropNames.find(name);
+    return found == kInteropNames.end() ? name : found->second;
+}
+
 }  // namespace
 
-ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool colour)
+ImageColorSpaceDecision DecideImageColorSpace(const std::string& declared, bool colour)
 {
+    const std::string authored = CanonicalColorSpace(declared);
     ImageColorSpaceDecision decision;
     // "auto" is `UsdUVTexture`'s default and its own word for "the file
     // decides", so it is not a declaration; reading it as one would call
@@ -1437,6 +1474,13 @@ ImageColorSpaceDecision DecideImageColorSpace(const std::string& authored, bool 
     if (authored == "srgb_displayp3") {
         decision.decode = ImageDecode::Srgb;
         decision.materialxSource = colour ? "lin_displayp3" : std::string();
+        return decision;
+    }
+    // MaterialX has no sRGB-encoded AP1, but once the sampler has decoded the
+    // curve what is left is linear AP1, which it does have.
+    if (authored == "srgb_ap1_scene") {
+        decision.decode = ImageDecode::Srgb;
+        decision.materialxSource = colour ? "acescg" : std::string();
         return decision;
     }
     // `raw` is `UsdUVTexture`'s word for data: no decode, no conversion.
@@ -1493,14 +1537,29 @@ std::vector<std::string> PrepareColorManagement(mx::ShaderGenerator& generator,
 
     // The document's own colour space is its working space: what every colour
     // in it that declares nothing is in.
-    {
-        const std::string working =
-            document->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
-        if (!working.empty() && !MaterialXConverts(*cms, working)) {
-            unknown("the document", working);
-            document->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+    // A declaration under OpenUSD's names is rewritten to MaterialX's; one
+    // that says "data" becomes the target space, which converts nothing; one
+    // that says nothing is removed. What is left must be convertible.
+    const auto settle = [&](const mx::ElementPtr& element, const std::string& where) {
+        const std::string declared =
+            element->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        if (declared.empty()) {
+            return;
         }
-    }
+        std::string space = CanonicalColorSpace(declared);
+        if (space == "raw") {
+            space = kLinearRec709;
+        }
+        if (space.empty()) {
+            element->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        } else if (!MaterialXConverts(*cms, space)) {
+            unknown(where, declared);
+            element->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
+        } else if (space != declared) {
+            element->setAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE, space);
+        }
+    };
+    settle(document, "the document");
 
     for (const mx::ElementPtr& element : document->traverseTree()) {
         if (!element || element == document) {
@@ -1529,15 +1588,10 @@ std::vector<std::string> PrepareColorManagement(mx::ShaderGenerator& generator,
         }
         // Any other declaration: a value input, a node, a graph. An image's
         // `file` input was settled above, and says so by its attribute.
-        const std::string declared =
-            element->getAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
-        if (declared.empty() || element->hasAttribute(kAuthoredColorSpaceAttribute)) {
+        if (element->hasAttribute(kAuthoredColorSpaceAttribute)) {
             continue;
         }
-        if (!MaterialXConverts(*cms, declared)) {
-            unknown("'" + element->getNamePath() + "'", declared);
-            element->removeAttribute(mx::Element::COLOR_SPACE_ATTRIBUTE);
-        }
+        settle(element, "'" + element->getNamePath() + "'");
     }
     return diagnostics;
 }

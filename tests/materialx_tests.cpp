@@ -656,6 +656,32 @@ void TestColorSpacesAreResolved(const GlslCompiler& compiler, mx::DocumentPtr li
     CHECK(untagged->getInput("file")->getColorSpace() == "lin_rec709");
     CHECK(StripComments(acesGenerated.source).find("acescg_to_lin_rec709") !=
           std::string::npos);
+
+    // OpenUSD's names, as UsdImaging hands them on from UsdColorSpaceAPI:
+    // translated to MaterialX's on every MaterialX hdClaude builds against,
+    // where 1.39.3 alone would call `lin_ap1_scene` unknown.
+    mx::DocumentPtr usd = BuildNamedSurfaceMaterial(libraries, "standard_surface");
+    mx::NodePtr usdShader = usd->getNode("ptShader");
+    SetValue(usdShader, "base_color", mx::Color3(0.10f, 0.50f, 0.08f));
+    usdShader->getInput("base_color")->setColorSpace("lin_ap1_scene");
+    SetValue(usdShader, "specular_color", mx::Color3(0.5f, 0.5f, 0.5f));
+    usdShader->getInput("specular_color")->setColorSpace("data");
+    SetValue(usdShader, "coat_color", mx::Color3(0.5f, 0.5f, 0.5f));
+    usdShader->getInput("coat_color")->setColorSpace("unknown");
+    mx::ShaderGeneratorPtr usdGenerator = PathTracerShaderGenerator::create();
+    mx::GenContext usdContext(usdGenerator);
+    CHECK(PrepareColorManagement(*usdGenerator, usdContext, usd).empty());
+    CHECK(usdShader->getInput("base_color")->getColorSpace() == "acescg");
+    CHECK(usdShader->getInput("specular_color")->getColorSpace() == "lin_rec709");
+    CHECK(!usdShader->getInput("coat_color")->hasColorSpace());
+    const Generated usdGenerated = GenerateMaterial(usd, "usdNames");
+    CHECK(usdGenerated.ok);
+    CHECK(StripComments(usdGenerated.source).find("acescg_to_lin_rec709") !=
+          std::string::npos);
+    CHECK(DecideImageColorSpace("srgb_rec709_scene", true).decode == ImageDecode::Srgb);
+    CHECK(DecideImageColorSpace("srgb_ap1_scene", true).materialxSource == "acescg");
+    CHECK(DecideImageColorSpace("data", true).decode == ImageDecode::Raw);
+    CHECK(DecideImageColorSpace("lin_ap1_scene", true).materialxSource == "acescg");
 }
 
 /// What the document says about dispersion, and what it must not say.
