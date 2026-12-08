@@ -694,23 +694,21 @@ void ResolvePrimvarReaders(const mx::DocumentPtr& document, const std::string& n
     }
 }
 
-/// Whether `declared` and `authored` are the same tuple of floats under two
-/// spellings -- `color3` and `vector3`, `color4` and `vector4` -- on a node
-/// translated from one of USD's own shader types, where the two
-/// specifications disagree about the spelling and nothing else. A MaterialX
-/// document that types an input wrongly is still reported.
-bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& declared,
-                               const std::string& authored)
+/// Whether an input is authored exactly as USD's own specification types it,
+/// where MaterialX's definition of the same node spells that type differently.
+///
+/// Only these: USD's shaderDefs declare `UsdUVTexture`'s `fallback`, `scale`
+/// and `bias` as `float4` (hdMtlx's `vector4`), and MaterialX's
+/// `ND_UsdUVTexture` declares them `color4`. The scene is valid; the two
+/// specifications disagree. An input authored *against* USD's specification --
+/// `emissiveColor` as `float3` where USD says `color3f` -- is the scene's
+/// mistake, and is reported and dropped like any other mismatch.
+bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& input,
+                               const std::string& declared, const std::string& authored)
 {
-    static const std::set<std::string> kUsdNodes = {
-        "UsdPreviewSurface", "UsdUVTexture", "UsdTransform2d", "UsdPrimvarReader"};
-    if (kUsdNodes.count(node->getCategory()) == 0) {
-        return false;
-    }
-    const auto pair = [&](const char* a, const char* b) {
-        return (declared == a && authored == b) || (declared == b && authored == a);
-    };
-    return pair("color3", "vector3") || pair("color4", "vector4");
+    return node->getCategory() == "UsdUVTexture" &&
+           (input == "fallback" || input == "scale" || input == "bias") &&
+           declared == "color4" && authored == "vector4";
 }
 
 /// Drop inputs the node's declaration does not have.
@@ -756,7 +754,8 @@ void PruneUndeclaredInputs(const mx::DocumentPtr& document, const std::string& n
             if (!declared) {
                 mismatched.emplace_back(input->getName(), "no such input");
             } else if (declared->getType() != input->getType() &&
-                       SameTupleUnderUsdSpelling(node, declared->getType(),
+                       SameTupleUnderUsdSpelling(node, input->getName(),
+                                                 declared->getType(),
                                                  input->getType())) {
                 // USD's own shader types spell some inputs differently from
                 // MaterialX's definitions of them: `UsdUVTexture`'s `scale` and
