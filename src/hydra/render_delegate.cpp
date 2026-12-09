@@ -119,6 +119,8 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->workingColorSpace, "HDCLAUDE_WORKING_COLOR_SPACE"},
         {_tokens->fallbackBackground, "HDCLAUDE_FALLBACK_BACKGROUND"},
         {_tokens->lightGeometry, "HDCLAUDE_LIGHT_GEOMETRY"},
+        {HdRenderSettingsTokens->domeLightCameraVisibility,
+         "HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
         {_tokens->hostInstanceData, "HDCLAUDE_HOST_INSTANCE_DATA"},
         {_tokens->tlasChunkSize, "HDCLAUDE_TLAS_CHUNK_SIZE"},
@@ -1204,6 +1206,16 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
          VtValue(std::string(TfGetenv("HDCLAUDE_SPLAT_TRANSPORT", "coverage")))},
         {"Light geometry", _tokens->lightGeometry,
          VtValue(TfGetenvBool("HDCLAUDE_LIGHT_GEOMETRY", false))},
+        // Hydra's own key, which Storm and hdEmbree read and usdview's "Dome
+        // Light Texture visible" and usdrecord's --enableDomeLightVisibility
+        // set. On by default, as Storm's is. Off, a camera ray takes nothing
+        // from the dome, which still lights the scene and still shows in
+        // reflections and through glass. The image stays opaque
+        // (RenderSettings::domeLightCameraVisibility). usdrecord sends off
+        // unless asked otherwise, which render_claude.bat does.
+        {"Dome light camera visibility",
+         HdRenderSettingsTokens->domeLightCameraVisibility,
+         VtValue(TfGetenvBool("HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY", true))},
         // On by default: a cull volume in the stage is authored intent. Off
         // ignores every one of them, for comparing a render with and without
         // them without editing the stage (docs/cull-volumes.md 4).

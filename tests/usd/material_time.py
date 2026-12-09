@@ -220,6 +220,9 @@ def main():
     recorder = UsdAppUtils.FrameRecorder("HdClaudeRendererPlugin", True)
     recorder.SetImageWidth(WIDTH)
     recorder.SetColorCorrectionMode("disabled")
+    # The dome drawn, as render_claude does: FrameRecorder sends Hydra's
+    # domeLightCameraVisibility off unless asked, and hdClaude honours it.
+    recorder.SetDomeLightVisibility(True)
     first = colours_at(recorder, stage, out, 1)
     third = colours_at(recorder, stage, out, 3)
     del recorder

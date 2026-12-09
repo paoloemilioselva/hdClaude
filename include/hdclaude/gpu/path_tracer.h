@@ -268,6 +268,19 @@ struct RenderSettings {
     /// there, and it is the reason this is a setting rather than a fix.
     bool lightGeometry = false;
 
+    /// Whether a camera ray that reaches nothing sees the dome light: Hydra's
+    /// `domeLightCameraVisibility` render setting, which usdview's "Dome Light
+    /// Texture visible" and usdrecord's `--enableDomeLightVisibility` drive.
+    ///
+    /// Off, such a ray takes nothing from the dome, and nothing else changes.
+    /// The dome still lights every surface, and is still seen in a reflection,
+    /// through glass and through a medium that scattered the ray: each of
+    /// those rays left a surface or a medium and is not a camera ray. Only the
+    /// dome is hidden: a distant light's disc and the stand-in sky of a stage
+    /// with no lights are not dome lights. The image stays opaque; the
+    /// background is black, not transparent.
+    bool domeLightCameraVisibility = true;
+
     /// How a Gaussian splat cloud is transported.
     ///
     /// The two readings of the schema are genuinely different pictures, not a

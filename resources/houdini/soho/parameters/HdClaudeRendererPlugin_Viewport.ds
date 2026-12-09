@@ -130,6 +130,16 @@
         parmtag { "usdvaluetype" "bool" }
     }
     parm {
+        name    "domeLightCameraVisibility"
+        label   "Dome light camera visibility"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+    parm {
         name    "workingColorSpace"
         label   "Working color space"
         type    string

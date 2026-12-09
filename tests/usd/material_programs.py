@@ -178,6 +178,9 @@ def card_colours(stage, directory, label, frame):
     recorder = UsdAppUtils.FrameRecorder("HdClaudeRendererPlugin", True)
     recorder.SetImageWidth(WIDTH)
     recorder.SetColorCorrectionMode("disabled")
+    # The dome drawn, as render_claude does: FrameRecorder sends Hydra's
+    # domeLightCameraVisibility off unless asked, and hdClaude honours it.
+    recorder.SetDomeLightVisibility(True)
     path = os.path.join(directory, "%s.png" % label)
     camera = UsdGeom.Camera(stage.GetPrimAtPath("/camera"))
     if not recorder.Record(stage, camera, Usd.TimeCode(frame), path):

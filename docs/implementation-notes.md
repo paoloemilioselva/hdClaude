@@ -9496,3 +9496,45 @@ differ, and 7% mean per-pixel difference in all. The same renders showed the
 `colorInteropID` report saying a material read a file "as none", the unknown
 name it declared, where it reads it as `lin_rec709`; it now names the space
 MaterialX converts from.
+
+## 2026-12-10 -- Hiding the dome from the camera
+
+Asked for while rendering Stirling for a still: a way not to draw the dome
+behind the car while it still lights it. OpenUSD already has the switch. Hydra's
+`HdRenderSettingsTokens->domeLightCameraVisibility` is a render setting that
+Storm and hdEmbree read, that usdview's "Dome Light Texture visible" toggles,
+and that usdrecord sends from `--enableDomeLightVisibility`. hdClaude ignored
+it, so the dome was drawn whatever a host asked. It now reads that key, with
+`HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY` beside it, on by default as Storm's
+descriptor is.
+
+Off, a camera ray that reaches nothing takes nothing from the dome. "Camera
+ray" is the first ray of a path, the environment dispatch's bounce zero.
+Cut-out opacity is decided in traversal, so a camera ray through a cut-out leaf
+is still bounce zero. Every other ray left a surface or scattered in a medium,
+so the dome still lights the scene and still shows in a reflection and through
+glass. Looking through a car's windows therefore shows the dome: the ray behind
+the glass left a surface, and the light it carries is the transport the scene
+has, not a leak. Hiding it there too would need a path to remember that every
+vertex so far was a delta transmission, and is not done.
+
+Only a dome light is hidden, as the setting's name says. A distant light's disc
+and the stand-in sky of a stage with no lights are not dome lights and stay.
+The image stays opaque: the film's alpha is its sample count, and a coverage
+AOV for compositing would be a separate change.
+
+usdrecord's FrameRecorder sends the setting as *off* unless
+`--enableDomeLightVisibility` is given, and usdrecord has no flag to turn it on
+by default. Honouring the key would therefore have hidden the dome in every
+render made through `render_claude.bat`, the gallery and the USD tests that use
+it, with nothing in the environment saying so. The scripts now pass the flag
+unless `HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY` is 0, false, off or no, so they
+render as before and the variable works through them. A plain `usdrecord`
+without the flag hides the dome, which is what its help text promises. The
+three USD tests that build a FrameRecorder of their own now ask for it too.
+`usd_material_time` needed it: its cut-out card is measured against the dome
+behind it, which read 0 once the dome was hidden.
+
+`render` covers it on the textured furnace: the quad receives the same 0.8
+from the dome either way, and a corner that sees only the sky goes from white
+to exactly black.

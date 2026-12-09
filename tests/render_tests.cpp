@@ -3955,6 +3955,29 @@ int main()
             CHECK_NEAR(centre.r, 0.8, 0.05);
             CHECK_NEAR(centre.g, 0.8, 0.05);
             CHECK_NEAR(centre.b, 0.8, 0.05);
+
+            // --- The same dome hidden from the camera -------------------------
+            //
+            // Hydra's domeLightCameraVisibility: a camera ray takes nothing
+            // from the dome, and nothing else moves: the quad is lit by the same dome to the same 0.8,
+            // because every ray that lights it left its surface and is not a
+            // camera ray. The quad fills the middle half of the frame, so a
+            // corner sees only the sky -- white with the background on, black
+            // with it off.
+            const Pixel sky = Window(image, 0.08f, 0.08f, 6);
+            RenderSettings hidden = furnace;
+            hidden.domeLightCameraVisibility = false;
+            const std::vector<float> withoutBackground =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), hidden);
+            const Pixel lit = Window(withoutBackground, 0.5f, 0.5f, 12);
+            const Pixel corner = Window(withoutBackground, 0.08f, 0.08f, 6);
+            std::printf("  dome hidden from the camera: quad %.4f (on %.4f), corner %.4f "
+                        "(on %.4f)\n",
+                        Luminance(lit), Luminance(centre), Luminance(corner),
+                        Luminance(sky));
+            CHECK_NEAR(Luminance(sky), 1.0, 0.02);
+            CHECK_EQ(Luminance(corner), 0.0f);
+            CHECK_NEAR(Luminance(lit), Luminance(centre), 0.03);
         }
 
         // --- A dome stored top row first ---------------------------------------

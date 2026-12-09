@@ -174,7 +174,19 @@ void main()
         return;
     }
 
+    // The dome hidden from the camera (Hydra's domeLightCameraVisibility): a
+    // camera ray takes nothing from it. Only the first ray of a path -- one
+    // that left a surface or scattered in a medium still finds the dome, so
+    // its light, its reflection and its image through glass are unchanged.
+    // Cut-out opacity is decided in traversal, so a camera ray through a
+    // cut-out leaf is still bounce zero here. Only a dome light: the stand-in
+    // sky of a stage with no lights, and a distant light's disc below, are not
+    // one.
+    const bool domeHidden = frame.hasDomeLight != 0u && params.bounce == 0u &&
+                            frame.domeLightCameraVisibility == 0u;
+
     vec4 radiance =
+        !domeHidden &&
         delivers(frame.domeLightLink, frame.domeShadowLink, lastInstance,
                  scatterPdf)
             ? hdclaude_upsample_emission(hdclaude_environment(direction), lambda,

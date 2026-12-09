@@ -16,5 +16,13 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 
+# The dome is drawn unless HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY turns it off:
+# usdrecord sends Hydra's domeLightCameraVisibility as off unless it is given
+# --enableDomeLightVisibility. See render_claude.bat.
+dome_flag=--enableDomeLightVisibility
+case "$(printf '%s' "${HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY:-}" | tr '[:upper:]' '[:lower:]')" in
+  0|false|off|no) dome_flag= ;;
+esac
+
 exec usdrecord --renderer "Claude GPU Path Tracer" --disableCameraLight \
-     --colorCorrectionMode disabled --purposes render "$@"
+     --colorCorrectionMode disabled --purposes render $dome_flag "$@"

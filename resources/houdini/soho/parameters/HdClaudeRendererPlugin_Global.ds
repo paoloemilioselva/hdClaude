@@ -262,6 +262,28 @@
         disablewhen "{ lightGeometry_control == block } { lightGeometry_control == none }"
     }
     parm {
+        name    "domeLightCameraVisibility_control"
+        label   "Dome light camera visibility"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "domeLightCameraVisibility"
+        label   "Dome light camera visibility"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Lighting" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ domeLightCameraVisibility_control == block } { domeLightCameraVisibility_control == none }"
+    }
+    parm {
         name    "workingColorSpace_control"
         label   "Working color space"
         type    string

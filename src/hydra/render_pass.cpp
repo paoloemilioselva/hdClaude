@@ -1519,6 +1519,8 @@ void HdClaudeRenderPass::_Execute(
     settings.workingColorSpace = _framing.workingColorSpace;
     settings.lightGeometry = _renderDelegate->GetRenderSetting<bool>(
         _tokens->lightGeometry, false);
+    settings.domeLightCameraVisibility = _renderDelegate->GetRenderSetting<bool>(
+        HdRenderSettingsTokens->domeLightCameraVisibility, true);
     // Named rather than numbered, and matched exactly: anything that is not
     // "volume" is coverage, so a typo renders the schema's own model rather
     // than silently selecting the one that needs an invented length scale.

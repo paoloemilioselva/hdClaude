@@ -101,6 +101,12 @@ IF "%~1"=="" (
   ECHO                                  on hands the choice back to each light.
   ECHO                                  Off changes what is in the picture, not
   ECHO                                  how much light is in it
+  ECHO   HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY  default on. Off, the dome
+  ECHO                                  is not drawn behind the subject; it
+  ECHO                                  still lights it and still shows in
+  ECHO                                  reflections and through glass. The
+  ECHO                                  image stays opaque. Hydra's own
+  ECHO                                  domeLightCameraVisibility setting
   ECHO   HDCLAUDE_CULL_VOLUMES          default on. Off ignores every cull
   ECHO                                  volume in the stage, to compare a render
   ECHO                                  with and without them
@@ -172,5 +178,16 @@ IF "%~1"=="" (
   EXIT /B 2
 )
 
-CALL usdrecord --renderer "Claude GPU Path Tracer" --disableCameraLight --colorCorrectionMode disabled --purposes render %*
+REM The dome is drawn unless HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY turns it off.
+REM usdrecord sends Hydra's domeLightCameraVisibility setting, and sends it as
+REM off unless given --enableDomeLightVisibility, so without the flag every
+REM render here would hide the dome while the variable said nothing. usdrecord
+REM has no flag to turn it off, so the variable decides whether it is passed.
+SET "HDCLAUDE_DOME_FLAG=--enableDomeLightVisibility"
+IF /I "%HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY%"=="0" SET "HDCLAUDE_DOME_FLAG="
+IF /I "%HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY%"=="false" SET "HDCLAUDE_DOME_FLAG="
+IF /I "%HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY%"=="off" SET "HDCLAUDE_DOME_FLAG="
+IF /I "%HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY%"=="no" SET "HDCLAUDE_DOME_FLAG="
+
+CALL usdrecord --renderer "Claude GPU Path Tracer" --disableCameraLight --colorCorrectionMode disabled --purposes render %HDCLAUDE_DOME_FLAG% %*
 EXIT /B %ERRORLEVEL%

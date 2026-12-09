@@ -413,6 +413,9 @@ struct FrameBlock {
     /// 1 when the dome's map stores its rows top first. See
     /// hdclaude_environment.
     std::uint32_t domeTopDown;
+    /// 0 when a camera ray takes nothing from the dome light. See
+    /// RenderSettings::domeLightCameraVisibility.
+    std::uint32_t domeLightCameraVisibility;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -3775,6 +3778,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.jitter[1] = settings.jitter[1];
     block.useFixedJitter = settings.fixedJitter ? 1u : 0u;
     block.lightGeometry = settings.lightGeometry ? 1u : 0u;
+    block.domeLightCameraVisibility = settings.domeLightCameraVisibility ? 1u : 0u;
     block.splatTransport = static_cast<std::uint32_t>(settings.splatTransport);
     block.splatInstanceBegin = _splatInstanceBegin;
     block.splatInstanceCount = _splatInstanceCount;

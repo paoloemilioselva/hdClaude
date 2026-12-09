@@ -140,6 +140,9 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // 1 when the dome's map stores its rows top first (TextureImage::topDown),
     // which hdclaude_environment reads upside down to match.
     uint  domeTopDown;
+    // 0 when a camera ray takes nothing from the dome light, which still
+    // lights the scene. See RenderSettings::domeLightCameraVisibility.
+    uint  domeLightCameraVisibility;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;
