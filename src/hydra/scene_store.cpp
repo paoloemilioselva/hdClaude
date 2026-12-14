@@ -565,16 +565,17 @@ hdclaude::Scene HdClaudeSceneStore::Snapshot(
         // mesh's own binding rather than disappearing.
         if (!mesh.triangleSubsets.empty()) {
             hdclaude::MeshPrototype& published = scene.prototypes.back();
-            published.triangleMaterials.resize(mesh.triangleSubsets.size(),
-                                               material);
+            std::vector<std::uint32_t> triangleMaterials(
+                mesh.triangleSubsets.size(), material);
             for (std::size_t i = 0; i < mesh.triangleSubsets.size(); ++i) {
                 const int subset = mesh.triangleSubsets[i];
-                published.triangleMaterials[i] =
+                triangleMaterials[i] =
                     (subset >= 0 && static_cast<std::size_t>(subset) <
                                         mesh.subsetMaterials.size())
                         ? resolve(mesh.subsetMaterials[subset])
                         : material;
             }
+            published.triangleMaterials = std::move(triangleMaterials);
         }
 
         // Where this mesh's instances were last time, if it was here last

@@ -375,27 +375,71 @@ bool IsDdsPath(const std::string& path)
 
 }  // namespace
 
-std::uint32_t HdClaudeTextureEdgeCap(const std::string& quality)
+namespace {
+
+/// A quality given as a number of pixels -- "2048", or "2k" for the same --
+/// read into `edge`. False for anything else, including zero.
+bool ParseTextureEdge(const std::string& name, std::uint32_t* edge)
+{
+    std::size_t digits = 0;
+    while (digits < name.size() &&
+           std::isdigit(static_cast<unsigned char>(name[digits]))) {
+        ++digits;
+    }
+    if (digits == 0 || digits > 6) {
+        return false;
+    }
+    const std::string suffix = name.substr(digits);
+    if (!suffix.empty() && suffix != "k") {
+        return false;
+    }
+    std::uint32_t value =
+        static_cast<std::uint32_t>(std::stoul(name.substr(0, digits)));
+    if (suffix == "k") {
+        value *= 1024u;
+    }
+    if (value == 0) {
+        return false;
+    }
+    *edge = value;
+    return true;
+}
+
+std::string LowerTrimmed(const std::string& text)
 {
     std::string name;
-    std::transform(quality.begin(), quality.end(), std::back_inserter(name),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char c : text) {
+        if (!std::isspace(static_cast<unsigned char>(c))) {
+            name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return name;
+}
+
+}  // namespace
+
+std::uint32_t HdClaudeTextureEdgeCap(const std::string& quality)
+{
+    const std::string name = LowerTrimmed(quality);
     if (name == "medium" || name == "med") {
         return 1024;
     }
     if (name == "low") {
         return 256;
     }
+    std::uint32_t edge = 0;
+    if (ParseTextureEdge(name, &edge)) {
+        return edge;
+    }
     return 0;
 }
 
 bool HdClaudeIsTextureQuality(const std::string& quality)
 {
-    std::string name;
-    std::transform(quality.begin(), quality.end(), std::back_inserter(name),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const std::string name = LowerTrimmed(quality);
+    std::uint32_t edge = 0;
     return name.empty() || name == "high" || name == "medium" || name == "med" ||
-           name == "low";
+           name == "low" || ParseTextureEdge(name, &edge);
 }
 
 bool HdClaudeLoadTexture(const std::string& assetPath,

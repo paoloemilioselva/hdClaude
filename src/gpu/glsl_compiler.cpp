@@ -171,6 +171,7 @@ GlslCompileResult GlslCompiler::CompileCached(const std::string& source,
         GlslCompileResult result;
         result.ok = true;
         result.spirv = std::move(*cached);
+        result.fromCache = true;
         return result;
     }
 

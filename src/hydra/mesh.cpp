@@ -1060,11 +1060,12 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         if (source.size() != vertexCount) {
             return false;
         }
-        entry.prototype.normals.resize(vertexCount * 3);
+        std::vector<float>& normals = entry.prototype.normals.Mutable();
+        normals.resize(vertexCount * 3);
         for (std::size_t i = 0; i < vertexCount; ++i) {
-            entry.prototype.normals[i * 3 + 0] = source[i][0];
-            entry.prototype.normals[i * 3 + 1] = source[i][1];
-            entry.prototype.normals[i * 3 + 2] = source[i][2];
+            normals[i * 3 + 0] = source[i][0];
+            normals[i * 3 + 1] = source[i][1];
+            normals[i * 3 + 2] = source[i][2];
         }
         return true;
     };
@@ -1075,11 +1076,12 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         if (corners.size() != entry.prototype.indices.size()) {
             return false;
         }
-        entry.prototype.normals.resize(corners.size() * 3);
+        std::vector<float>& normals = entry.prototype.normals.Mutable();
+        normals.resize(corners.size() * 3);
         for (std::size_t i = 0; i < corners.size(); ++i) {
-            entry.prototype.normals[i * 3 + 0] = corners[i][0];
-            entry.prototype.normals[i * 3 + 1] = corners[i][1];
-            entry.prototype.normals[i * 3 + 2] = corners[i][2];
+            normals[i * 3 + 0] = corners[i][0];
+            normals[i * 3 + 1] = corners[i][1];
+            normals[i * 3 + 2] = corners[i][2];
         }
         entry.prototype.normalsPerCorner = true;
         return true;
@@ -1135,11 +1137,12 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
                 normalsAssigned = assignPerCorner(corners);
             }
         } else if (normalInterpolation == HdInterpolationConstant) {
-            entry.prototype.normals.resize(vertexCount * 3);
+            std::vector<float>& normals = entry.prototype.normals.Mutable();
+            normals.resize(vertexCount * 3);
             for (std::size_t i = 0; i < vertexCount; ++i) {
-                entry.prototype.normals[i * 3 + 0] = authoredNormals[0][0];
-                entry.prototype.normals[i * 3 + 1] = authoredNormals[0][1];
-                entry.prototype.normals[i * 3 + 2] = authoredNormals[0][2];
+                normals[i * 3 + 0] = authoredNormals[0][0];
+                normals[i * 3 + 1] = authoredNormals[0][1];
+                normals[i * 3 + 2] = authoredNormals[0][2];
             }
             normalsAssigned = true;
         }
@@ -1161,7 +1164,8 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         // The coarse adjacency does not describe the refined cage, so normals
         // come from the refined triangles: accumulate each triangle's normal
         // at its corners, then normalise.
-        entry.prototype.normals.assign(vertexCount * 3, 0.0f);
+        std::vector<float>& normals = entry.prototype.normals.Mutable();
+        normals.assign(vertexCount * 3, 0.0f);
         const std::vector<float>& p = entry.prototype.positions;
         for (std::size_t t = 0; t + 2 < entry.prototype.indices.size(); t += 3) {
             const std::uint32_t a = entry.prototype.indices[t];
@@ -1175,22 +1179,20 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
             // sliver from dominating a vertex it barely touches.
             const GfVec3f faceNormal = GfCross(pb - pa, pc - pa);
             for (const std::uint32_t corner : {a, b, c}) {
-                entry.prototype.normals[corner * 3 + 0] += faceNormal[0];
-                entry.prototype.normals[corner * 3 + 1] += faceNormal[1];
-                entry.prototype.normals[corner * 3 + 2] += faceNormal[2];
+                normals[corner * 3 + 0] += faceNormal[0];
+                normals[corner * 3 + 1] += faceNormal[1];
+                normals[corner * 3 + 2] += faceNormal[2];
             }
         }
         for (std::size_t i = 0; i < vertexCount; ++i) {
-            GfVec3f n(entry.prototype.normals[i * 3],
-                      entry.prototype.normals[i * 3 + 1],
-                      entry.prototype.normals[i * 3 + 2]);
+            GfVec3f n(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
             const float length = n.GetLength();
             if (length > 1e-12f) {
                 n /= length;
             }
-            entry.prototype.normals[i * 3 + 0] = n[0];
-            entry.prototype.normals[i * 3 + 1] = n[1];
-            entry.prototype.normals[i * 3 + 2] = n[2];
+            normals[i * 3 + 0] = n[0];
+            normals[i * 3 + 1] = n[1];
+            normals[i * 3 + 2] = n[2];
         }
     } else if (!normalsAssigned) {
         Hd_VertexAdjacency adjacency;
@@ -1206,11 +1208,12 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
             Hd_SmoothNormals::ComputeSmoothNormals(
                 &adjacency, static_cast<int>(points3f.size()), points3f.cdata());
         if (smooth.size() == vertexCount) {
-            entry.prototype.normals.resize(vertexCount * 3);
+            std::vector<float>& normals = entry.prototype.normals.Mutable();
+            normals.resize(vertexCount * 3);
             for (std::size_t i = 0; i < vertexCount; ++i) {
-                entry.prototype.normals[i * 3 + 0] = smooth[i][0];
-                entry.prototype.normals[i * 3 + 1] = smooth[i][1];
-                entry.prototype.normals[i * 3 + 2] = smooth[i][2];
+                normals[i * 3 + 0] = smooth[i][0];
+                normals[i * 3 + 1] = smooth[i][1];
+                normals[i * 3 + 2] = smooth[i][2];
             }
         }
     }
@@ -1252,10 +1255,11 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
 
             if (corners != nullptr &&
                 corners->size() == entry.prototype.indices.size()) {
-                entry.prototype.uvs.resize(corners->size() * 2);
+                std::vector<float>& uvs = entry.prototype.uvs.Mutable();
+                uvs.resize(corners->size() * 2);
                 for (std::size_t i = 0; i < corners->size(); ++i) {
-                    entry.prototype.uvs[i * 2 + 0] = (*corners)[i][0];
-                    entry.prototype.uvs[i * 2 + 1] = (*corners)[i][1];
+                    uvs[i * 2 + 0] = (*corners)[i][0];
+                    uvs[i * 2 + 1] = (*corners)[i][1];
                 }
                 entry.prototype.uvsPerCorner = true;
             }

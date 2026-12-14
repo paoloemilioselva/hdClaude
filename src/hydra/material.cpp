@@ -8,7 +8,10 @@
 #include "texture_loader.h"
 #include "trace.h"
 
+#include "hdclaude/core/progress.h"
+
 #include "pxr/base/tf/diagnostic.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/imaging/hd/sceneDelegate.h"
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -197,12 +200,23 @@ void HdClaudeCompileBoundMaterials(HdClaudeRenderParam* param)
     }
     HdClaudeSceneStore* store = param->SceneStore();
 
-    std::vector<CompiledPending> compiled;
-    for (const HdClaudePendingMaterial& pending :
-         store->BoundPendingMaterials()) {
-        HdClaudeTrace("material <%s>: bound, compiling", pending.id.GetText());
-        compiled.push_back(CompileMaterial(param, pending));
-    }
+    // In parallel: the compiler serialises MaterialX generation and runs
+    // glslang on every core, and a material whose program another is already
+    // compiling waits for that one. One at a time, a production scene of 289
+    // materials took eleven minutes here on a cold shader cache.
+    const std::vector<HdClaudePendingMaterial> pending =
+        store->BoundPendingMaterials();
+    std::vector<CompiledPending> compiled(pending.size());
+    hdclaude::Progress progress("materials", pending.size());
+    WorkParallelForN(pending.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) {
+            HdClaudeTrace("material <%s>: bound, compiling",
+                          pending[i].id.GetText());
+            compiled[i] = CompileMaterial(param, pending[i]);
+            progress.Advance();
+        }
+    }, /*grainSize=*/1);
+    progress.Finish();
     AcquireTextures(param, compiled);
     for (CompiledPending& material : compiled) {
         store->CompletePendingMaterial(material.pending.id,

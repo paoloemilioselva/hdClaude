@@ -751,7 +751,8 @@ void HdClaudeRenderPass::_Execute(
             _reportedTextureQuality = textureQuality;
             TF_WARN(
                 "hdClaude: \"%s\" is not a texture quality, so textures are "
-                "loaded as authored. Use one of: high, medium, low.",
+                "loaded as authored. Use one of: high, medium, low, or a "
+                "longest edge in pixels such as 2048 or 2k.",
                 textureQuality.c_str());
         }
         if (HdClaudeTexturePool* pool = _renderDelegate->TexturePool()) {

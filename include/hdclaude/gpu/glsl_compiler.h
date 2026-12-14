@@ -45,6 +45,10 @@ struct GlslCompileResult {
     /// Compiler and linker diagnostics. Populated on success too, since
     /// glslang emits warnings that a material author needs to see.
     std::string log;
+    /// Served by CompileCached from its cache rather than compiled. Reported
+    /// with the result because a cache's hit count cannot say which of several
+    /// compiles running at once was the hit.
+    bool fromCache = false;
 };
 
 /// Compiles GLSL to SPIR-V for Vulkan 1.3 / SPIR-V 1.6.

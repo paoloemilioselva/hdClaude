@@ -1050,9 +1050,12 @@ class PathTracer {
     /// last cut-out material goes back to them without a compile.
     std::vector<std::uint32_t> _defaultExtendSpirv;
     std::vector<std::uint32_t> _defaultShadowSpirv;
-    /// Whether `_extend` and `_shadow` are the defaults or a scene's, and the
-    /// scene's texture slots for them when they are.
-    bool _traversalFromScene = false;
+    /// What `_extend` and `_shadow` were built from (SpirvKey), so a scene
+    /// that brings the same traversal programs keeps them rather than handing
+    /// the driver the same compile again; and the scene's texture slots for
+    /// them when they are a scene's.
+    std::uint64_t _extendKey = 0;
+    std::uint64_t _shadowKey = 0;
     std::vector<std::uint32_t> _traversalTextureSlots;
 
     std::unique_ptr<SceneAccelerator> _accelerator;
@@ -1229,6 +1232,10 @@ class PathTracer {
     ComputePipeline _guides;
     ComputePipeline _specularHit;
     std::vector<ComputePipeline> _shade;
+    /// What each of `_shade` was built from (SpirvKey). A publication keeps
+    /// the pipeline of every material whose program did not change -- moving
+    /// a light, dragging a transform -- instead of creating it again.
+    std::vector<std::uint64_t> _shadeKeys;
 
     // --- Reconstruction ------------------------------------------------------
     //

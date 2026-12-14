@@ -6614,13 +6614,13 @@ int main()
             for (std::size_t i = 0; i < baked.positions.size(); i += 3) {
                 const float x = baked.positions[i];
                 const float z = baked.positions[i + 2];
-                baked.positions[i] = c * x + s * z;
-                baked.positions[i + 2] = -s * x + c * z;
+                baked.positions.Mutable()[i] = c * x + s * z;
+                baked.positions.Mutable()[i + 2] = -s * x + c * z;
 
                 const float nx = baked.normals[i];
                 const float nz = baked.normals[i + 2];
-                baked.normals[i] = c * nx + s * nz;
-                baked.normals[i + 2] = -s * nx + c * nz;
+                baked.normals.Mutable()[i] = c * nx + s * nz;
+                baked.normals.Mutable()[i + 2] = -s * nx + c * nz;
             }
 
             Scene scene;

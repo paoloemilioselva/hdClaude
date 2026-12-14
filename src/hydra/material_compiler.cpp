@@ -46,6 +46,29 @@ namespace mx = MaterialX;
 
 namespace {
 
+/// The compiler lock this thread holds while it generates, so CompileSource
+/// can let it go for the length of glslang's compile and take it back. Set by
+/// a CompileLockScope; null when the caller holds the lock some other way,
+/// and the compile then runs under it, as everything did before.
+thread_local std::unique_lock<std::mutex>* t_compileLock = nullptr;
+
+/// Names a held unique_lock as this thread's compiler lock for a scope.
+class CompileLockScope {
+  public:
+    explicit CompileLockScope(std::unique_lock<std::mutex>* lock)
+        : _previous(t_compileLock)
+    {
+        t_compileLock = lock;
+    }
+    ~CompileLockScope() { t_compileLock = _previous; }
+    CompileLockScope(const CompileLockScope&) = delete;
+    CompileLockScope& operator=(const CompileLockScope&) = delete;
+
+  private:
+    std::unique_lock<std::mutex>* _previous;
+};
+
+
 /// Where hdClaude's own MaterialX tree (the genglsl_pt target) lives at run
 /// time: the plugin resource directory, so an installed hdClaude is
 /// self-contained, else the build-tree source directory compiled in.
@@ -1342,14 +1365,34 @@ mx::ShaderPtr HdClaudeMaterialCompiler::Generate(mx::ShaderGenerator& generator,
 hdclaude::GlslCompileResult HdClaudeMaterialCompiler::CompileSource(
     const std::string& source, const hdclaude::GlslCompileOptions& options)
 {
-    // Every compile runs under _mutex, so the cache's hit count moving across
-    // this call is this call's hit.
-    const std::uint64_t hitsBefore = hdclaude::ProcessShaderCache().HitCount();
-    hdclaude::GlslCompileResult compiled =
-        CompileMaterialSource(_compiler, source, options);
+    // glslang runs with the compiler's lock released, when this thread holds
+    // it through a CompileLockScope. Generation has to be serialised --
+    // MaterialX's generator and the shared library document are not
+    // thread-safe -- but the source handed to glslang is a string of this
+    // call's own, and glslang compiles one shader per call with nothing shared
+    // once the process is initialised. A scene of many materials therefore
+    // generates one at a time and compiles on every core.
+    std::unique_lock<std::mutex>* held = t_compileLock;
+    if (held != nullptr && held->owns_lock()) {
+        held->unlock();
+    } else {
+        held = nullptr;
+    }
+    hdclaude::GlslCompileResult compiled;
+    try {
+        compiled = CompileMaterialSource(_compiler, source, options);
+    } catch (...) {
+        if (held != nullptr) {
+            held->lock();
+        }
+        throw;
+    }
+    if (held != nullptr) {
+        held->lock();
+    }
     if (_stats) {
-        const bool hit = hdclaude::ProcessShaderCache().HitCount() != hitsBefore;
-        (hit ? _stats->materialSpirvCacheHits : _stats->materialSpirvCompiles)
+        (compiled.fromCache ? _stats->materialSpirvCacheHits
+                            : _stats->materialSpirvCompiles)
             .fetch_add(1, std::memory_order_relaxed);
     }
     return compiled;
@@ -1748,27 +1791,53 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::Compile(
     const std::string programKey = NetworkContentKey(program, path);
     const std::string contentKey =
         files.empty() ? programKey : NetworkContentKey(networkMap, path);
+    const auto reuse = [&](const Result& compiled) {
+        Result reused = BindTextureFiles(compiled, files);
+        reused.reused = true;
+        reused.contentKey = contentKey;
+        reused.material.debugName = "hdclaude_" + HdMtlxCreateNameFromPath(path);
+        return reused;
+    };
+    std::promise<Result> promise;
+    std::shared_future<Result> pending;
     {
         std::lock_guard<std::mutex> lock(_mutex);
         const auto found = _compiled.find(programKey);
         if (found != _compiled.end()) {
-            Result reused = BindTextureFiles(found->second, files);
-            reused.reused = true;
-            reused.contentKey = contentKey;
-            reused.material.debugName = "hdclaude_" + HdMtlxCreateNameFromPath(path);
-            return reused;
+            return reuse(found->second);
         }
+        const auto inFlight = _inFlight.find(programKey);
+        if (inFlight != _inFlight.end()) {
+            pending = inFlight->second;
+        } else {
+            _inFlight.emplace(programKey, promise.get_future().share());
+        }
+    }
+    if (pending.valid()) {
+        // Another thread is compiling this program; its result is this one's,
+        // under this material's files. A failure there is a failure here.
+        return reuse(pending.get());
     }
 
     // Compiled outside the cache's lock section: CompileUncached takes the same
-    // lock for the generator and glslang, and a second request for this key
-    // arriving meanwhile compiles it again rather than waiting -- wasted work,
-    // never a wrong result.
-    Result result = CompileUncached(program, path);
+    // lock for the generator, and lets it go for glslang.
+    Result result;
+    try {
+        result = CompileUncached(program, path);
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _inFlight.erase(programKey);
+        }
+        promise.set_exception(std::current_exception());
+        throw;
+    }
     {
         std::lock_guard<std::mutex> lock(_mutex);
         _compiled.emplace(programKey, result);
+        _inFlight.erase(programKey);
     }
+    promise.set_value(result);
     result = BindTextureFiles(std::move(result), files);
     result.contentKey = contentKey;
     return result;
@@ -1789,6 +1858,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
     // MaterialX document reads the shared library document, which is as
     // unsafe to share across threads as the generator is.
     std::unique_lock<std::mutex> lock(_mutex);
+    const CompileLockScope scope(&lock);
 
     // HdMaterialNetwork2 is the form hdMtlx consumes, and converting is a
     // public API rather than something to reimplement.

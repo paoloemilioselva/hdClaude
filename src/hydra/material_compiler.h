@@ -28,6 +28,7 @@
 #include "pxr/usd/sdf/path.h"
 
 #include <map>
+#include <future>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -213,6 +214,11 @@ class HdClaudeMaterialCompiler {
     /// lifetime: a key names exactly what was compiled, so an entry cannot go
     /// stale, and a material switched away from and back to costs nothing.
     std::map<std::string, Result> _compiled;
+    /// Programs being compiled now, by the same key: a second material with
+    /// the same program waits for the first rather than compiling it again,
+    /// which matters once materials compile in parallel -- a scene's repeats
+    /// arrive together.
+    std::map<std::string, std::shared_future<Result>> _inFlight;
     std::string _shadeKernel;
     std::string _displaceKernel;
     std::string _extendKernel;

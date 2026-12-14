@@ -169,6 +169,11 @@ class HdClaudeTexturePool {
 /// memory a step saves is a factor of four: 1024 keeps the detail a surface
 /// filling the frame can show at the resolutions this renders at, and 256 is
 /// the one for a stage that would not otherwise load.
+///
+/// A number is a cap of its own, in pixels -- "2048", or "2k" -- for a stage
+/// that needs a step between the named ones. A DDS file with a mip chain is
+/// read from the largest level within the cap, so its top levels are never
+/// read off the disk at all; any other image is decoded and halved.
 std::uint32_t HdClaudeTextureEdgeCap(const std::string& quality);
 
 /// Whether `quality` names one at all.

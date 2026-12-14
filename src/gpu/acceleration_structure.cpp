@@ -61,6 +61,15 @@ VulkanBuffer UploadDeviceLocal(const VulkanContext& context,
                              usage, name);
 }
 
+template <typename T>
+VulkanBuffer UploadDeviceLocal(const VulkanContext& context,
+                               VulkanAllocator& allocator,
+                               const SharedVector<T>& data,
+                               VkBufferUsageFlags usage, const char* name)
+{
+    return UploadDeviceLocal(context, allocator, data.Get(), usage, name);
+}
+
 /// Usage bits a buffer needs to be read by an acceleration-structure build.
 constexpr VkBufferUsageFlags kBuildInputUsage =
     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
@@ -251,13 +260,15 @@ std::uint64_t MeshPrototype::Fingerprint() const
 {
     // Hashed over the actual bytes rather than over counts or a name: two
     // prototypes with the same triangle count are not interchangeable, and a
-    // renamed prototype with unchanged geometry is.
+    // renamed prototype with unchanged geometry is. Each array's hash is kept
+    // with the array (SharedVector::ContentHash), so a prototype that did not
+    // change is not hashed again at every publication.
     std::uint64_t hash = 0xcbf29ce484222325ULL;
     if (!positions.empty()) {
-        hash = Fnv1a64(positions.data(), positions.size() * sizeof(float), hash);
+        hash = HashCombine(hash, positions.ContentHash());
     }
     if (!indices.empty()) {
-        hash = Fnv1a64(indices.data(), indices.size() * sizeof(std::uint32_t), hash);
+        hash = HashCombine(hash, indices.ContentHash());
     }
     // Normals, texture coordinates and per-triangle materials are part of the
     // identity too, even though the acceleration structure is built from the
@@ -269,25 +280,23 @@ std::uint64_t MeshPrototype::Fingerprint() const
     // That is not a subtle difference in the image and it took a texture with
     // four distinguishable quadrants to see it.
     if (!normals.empty()) {
-        hash = Fnv1a64(normals.data(), normals.size() * sizeof(float), hash);
+        hash = HashCombine(hash, normals.ContentHash());
         const auto perCorner = static_cast<std::uint8_t>(normalsPerCorner);
         hash = Fnv1a64(&perCorner, sizeof(perCorner), hash);
     }
     if (!uvs.empty()) {
-        hash = Fnv1a64(uvs.data(), uvs.size() * sizeof(float), hash);
+        hash = HashCombine(hash, uvs.ContentHash());
         const auto perCorner = static_cast<std::uint8_t>(uvsPerCorner);
         hash = Fnv1a64(&perCorner, sizeof(perCorner), hash);
     }
     if (!segments.empty()) {
-        hash = Fnv1a64(segments.data(), segments.size() * sizeof(float), hash);
+        hash = HashCombine(hash, segments.ContentHash());
     }
     if (!segmentMaterials.empty()) {
-        hash = Fnv1a64(segmentMaterials.data(),
-                       segmentMaterials.size() * sizeof(std::uint32_t), hash);
+        hash = HashCombine(hash, segmentMaterials.ContentHash());
     }
     if (!triangleMaterials.empty()) {
-        hash = Fnv1a64(triangleMaterials.data(),
-                       triangleMaterials.size() * sizeof(std::uint32_t), hash);
+        hash = HashCombine(hash, triangleMaterials.ContentHash());
     }
     // The opacity class changes the build flags, so a structure built for an
     // opaque mesh cannot be reused for a cut-out one.
@@ -325,6 +334,14 @@ void OverwriteDeviceLocal(const VulkanContext& context,
         vkCmdCopyBuffer(command, staging.Handle(), destination.Handle(), 1,
                         &region);
     });
+}
+
+template <typename T>
+void OverwriteDeviceLocal(const VulkanContext& context,
+                          VulkanAllocator& allocator, VulkanBuffer& destination,
+                          const SharedVector<T>& data, const char* name)
+{
+    OverwriteDeviceLocal(context, allocator, destination, data.Get(), name);
 }
 
 /// One axis-aligned box per curve segment, big enough for the round cone.
@@ -384,8 +401,7 @@ std::uint64_t MeshPrototype::TopologyFingerprint() const
 {
     std::uint64_t hash = 0x9e3779b97f4a7c15ULL;
     if (!indices.empty()) {
-        hash = Fnv1a64(indices.data(), indices.size() * sizeof(std::uint32_t),
-                       hash);
+        hash = HashCombine(hash, indices.ContentHash());
     }
     // The vertex count, because `maxVertex` is part of what the structure was
     // built with; and the sizes of the shading arrays, because a refit reuses

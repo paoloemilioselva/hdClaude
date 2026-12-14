@@ -6,6 +6,7 @@
 
 #include "hdclaude/gpu/environment_distribution.h"
 #include "hdclaude/core/environment.h"
+#include "hdclaude/core/progress.h"
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/texture_compression.h"
 
@@ -13,7 +14,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -140,30 +143,285 @@ bool CompressTexture(const TextureImage& image, TextureImage* compressed,
     return compressed->Valid();
 }
 
-/// Runs `function(i)` for every i below `count` on up to one thread per core,
-/// this one included. The GPU layer has no task scheduler of its own and must
-/// not depend on OpenUSD's, so it starts threads for the one job that wants
-/// them: decoding a batch of textures.
-template <typename Function>
-void ParallelFor(std::size_t count, Function&& function)
+/// Runs `prepare(i)` for every i below `count` on worker threads, and
+/// `consume(i)` for each on this thread, strictly in order, as soon as it has
+/// been prepared. The GPU layer has no task scheduler of its own and must not
+/// depend on OpenUSD's, so it starts its own threads.
+///
+/// The workers run ahead of the consumer by at most `window` items, and stop
+/// taking new ones while the items prepared and not yet consumed hold
+/// `byteCap` bytes or more -- `prepare` returns what its item holds. Items
+/// are taken in order, so the one the consumer waits for is always taken
+/// before any after it, and the caps cannot deadlock: what they hold back is
+/// only ever items past the one being waited for.
+///
+/// An exception from `prepare` is rethrown here when its item's turn comes;
+/// one from `consume` stops the workers. Either way every thread is joined
+/// before this returns.
+template <typename Prepare, typename Consume>
+void PrepareAhead(std::size_t count, std::size_t window, std::uint64_t byteCap,
+                  Prepare&& prepare, Consume&& consume)
 {
-    const std::size_t workers = std::min<std::size_t>(
-        count, std::max(1u, std::thread::hardware_concurrency()));
-    std::atomic<std::size_t> next{0};
-    const auto run = [&] {
-        for (std::size_t i = next.fetch_add(1); i < count; i = next.fetch_add(1)) {
-            function(i);
+    if (count == 0) {
+        return;
+    }
+    window = std::max<std::size_t>(1, window);
+    byteCap = std::max<std::uint64_t>(1, byteCap);
+    std::mutex mutex;
+    std::condition_variable workReady;
+    std::condition_variable itemReady;
+    std::size_t taken = 0;
+    std::size_t consumed = 0;
+    std::uint64_t held = 0;
+    bool stop = false;
+    std::vector<std::uint64_t> bytes(count, 0);
+    std::vector<std::uint8_t> ready(count, 0);
+    std::vector<std::exception_ptr> errors(count);
+
+    const auto work = [&] {
+        for (;;) {
+            std::size_t i = 0;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                workReady.wait(lock, [&] {
+                    return stop || taken >= count ||
+                           (taken < consumed + window && held < byteCap);
+                });
+                if (stop || taken >= count) {
+                    return;
+                }
+                i = taken++;
+            }
+            std::uint64_t itemBytes = 0;
+            std::exception_ptr error;
+            try {
+                itemBytes = prepare(i);
+            } catch (...) {
+                error = std::current_exception();
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                bytes[i] = itemBytes;
+                errors[i] = error;
+                ready[i] = 1;
+                held += itemBytes;
+            }
+            itemReady.notify_all();
         }
     };
+
     std::vector<std::thread> threads;
-    for (std::size_t t = 1; t < workers; ++t) {
-        threads.emplace_back(run);
+    const auto stopAll = [&] {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+        }
+        workReady.notify_all();
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+    };
+    try {
+        const std::size_t workers = std::min<std::size_t>(
+            count, std::max(1u, std::thread::hardware_concurrency()));
+        threads.reserve(workers);
+        for (std::size_t t = 0; t < workers; ++t) {
+            threads.emplace_back(work);
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                itemReady.wait(lock, [&] { return ready[i] != 0; });
+                if (errors[i]) {
+                    std::rethrow_exception(errors[i]);
+                }
+            }
+            consume(i);
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                held -= bytes[i];
+                consumed = i + 1;
+            }
+            workReady.notify_all();
+        }
+    } catch (...) {
+        stopAll();
+        throw;
     }
-    run();
-    for (std::thread& thread : threads) {
-        thread.join();
-    }
+    stopAll();
 }
+
+/// How many bytes of decoded textures may wait for their upload at once.
+/// HDCLAUDE_TEXTURE_DECODE_AHEAD_MB sets it; 2 GB by default, which keeps
+/// every core decoding on a scene of 4K maps without the host holding more
+/// than a sliver of the scene. One image larger than this still loads: the
+/// cap stops further decodes, never the one being waited for.
+std::uint64_t DecodeAheadBytes()
+{
+    std::uint64_t megabytes = 2048;
+    const std::string configured =
+        EnvironmentValue("HDCLAUDE_TEXTURE_DECODE_AHEAD_MB");
+    if (!configured.empty()) {
+        try {
+            const long long value = std::stoll(configured);
+            if (value > 0) {
+                megabytes = static_cast<std::uint64_t>(value);
+            }
+        } catch (const std::exception&) {
+            // Unreadable: the default stands.
+        }
+    }
+    return megabytes << 20;
+}
+
+/// What decides whether a pipeline built from one SPIR-V binary can stand in
+/// for one built from another: the binary itself, hashed.
+std::uint64_t SpirvKey(const std::vector<std::uint32_t>& spirv)
+{
+    std::uint64_t hash = 1469598103934665603ull;   // FNV-1a, a word at a time
+    for (const std::uint32_t word : spirv) {
+        hash = (hash ^ word) * 1099511628211ull;
+    }
+    return HashCombine(hash, spirv.size());
+}
+
+/// How many pipelines the driver compiles at once. HDCLAUDE_PIPELINE_THREADS
+/// lowers it: each compile of a large material holds its own working memory in
+/// the driver, and a machine short of host memory may want fewer of them.
+std::size_t PipelineThreads()
+{
+    std::size_t threads = std::max(1u, std::thread::hardware_concurrency());
+    const std::string configured = EnvironmentValue("HDCLAUDE_PIPELINE_THREADS");
+    if (!configured.empty()) {
+        try {
+            const long long value = std::stoll(configured);
+            if (value > 0) {
+                threads = static_cast<std::size_t>(value);
+            }
+        } catch (const std::exception&) {
+            // Unreadable: the default stands.
+        }
+    }
+    return threads;
+}
+
+/// Compute pipelines compiled on worker threads while the caller goes on with
+/// something else.
+///
+/// The driver's compile is the slow part of publishing a scene of many
+/// materials: seconds each for a large material on NVIDIA's driver, and a
+/// production scene of 289 materials sat in it for a quarter of an hour, one
+/// pipeline at a time on the render thread. Each compile is independent, and
+/// vkCreateComputePipelines may be called from many threads at once -- the
+/// pipeline cache they share is internally synchronised, as it was created
+/// without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT -- so they run
+/// side by side. SetScene starts them before the textures are uploaded, so the
+/// two overlap: the upload waits on the disk, the compiles on the CPU.
+///
+/// Every output is written by one worker and read only after Finish, so the
+/// pipelines themselves need no locking. Destroying the builds without Finish
+/// -- an exception on the caller's side -- stops at the jobs in flight and
+/// joins.
+class PipelineBuilds {
+  public:
+    struct Job {
+        const std::vector<std::uint32_t>* spirv = nullptr;
+        std::uint32_t pushBytes = 0;
+        std::string name;
+        ComputePipeline* out = nullptr;
+        /// Which total the compile time is added to.
+        double* milliseconds = nullptr;
+    };
+
+    PipelineBuilds(const VulkanContext& context,
+                   const std::vector<BindingDescription>& bindings,
+                   std::vector<Job> jobs)
+        : _context(context),
+          _bindings(bindings),
+          _jobs(std::move(jobs)),
+          _elapsed(_jobs.size(), 0.0),
+          _progress("pipelines", _jobs.size())
+    {
+        const std::size_t workers =
+            std::min<std::size_t>(_jobs.size(), PipelineThreads());
+        _threads.reserve(workers);
+        for (std::size_t t = 0; t < workers; ++t) {
+            _threads.emplace_back([this] { Run(); });
+        }
+    }
+
+    ~PipelineBuilds()
+    {
+        _stop.store(true);
+        Join();
+    }
+
+    PipelineBuilds(const PipelineBuilds&) = delete;
+    PipelineBuilds& operator=(const PipelineBuilds&) = delete;
+
+    std::size_t Count() const { return _jobs.size(); }
+
+    /// Help with whatever is left, wait for the rest, add each job's time to
+    /// its total, and rethrow the first failure.
+    void Finish()
+    {
+        Run();
+        Join();
+        _progress.Finish();
+        if (_error) {
+            std::rethrow_exception(_error);
+        }
+        for (std::size_t i = 0; i < _jobs.size(); ++i) {
+            if (_jobs[i].milliseconds != nullptr) {
+                *_jobs[i].milliseconds += _elapsed[i];
+            }
+        }
+    }
+
+  private:
+    void Run()
+    {
+        for (std::size_t i = _next.fetch_add(1); i < _jobs.size() && !_stop.load();
+             i = _next.fetch_add(1)) {
+            const Job& job = _jobs[i];
+            const auto start = std::chrono::steady_clock::now();
+            try {
+                *job.out = ComputePipeline(_context, *job.spirv, _bindings,
+                                           job.pushBytes, job.name);
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(_errorMutex);
+                if (!_error) {
+                    _error = std::current_exception();
+                }
+                _stop.store(true);
+            }
+            _elapsed[i] = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - start)
+                              .count();
+            _progress.Advance();
+        }
+    }
+
+    void Join()
+    {
+        for (std::thread& thread : _threads) {
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+    }
+
+    const VulkanContext& _context;
+    const std::vector<BindingDescription> _bindings;
+    std::vector<Job> _jobs;
+    std::vector<double> _elapsed;
+    Progress _progress;
+    std::atomic<std::size_t> _next{0};
+    std::atomic<bool> _stop{false};
+    std::mutex _errorMutex;
+    std::exception_ptr _error;
+    std::vector<std::thread> _threads;
+};
 
 /// The `material` TextureBindingsFor takes for the traversal kernels, which
 /// sample the opacity library's images rather than any one material's.
@@ -877,6 +1135,8 @@ PathTracer::PathTracer(const VulkanContext& context, VulkanAllocator& allocator,
     _materialSort = build("material_sort.comp.glsl", sizeof(std::uint32_t));
     _environment = build("environment.comp.glsl", sizeof(EnvironmentPush));
     _shadow = build("shadow.comp.glsl", 0);
+    _extendKey = SpirvKey(_defaultExtendSpirv);
+    _shadowKey = SpirvKey(_defaultShadowSpirv);
     _film = build("film.comp.glsl", 0);
     _guides = build("guides.comp.glsl", 0);
     _specularHit = build("specular_hit.comp.glsl", 0);
@@ -1299,15 +1559,20 @@ void PathTracer::UploadTextures(
         pending.push_back(slot);
     }
 
-    // --- Decode a batch, upload it, let it go --------------------------------
-    // A deferred image is decoded here, a few at a time -- one per hardware
-    // thread, in parallel -- and each is uploaded and released before the
-    // next batch is decoded. The host therefore holds a batch of decoded
-    // images, never the scene's: ALab decodes to more than the 31 GB of the
-    // machine it was measured on. An image that already holds its texels --
-    // a dome's map, which the host reads too -- is uploaded as it is.
-    const std::size_t batchSize =
-        std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    // --- Decode ahead, upload in order, let each go ---------------------------
+    // A deferred image is decoded here, on every hardware thread, and each is
+    // uploaded and released as soon as it is its turn. Decoding runs ahead of
+    // the upload by a bounded window -- in images and in bytes held -- so the
+    // host holds a few decoded images, never the scene's: ALab decodes to more
+    // than the 31 GB of the machine it was measured on. An image that already
+    // holds its texels -- a dome's map, which the host reads too -- is
+    // uploaded as it is.
+    //
+    // The uploads stay in slot order, dome first, so which images a tight
+    // budget leaves out is the same on every run. The decode does not wait
+    // for that order: it used to go in batches of one image per thread, each
+    // batch waiting for its slowest image, and on a scene read over a network
+    // share one large file at a time held eleven threads idle.
     struct Prepared {
         TextureImage image;
         bool ok = false;       ///< `image` holds what to upload
@@ -1319,95 +1584,101 @@ void PathTracer::UploadTextures(
         bool authoredCompressed = false;
         std::uint64_t decodedBytes = 0;
     };
-    for (std::size_t first = 0; first < pending.size(); first += batchSize) {
-        const std::size_t count = std::min(batchSize, pending.size() - first);
-        std::vector<Prepared> batch(count);
-        ParallelFor(count, [&](std::size_t i) {
-            const std::size_t slot = pending[first + i];
-            const TextureImage& source = *textures[slot];
-            const bool compressThis =
-                compress && static_cast<std::int32_t>(slot) != domeSlot;
-            Prepared& prepared = batch[i];
-            const TextureImage* image = &source;
-            if (source.Deferred()) {
-                std::string error;
-                bool decoded = false;
-                try {
-                    decoded = source.decode(&prepared.image, &error) &&
-                              prepared.image.Valid() && !prepared.image.Deferred();
-                } catch (const std::exception&) {
-                    decoded = false;
-                }
-                if (!decoded) {
-                    prepared.failed = true;
-                    return;
-                }
-                prepared.decodedBytes = prepared.image.texels.size();
-                prepared.ok = true;
-                image = &prepared.image;
+    std::vector<Prepared> prepared(pending.size());
+    const auto prepareOne = [&](Prepared& out, std::size_t slot) {
+        const TextureImage& source = *textures[slot];
+        const bool compressThis =
+            compress && static_cast<std::int32_t>(slot) != domeSlot;
+        const TextureImage* image = &source;
+        if (source.Deferred()) {
+            std::string error;
+            bool decoded = false;
+            try {
+                decoded = source.decode(&out.image, &error) &&
+                          out.image.Valid() && !out.image.Deferred();
+            } catch (const std::exception&) {
+                decoded = false;
             }
-            if (TexelIsCompressed(image->format)) {
-                // Already blocks. Uploaded as authored: re-encoding them would
-                // cost the time and the quality of a second lossy pass, and
-                // leaving them out with compression off would decode them for
-                // nothing. A device without BC sampling cannot use them, and
-                // every desktop GPU has it, so that is a failure, not a path.
-                if (!SupportsTextureCompression()) {
-                    prepared.ok = false;
-                    prepared.failed = true;
-                    std::fprintf(stderr,
-                                 "hdClaude: texture %s is block-compressed and "
-                                 "this device cannot sample BC formats\n",
-                                 image->debugName.c_str());
-                    return;
-                }
-                prepared.authoredCompressed = true;
+            if (!decoded) {
+                out.failed = true;
                 return;
             }
-            if (!compressThis) {
-                return;   // uploaded as decoded, or from the source itself
+            out.decodedBytes = out.image.texels.size();
+            out.ok = true;
+            image = &out.image;
+        }
+        if (TexelIsCompressed(image->format)) {
+            // Already blocks. Uploaded as authored: re-encoding them would
+            // cost the time and the quality of a second lossy pass, and
+            // leaving them out with compression off would decode them for
+            // nothing. A device without BC sampling cannot use them, and
+            // every desktop GPU has it, so that is a failure, not a path.
+            if (!SupportsTextureCompression()) {
+                out.ok = false;
+                out.failed = true;
+                std::fprintf(stderr,
+                             "hdClaude: texture %s is block-compressed and "
+                             "this device cannot sample BC formats\n",
+                             image->debugName.c_str());
+                return;
             }
-            // Compressed on the thread that decoded it, so the encode runs
-            // in parallel too, and the uncompressed copy goes at once.
-            TextureImage blocks;
-            const char* reason = nullptr;
-            if (CompressTexture(*image, &blocks, &reason)) {
-                prepared.image = std::move(blocks);
-                prepared.ok = true;
-                prepared.compressed = true;
-            } else {
-                prepared.notCompressible = true;
-                if (EnvironmentFlag("HDCLAUDE_TRACE")) {
-                    std::fprintf(stderr,
-                                 "hdClaude: texture %s left uncompressed: %s\n",
-                                 image->debugName.c_str(),
-                                 reason ? reason : "unknown");
-                }
+            out.authoredCompressed = true;
+            return;
+        }
+        if (!compressThis) {
+            return;   // uploaded as decoded, or from the source itself
+        }
+        // Compressed on the thread that decoded it, so the encode runs
+        // in parallel too, and the uncompressed copy goes at once.
+        TextureImage blocks;
+        const char* reason = nullptr;
+        if (CompressTexture(*image, &blocks, &reason)) {
+            out.image = std::move(blocks);
+            out.ok = true;
+            out.compressed = true;
+        } else {
+            out.notCompressible = true;
+            if (EnvironmentFlag("HDCLAUDE_TRACE")) {
+                std::fprintf(stderr,
+                             "hdClaude: texture %s left uncompressed: %s\n",
+                             image->debugName.c_str(),
+                             reason ? reason : "unknown");
             }
-        });
-
-        for (std::size_t i = 0; i < count; ++i) {
-            const std::size_t slot = pending[first + i];
+        }
+    };
+    Progress progress("textures", pending.size());
+    const std::size_t threads =
+        std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    PrepareAhead(
+        pending.size(), threads * 4, DecodeAheadBytes(),
+        [&](std::size_t i) -> std::uint64_t {
+            prepareOne(prepared[i], pending[i]);
+            return prepared[i].image.texels.size();
+        },
+        [&](std::size_t i) {
+            const std::size_t slot = pending[i];
             const std::shared_ptr<const TextureImage>& texture = textures[slot];
-            if (batch[i].failed) {
+            if (prepared[i].failed) {
                 // Reported by the decoder; remembered so it is not retried
                 // until the slot holds a different image.
                 _textureUnplaced[slot] = {texture, 0};
-                continue;
+                progress.Advance();
+                return;
             }
-            const TextureImage& image = batch[i].ok ? batch[i].image : *texture;
+            const TextureImage& image = prepared[i].ok ? prepared[i].image : *texture;
             if (texture->Deferred()) {
                 ++_texturesDecoded;
-                _textureBytesDecoded += batch[i].decodedBytes;
+                _textureBytesDecoded += prepared[i].decodedBytes;
             }
-            _texturesCompressed += batch[i].compressed ? 1u : 0u;
-            _texturesNotCompressed += batch[i].notCompressible ? 1u : 0u;
-            _texturesAuthoredCompressed += batch[i].authoredCompressed ? 1u : 0u;
+            _texturesCompressed += prepared[i].compressed ? 1u : 0u;
+            _texturesNotCompressed += prepared[i].notCompressible ? 1u : 0u;
+            _texturesAuthoredCompressed += prepared[i].authoredCompressed ? 1u : 0u;
             const std::uint64_t bytes = image.texels.size();
             if (!fits(bytes)) {
                 leaveOut(slot, texture, bytes);
-                batch[i] = {};
-                continue;
+                prepared[i] = {};
+                progress.Advance();
+                return;
             }
             pool[slot] = UploadTexture(image);
             poolBytes[slot] = bytes;
@@ -1417,9 +1688,9 @@ void PathTracer::UploadTextures(
             held += bytes;
             ++_texturesUploaded;
             _textureBytesUploaded += bytes;
-            batch[i] = {};
-        }
-    }
+            prepared[i] = {};
+            progress.Advance(bytes);
+        });
 
     _texturePool = std::move(pool);
     _textureSlotBytes = std::move(poolBytes);
@@ -1697,12 +1968,15 @@ const Scene& PathTracer::ApplyDisplacement(
         // can tell them apart. A range whose two ends are equal is a constant
         // displacement, which is what a material sampling a texture on a mesh
         // with no texture coordinates produces.
+        // Read through a const view: `prototype` shares its arrays with the
+        // published scene, and a non-const read would copy them.
+        const SharedVector<float>& authored = prototype.positions;
         float shortest = std::numeric_limits<float>::max();
         float longest = 0.0f;
         for (std::size_t v = 0; v + 2 < displaced.size(); v += 3) {
-            const float dx = displaced[v + 0] - prototype.positions[v + 0];
-            const float dy = displaced[v + 1] - prototype.positions[v + 1];
-            const float dz = displaced[v + 2] - prototype.positions[v + 2];
+            const float dx = displaced[v + 0] - authored[v + 0];
+            const float dy = displaced[v + 1] - authored[v + 1];
+            const float dz = displaced[v + 2] - authored[v + 2];
             const float moved = std::sqrt(dx * dx + dy * dy + dz * dz);
             shortest = std::min(shortest, moved);
             longest = std::max(longest, moved);
@@ -1746,29 +2020,89 @@ void PathTracer::SetScene(const Scene& publishedScene,
 {
     _context.RequireLive("PathTracer::SetScene");
 
+    // --- Pipelines, started first --------------------------------------------
+    // Every pipeline this scene needs and does not already have, compiled on
+    // worker threads (PipelineBuilds) while the textures below are read and
+    // uploaded, and collected before the shading section needs them.
+    const std::vector<BindingDescription> bindings = KernelBindings();
+    std::vector<PipelineBuilds::Job> jobs;
+
     // The traversal kernels: the scene's, when it has cut-out materials, and
-    // the defaults otherwise. Rebuilt only when that changes, or when a scene
-    // brings new ones; the descriptor sets are rewritten below with everything
-    // else, because the generation is bumped for every publication.
+    // the defaults otherwise -- each rebuilt only when what it is built from
+    // changed. The descriptor sets are rewritten below with everything else,
+    // because the generation is bumped for every publication.
     _traversalPipelinesCreated = 0;
     _traversalPipelineMilliseconds = 0.0;
-    if (traversal.Valid() || _traversalFromScene) {
-        const auto traversalStart = std::chrono::steady_clock::now();
-        const std::vector<BindingDescription> bindings = KernelBindings();
-        const bool fromScene = traversal.Valid();
-        _extend = ComputePipeline(
-            _context, fromScene ? traversal.extendSpirv : _defaultExtendSpirv,
-            bindings, sizeof(ExtendPush), "extend.comp.glsl");
-        _shadow = ComputePipeline(
-            _context, fromScene ? traversal.shadowSpirv : _defaultShadowSpirv,
-            bindings, 0, "shadow.comp.glsl");
-        _traversalFromScene = fromScene;
-        _traversalPipelinesCreated = 2;
-        _traversalPipelineMilliseconds =
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - traversalStart)
-                .count();
+    const std::vector<std::uint32_t>& extendSpirv =
+        traversal.Valid() ? traversal.extendSpirv : _defaultExtendSpirv;
+    const std::vector<std::uint32_t>& shadowSpirv =
+        traversal.Valid() ? traversal.shadowSpirv : _defaultShadowSpirv;
+    const std::uint64_t extendKey = SpirvKey(extendSpirv);
+    const std::uint64_t shadowKey = SpirvKey(shadowSpirv);
+    ComputePipeline newExtend;
+    ComputePipeline newShadow;
+    if (!_extend.Valid() || extendKey != _extendKey) {
+        jobs.push_back({&extendSpirv, static_cast<std::uint32_t>(sizeof(ExtendPush)),
+                        "extend.comp.glsl", &newExtend,
+                        &_traversalPipelineMilliseconds});
+        ++_traversalPipelinesCreated;
     }
+    if (!_shadow.Valid() || shadowKey != _shadowKey) {
+        jobs.push_back({&shadowSpirv, 0, "shadow.comp.glsl", &newShadow,
+                        &_traversalPipelineMilliseconds});
+        ++_traversalPipelinesCreated;
+    }
+
+    // One shading pipeline per material, each that material's generated
+    // program joined to the shade kernel, so the dispatch contains only that
+    // material's code. A material whose program the last publication already
+    // had keeps that pipeline. Of those still to build, the first of each
+    // program goes first and the repeats -- materials sharing one program
+    // under different textures -- last, so a repeat usually finds its twin
+    // already in the pipeline cache rather than compiling alongside it.
+    constexpr std::size_t kNotKept = std::numeric_limits<std::size_t>::max();
+    std::vector<ComputePipeline> shade(materials.size());
+    std::vector<std::uint64_t> shadeKeys(materials.size(), 0);
+    std::vector<std::size_t> keptFrom(materials.size(), kNotKept);
+    _shadePipelinesCreated = 0;
+    _shadePipelineMilliseconds = 0.0;
+    {
+        std::unordered_multimap<std::uint64_t, std::size_t> previous;
+        for (std::size_t i = 0; i < _shadeKeys.size() && i < _shade.size(); ++i) {
+            if (_shade[i].Valid()) {
+                previous.emplace(_shadeKeys[i], i);
+            }
+        }
+        std::unordered_set<std::uint64_t> queued;
+        std::vector<std::size_t> repeats;
+        const auto shadeJob = [&](std::size_t i) {
+            return PipelineBuilds::Job{&materials[i].spirv,
+                                       static_cast<std::uint32_t>(sizeof(ShadePush)),
+                                       "shade." + materials[i].debugName, &shade[i],
+                                       &_shadePipelineMilliseconds};
+        };
+        for (std::size_t i = 0; i < materials.size(); ++i) {
+            const std::uint64_t key = SpirvKey(materials[i].spirv);
+            shadeKeys[i] = key;
+            const auto found = previous.find(key);
+            if (found != previous.end()) {
+                keptFrom[i] = found->second;
+                previous.erase(found);
+                continue;
+            }
+            if (queued.insert(key).second) {
+                jobs.push_back(shadeJob(i));
+            } else {
+                repeats.push_back(i);
+            }
+            ++_shadePipelinesCreated;
+        }
+        for (const std::size_t i : repeats) {
+            jobs.push_back(shadeJob(i));
+        }
+    }
+    PipelineBuilds builds(_context, bindings, std::move(jobs));
+
     _traversalTextureSlots =
         traversal.Valid() ? traversal.textureSlots : std::vector<std::uint32_t>();
 
@@ -2466,30 +2800,42 @@ void PathTracer::SetScene(const Scene& publishedScene,
     }
 
     // --- Shading pipelines --------------------------------------------------
-    // One per material. Each is that material's generated program joined to the
-    // shade kernel, so the dispatch contains only that material's code.
-    const std::vector<BindingDescription> bindings = KernelBindings();
-    _shade.clear();
-    _shade.reserve(materials.size());
+    // Collected: the compiles started at the top have had the texture upload
+    // and the displacement to run in. The cache is saved as soon as it holds
+    // anything new, not only when the device is destroyed: a session that
+    // ends any other way -- killed while the first frame was still coming,
+    // or crashed -- otherwise takes every compile it paid for with it.
+    builds.Finish();
+    if (builds.Count() > 0) {
+        _context.SavePipelineCache();
+    }
+    if (newExtend.Valid()) {
+        _extend = std::move(newExtend);
+        _extendKey = extendKey;
+    }
+    if (newShadow.Valid()) {
+        _shadow = std::move(newShadow);
+        _shadowKey = shadowKey;
+    }
+    for (std::size_t i = 0; i < materials.size(); ++i) {
+        if (keptFrom[i] != kNotKept) {
+            shade[i] = std::move(_shade[keptFrom[i]]);
+        }
+    }
+    _shade = std::move(shade);
+    _shadeKeys = std::move(shadeKeys);
+
     _materialTextureSlots.clear();
     _materialTextureSlots.reserve(materials.size());
     _materialDispersion.clear();
     _materialDispersion.reserve(materials.size());
     _materialThinWalled.clear();
     _materialThinWalled.reserve(materials.size());
-    const auto pipelinesStart = std::chrono::steady_clock::now();
     for (const CompiledMaterial& material : materials) {
-        _shade.push_back(ComputePipeline(_context, material.spirv, bindings,
-                                         sizeof(ShadePush),
-                                         "shade." + material.debugName));
         _materialTextureSlots.push_back(material.textureSlots);
         _materialDispersion.push_back(material.dispersionAbbe);
         _materialThinWalled.push_back(material.thinWalled ? 1u : 0u);
     }
-    _shadePipelinesCreated = static_cast<std::uint32_t>(materials.size());
-    _shadePipelineMilliseconds = std::chrono::duration<double, std::milli>(
-                                     std::chrono::steady_clock::now() - pipelinesStart)
-                                     .count();
 
     // --- The sort's tables ---------------------------------------------------
     // Sized here rather than with the path state, because their stride is the
