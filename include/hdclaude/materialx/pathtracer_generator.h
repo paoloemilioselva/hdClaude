@@ -325,6 +325,7 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     /// texture order of the material just produced.
     mutable std::vector<TextureSlot> _textureOrder;
     mutable bool _readsTime = false;
+    mutable bool _readsSpaces = false;
 
     /// Set by the caller before generation; see SetUdimTiles.
     mutable std::map<std::string, std::vector<int>> _udimTiles;
@@ -504,6 +505,18 @@ float AuthoredDispersion(const mx::DocumentPtr& document,
 /// disagrees with the first.
 bool AuthoredThinWalled(const mx::DocumentPtr& document,
                         std::vector<std::string>* diagnostics = nullptr);
+
+/// What a document's `transformpoint`, `transformvector` and
+/// `transformnormal` nodes say that the generator cannot do, one line per
+/// space name, to be reported by the caller.
+///
+/// The generator knows `object` (and `model`, its other name), `world` and
+/// `camera`; between a space and itself, or an empty name, there is nothing to
+/// do. Any other name generates and compiles, and the node returns its input
+/// unchanged -- MaterialX's own behaviour, and the reason this is said rather
+/// than left for the render to show. Implementation graphs of nodedefs are not
+/// walked: they belong to the libraries, which only use these names.
+std::vector<std::string> UnknownTransformSpaces(const mx::DocumentPtr& document);
 
 /// A document's displacement terminal, and how to read what it produces.
 struct DisplacementTerminal {

@@ -906,6 +906,38 @@ mx::NodePtr AddDisplacingMaterial(mx::DocumentPtr doc, const std::string& name,
 /// along the surface normal direction", a vector3 is a "vector displacement in
 /// (dPdu, dPdv, N) tangent/normal space". Nothing in the generated program says
 /// which was compiled, so the host has to have read it.
+/// A transform node's spaces: the ones the generator has a matrix for pass
+/// unreported, and any other name is reported once, wherever it appears first.
+void TestUnknownTransformSpacesAreReported(mx::DocumentPtr libraries)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+    const auto transform = [&](const char* category, const char* name,
+                               const std::string& from, const std::string& to) {
+        mx::NodePtr node = AddNode(doc, category, name, "vector3");
+        SetValue(node, "fromspace", from);
+        SetValue(node, "tospace", to);
+    };
+    transform("transformpoint", "known1", "model", "world");
+    transform("transformvector", "known2", "world", "camera");
+    transform("transformnormal", "known3", "camera", "object");
+    transform("transformpoint", "unknown1", "screen", "world");
+    transform("transformvector", "unknown2", "object", "screen");
+    transform("transformnormal", "unknown3", "world", "eye");
+
+    const std::vector<std::string> diagnostics =
+        hdclaude::UnknownTransformSpaces(doc);
+    for (const std::string& diagnostic : diagnostics) {
+        std::printf("  transform spaces: %s\n", diagnostic.c_str());
+    }
+    CHECK_EQ(diagnostics.size(), std::size_t(2));
+    if (diagnostics.size() == 2) {
+        CHECK(diagnostics[0].find("'screen'") != std::string::npos);
+        CHECK(diagnostics[0].find("unknown1") != std::string::npos);
+        CHECK(diagnostics[1].find("'eye'") != std::string::npos);
+    }
+}
+
 void TestDisplacementIsReadFromTheDocument(mx::DocumentPtr libraries)
 {
     struct Case {
@@ -1490,6 +1522,24 @@ void TestOpacityLibraryCompilesIntoTraversal(const GlslCompiler& compiler,
         SetValue(shader, "opacityThreshold", 0.5f);
         cutout.emplace_back(index, AuthoredCutoutOpacity(doc));
     }
+    {
+        // An opacity that reads a space transform, so the kernels have to set
+        // the matrices it uses at a candidate hit (hdclaude_set_spaces).
+        mx::DocumentPtr doc = BuildNamedSurfaceMaterial(libraries, "UsdPreviewSurface");
+        mx::NodePtr position = AddNode(doc, "position", "p", "vector3");
+        SetValue(position, "space", std::string("world"));
+        mx::NodePtr toCamera = AddNode(doc, "transformpoint", "toCamera", "vector3");
+        SetValue(toCamera, "fromspace", std::string("world"));
+        SetValue(toCamera, "tospace", std::string("camera"));
+        Connect(toCamera, "in", position);
+        mx::NodePtr depth = AddNode(doc, "extract", "depth", "float");
+        Connect(depth, "in", toCamera);
+        SetValue(depth, "index", 2);
+        mx::NodePtr shader = doc->getNode("ptShader");
+        Connect(shader, "opacity", depth);
+        SetValue(shader, "opacityThreshold", 0.5f);
+        cutout.emplace_back(11u, AuthoredCutoutOpacity(doc));
+    }
     for (const auto& entry : cutout) {
         CHECK(!entry.second.empty());
     }
@@ -1525,9 +1575,11 @@ void TestOpacityLibraryCompilesIntoTraversal(const GlslCompiler& compiler,
     CHECK(code.find("#version") == std::string::npos);
     CHECK(code.find("hdclaude_material_opacity(uint material)") != std::string::npos);
     CHECK(code.find("hdclaude_material_cutout(uint material)") != std::string::npos);
-    for (const char* label : {"case 3u:", "case 5u:", "case 9u:"}) {
+    for (const char* label : {"case 3u:", "case 5u:", "case 9u:", "case 11u:"}) {
         CHECK(code.find(label) != std::string::npos);
     }
+    CHECK(code.find("#define HDCLAUDE_READS_SPACES") != std::string::npos);
+    CHECK(code.find("hdclaude_world_to_camera") != std::string::npos);
     // The nodes that join the roots exist only to be generated from.
     CHECK(code.find("hdclaude_opacity_sum") == std::string::npos);
 
@@ -1575,6 +1627,7 @@ int main()
     TestNamedSurfaceGeneratesAndCompiles(compiler, libraries, "open_pbr_surface");
     TestDispersionIsReadFromTheDocument(libraries);
     TestThinWalledIsReadFromTheDocument(libraries);
+    TestUnknownTransformSpacesAreReported(libraries);
     TestDisplacementIsReadFromTheDocument(libraries);
     TestDisplacementGeneratesItsOwnProgram(compiler, libraries);
     TestRoutedImagesNameTheirSamplerAfterTheImage(libraries);

@@ -65,6 +65,9 @@ bool hdclaude_candidate_present(uint key, int instance, int primitive,
         return true;
     }
 
+#ifdef HDCLAUDE_READS_SPACES
+    hdclaude_set_spaces(geometry);
+#endif
     SurfacePoint point = hdclaude_reconstruct(
         ivec4(instance, primitive, floatBitsToInt(barycentrics.x),
               floatBitsToInt(barycentrics.y)),

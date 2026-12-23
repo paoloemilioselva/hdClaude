@@ -13,6 +13,7 @@
 #ifndef HDCLAUDE_GPU_SCENE_H
 #define HDCLAUDE_GPU_SCENE_H
 
+#include "hdclaude/core/shared_vector.h"
 #include "hdclaude/core/gaussian_splats.h"
 #include "hdclaude/core/ray_visibility.h"
 
@@ -51,9 +52,9 @@ enum class OpacityClass : std::uint8_t {
 /// One object-space mesh prototype.
 struct MeshPrototype {
     /// Interleaved xyz, three floats per vertex.
-    std::vector<float> positions;
+    SharedVector<float> positions;
     /// Triangle indices, three per triangle.
-    std::vector<std::uint32_t> indices;
+    SharedVector<std::uint32_t> indices;
     /// Interleaved xyz shading normals. May be empty.
     ///
     /// Three per *vertex* normally, and three per triangle *corner* when
@@ -62,7 +63,7 @@ struct MeshPrototype {
     /// same point -- so an adapter that only accepts a vertex-length array
     /// throws away exactly the meshes whose shading was authored most
     /// deliberately.
-    std::vector<float> normals;
+    SharedVector<float> normals;
     /// True when `normals` holds one normal per triangle corner rather than
     /// per vertex, which is how a face-varying or uniform primvar arrives.
     bool normalsPerCorner = false;
@@ -73,13 +74,13 @@ struct MeshPrototype {
     /// ignore: a UV seam is authored that way, and a mesh as small as a
     /// textured quad -- the StandardShaderBall's ground is one -- carries six
     /// coordinates on four vertices and cannot be expressed any other way.
-    std::vector<float> uvs;
+    SharedVector<float> uvs;
     /// True when `uvs` holds one coordinate per triangle corner rather than
     /// per vertex, which is how a face-varying primvar arrives.
     bool uvsPerCorner = false;
     /// Per-triangle material index, one per triangle. May be empty, in which
     /// case every triangle uses the instance's material.
-    std::vector<std::uint32_t> triangleMaterials;
+    SharedVector<std::uint32_t> triangleMaterials;
 
     /// Curve segments, ten floats each: start xyz, start radius, start v, end
     /// xyz, end radius, end v. When this is non-empty the prototype is a
@@ -104,11 +105,11 @@ struct MeshPrototype {
     /// boxes and intersects the cone itself in the traversal kernel, so nothing
     /// here is an approximation of the curve's cross-section and there is no
     /// `sides` to choose.
-    std::vector<float> segments;
+    SharedVector<float> segments;
     /// Per-segment material index. May be empty, in which case every segment
     /// uses the instance's material. The curve counterpart of
     /// `triangleMaterials`.
-    std::vector<std::uint32_t> segmentMaterials;
+    SharedVector<std::uint32_t> segmentMaterials;
 
     OpacityClass opacity = OpacityClass::Opaque;
     std::string debugName;

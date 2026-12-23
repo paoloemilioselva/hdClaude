@@ -1115,7 +1115,8 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // would be the wrong default: every reduction is a different picture,
         // and the one a scene authored is the one worth defaulting to.
         //
-        // Accepted: high (authored), medium (1024), low (256).
+        // Accepted: high (authored), medium (1024), low (256), or a longest
+        // edge in pixels: 2048, or 2k.
         {"Texture quality", _tokens->textureQuality,
          VtValue(std::string(TfGetenv("HDCLAUDE_TEXTURE_QUALITY", "high")))},
 

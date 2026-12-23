@@ -313,7 +313,7 @@ void TestDeformationRefitsRatherThanRebuilds(Tracer& tracer,
     // one, which is what makes the frame after it cheap.
     const auto shift = [&scene](float by) {
         for (std::size_t i = 0; i < scene.prototypes[0].positions.size(); i += 3) {
-            scene.prototypes[0].positions[i] += by;
+            scene.prototypes[0].positions.Mutable()[i] += by;
         }
     };
 
@@ -367,7 +367,7 @@ void TestUnchangedSceneRebuildsNothing(const VulkanContext& context,
     Scene scene;
     scene.prototypes.push_back(MakeQuad("a"));
     MeshPrototype other = MakeQuad("b");
-    other.positions[0] = -1.5f;  // genuinely different geometry
+    other.positions.Mutable()[0] = -1.5f;  // genuinely different geometry
     scene.prototypes.push_back(other);
     scene.instances.push_back({0, Transform3x4{}, 0, true});
     scene.instances.push_back({1, Translation(3.0f, 0.0f, 0.0f), 0, true});
@@ -390,7 +390,7 @@ void TestUnchangedSceneRebuildsNothing(const VulkanContext& context,
     CHECK_EQ(accelerator.LastReusedCount(), std::uint32_t(2));
 
     // Changing a vertex is, and must rebuild exactly the one prototype.
-    scene.prototypes[1].positions[1] = -1.25f;
+    scene.prototypes[1].positions.Mutable()[1] = -1.25f;
     accelerator.Update(scene);
     CHECK_EQ(accelerator.LastBuiltCount(), std::uint32_t(1));
     CHECK_EQ(accelerator.LastReusedCount(), std::uint32_t(1));

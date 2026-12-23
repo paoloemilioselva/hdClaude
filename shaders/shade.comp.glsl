@@ -51,6 +51,11 @@ layout(push_constant) uniform ShadeParams {
     /// Such a surface has no interior, so a transmission through it enters no
     /// medium, and its dielectric transmits without refracting.
     uint thinWalled;
+
+    /// 0 shades the material's group of the sorted queue. 1 answers, in one
+    /// invocation, which interior the camera is in, for the hit the camera
+    /// medium probe found on this material (shade_camera_medium).
+    uint mode;
 } shadeParams;
 
 // --- A measured reflectance --------------------------------------------------
@@ -103,8 +108,88 @@ vec4 hdclaude_response_spectrum(vec3 offset, vec4 lambda)
            hdclaude_upsample(hdclaude_bsdf.response - offset, lambda) * measured;
 }
 
+// --- The camera's medium (docs/camera-medium.md) -----------------------------
+//
+// `extend` has found that this material's surfaces enclose the camera, and one
+// point on them. What it cannot know is what they enclose: that is the
+// interior the material publishes when a ray transmits *into* it, and only the
+// material can say. So the surface is asked here as a ray arriving from outside
+// at normal incidence would ask it, and the first sample that the material
+// carries inwards names the interior -- in exactly the terms the scatter
+// below records one, which is what lets raygen start a camera ray as if it had
+// refracted in.
+//
+// A material that carries nothing inwards in all the tries -- the walls of a
+// closed room, an opaque shell around the set -- encloses no medium, and the
+// camera stays in vacuum. So does a thin-walled one, which by definition has
+// no inside. Where a material has two interiors, the lobe sampled first wins
+// for the whole call, as it would for one path.
+void shade_camera_medium()
+{
+    if (gl_GlobalInvocationID.x != 0u ||
+        cameraMedium.material != shadeParams.materialId ||
+        shadeParams.thinWalled != 0u)
+    {
+        return;
+    }
+
+    ivec4 record = cameraMedium.record;
+    SurfacePoint point = hdclaude_reconstruct(record, cameraMedium.direction.xyz,
+                                              cameraMedium.position.xyz);
+    // From outside: the view along the outward geometric normal, the ray it
+    // stands for arriving against it.
+    vec3 V = point.geometricNormal;
+    vec3 rayDirection = -V;
+
+#ifdef HDCLAUDE_READS_SPACES
+    hdclaude_set_spaces(hdclaude_instance(int(record.x)));
+#endif
+    hdclaude_set_surface_hit(point.position, point.shadingNormal, point.tangent,
+                             point.bitangent, point.objectPosition,
+                             point.objectNormal, point.objectTangent,
+                             point.objectBitangent, point.uv,
+                             hdclaude_instance(int(record.x)).displayColor,
+                             rayDirection);
+    hdclaude_wavelengths = vec4(560.0);
+#ifdef HDCLAUDE_READS_TIME
+    hdclaude_frame = frame.currentFrame;
+    hdclaude_time = frame.currentTime;
+#endif
+    hdclaude_dispersion_abbe = 0.0;
+    hdclaude_thin_walled = 0.0;
+    hdclaude_geometric_normal = point.geometricNormal;
+    hdclaude_inside_medium = 0.0;
+
+    uint rng = 0x2545f491u;
+    for (int attempt = 0; attempt < 32; ++attempt)
+    {
+        hdclaude_sample_u = vec3(hdclaude_random(rng), hdclaude_random(rng),
+                                 hdclaude_random(rng));
+        ClosureData sampleData = ClosureData(CLOSURE_TYPE_PT_SAMPLE, vec3(0.0), V,
+                                             point.shadingNormal, point.position,
+                                             1.0);
+        hdclaude_material_shade(sampleData);
+        vec3 L = hdclaude_bsdf.sampledL;
+        if (dot(L, L) > 0.5 && dot(L, point.geometricNormal) < 0.0)
+        {
+            cameraMedium.interior[0] = vec4(hdclaude_bsdf.mediumExtinction,
+                                            hdclaude_bsdf.mediumAnisotropy);
+            cameraMedium.interior[1] = vec4(hdclaude_bsdf.mediumAlbedo,
+                                            HDCLAUDE_INSIDE +
+                                                hdclaude_bsdf.mediumKind);
+            return;
+        }
+    }
+}
+
 void main()
 {
+    if (shadeParams.mode == 1u)
+    {
+        shade_camera_medium();
+        return;
+    }
+
     // This material's group of the sorted queue. The sort has already
     // established that every path in it hit geometry and that this material
     // shades it, so neither test is repeated here. The bound is still needed:
@@ -133,6 +218,9 @@ void main()
     vec3 V = -rayDirection;
     uint rng = pathRng.values[path];
 
+#ifdef HDCLAUDE_READS_SPACES
+    hdclaude_set_spaces(hdclaude_instance(int(record.x)));
+#endif
     // Hand the geometry to the generated material. The setter assigns only the
     // members this material actually reads.
     hdclaude_set_surface_hit(point.position, point.shadingNormal, point.tangent,

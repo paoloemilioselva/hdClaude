@@ -134,6 +134,9 @@ void main()
     // none to give and a graph that reads it gets neutral grey.
     // No ray reaches a vertex: a `viewdirection` reads the one looking
     // straight down the normal.
+    // For the same reason there is no hdclaude_set_spaces: a transform between
+    // object and world keeps the identity it is declared with, and one to or
+    // from camera space does too, since no camera exists at publication.
     hdclaude_set_surface_hit(P, N, T, B, P, N, T, B, uv, vec3(0.5), -N);
     hdclaude_material_displace();
 

@@ -11,6 +11,7 @@
 #include "hdclaude/core/photometry.h"
 #include "hdclaude/core/quad_tessellation.h"
 #include "hdclaude/core/ray_visibility.h"
+#include "hdclaude/core/shared_vector.h"
 #include "hdclaude/core/sphere_mesh.h"
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/tessellation.h"
@@ -2144,6 +2145,62 @@ void TestEnvironmentFlagReadsOneWay()
     set("");
 }
 
+/// A copy shares the array, a write gives the writer its own, and the other
+/// copy never sees it: the guarantee a snapshot sharing the store's geometry
+/// rests on.
+void TestSharedVectorCopiesOnWrite()
+{
+    SharedVector<float> store(std::vector<float>{1.0f, 2.0f, 3.0f});
+    SharedVector<float> snapshot = store;
+    CHECK(snapshot.SharesWith(store));
+    CHECK(snapshot.size() == 3 && snapshot[1] == 2.0f);
+
+    // Reading through a const view does not unshare.
+    const SharedVector<float>& view = snapshot;
+    float sum = 0.0f;
+    for (const float value : view) {
+        sum += value;
+    }
+    CHECK(sum == 6.0f);
+    CHECK(snapshot.SharesWith(store));
+
+    snapshot.Mutable()[1] = 5.0f;
+    CHECK(!snapshot.SharesWith(store));
+    CHECK(store[1] == 2.0f);
+    CHECK(snapshot[1] == 5.0f);
+
+    // A const std::vector& is what every reader of a mesh array takes.
+    const std::vector<float>& asVector = store;
+    CHECK(asVector.size() == 3 && asVector[2] == 3.0f);
+
+    SharedVector<std::uint32_t> empty;
+    CHECK(empty.empty() && empty.data() == nullptr && empty.begin() == empty.end());
+    empty.push_back(7u);
+    CHECK(empty.size() == 1 && empty[0] == 7u);
+}
+
+/// The cached content hash follows the content: equal arrays hash alike
+/// whether or not they share, and any write forgets it.
+void TestSharedVectorHashFollowsContent()
+{
+    SharedVector<float> a(std::vector<float>{1.0f, 2.0f});
+    SharedVector<float> b(std::vector<float>{1.0f, 2.0f});
+    const std::uint64_t first = a.ContentHash();
+    CHECK(first == b.ContentHash());
+    CHECK(first == a.ContentHash());
+
+    SharedVector<float> shared = a;
+    shared.push_back(3.0f);
+    CHECK(shared.ContentHash() != first);
+    CHECK(a.ContentHash() == first);
+
+    a.Mutable()[0] = 9.0f;   // unshared: written in place, and the hash forgotten
+    CHECK(a.ContentHash() != first);
+    a.Mutable()[0] = 1.0f;
+    CHECK(a.ContentHash() == first);
+    CHECK(SharedVector<float>().ContentHash() == SharedVector<float>(std::vector<float>{}).ContentHash());
+}
+
 }  // namespace
 
 /// The signed area of a tessellation, and whether any of it is degenerate.
@@ -3746,6 +3803,8 @@ int main()
     TestShaderCacheRoundTrip();
     TestShaderCacheMissesOnDamagedEntries();
     TestShaderCacheMissesOnEveryKeyComponent();
+    TestSharedVectorCopiesOnWrite();
+    TestSharedVectorHashFollowsContent();
     TestWavelengthSamplingIsConsistent();
     TestWavelengthDensityIntegratesToOne();
     TestWavelengthSupportMatchesVisibleRange();

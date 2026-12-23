@@ -726,6 +726,79 @@ CompiledMaterial MakeNormalMaterial(mx::DocumentPtr libraries,
     return CompileMaterial(doc, compiler, shadeKernel, name);
 }
 
+/// What a space-probe material transforms, and how it reads the answer.
+struct SpaceProbe {
+    std::string transform;      // transformpoint, transformvector, transformnormal
+    std::string fromSpace;
+    std::string toSpace;
+    // The geometry node the transform reads -- `position` or `normal` -- in
+    // `sourceSpace`; empty for the constant `constant` instead.
+    std::string source;
+    std::string sourceSpace;
+    mx::Vector3 constant;
+    int component = 0;          // which component of the result is read
+    float threshold = 0.0f;
+    bool redAbove = true;       // red when the component is above the threshold
+};
+
+/// A material whose albedo says which side of a threshold one component of a
+/// MaterialX space transform lands on: red on the side `probe` expects, green
+/// on the other.
+///
+/// A switch rather than the value itself because an albedo cannot carry a
+/// negative coordinate, and because each probe is placed so that the identity
+/// -- what a transform comes out as when its matrix never arrives -- lands on
+/// the green side.
+CompiledMaterial MakeSpaceProbeMaterial(mx::DocumentPtr libraries,
+                                        const GlslCompiler& compiler,
+                                        const std::string& shadeKernel,
+                                        const SpaceProbe& probe,
+                                        const std::string& name)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+
+    mx::NodePtr transform = AddNode(doc, probe.transform, "t", "vector3");
+    SetValue(transform, "fromspace", probe.fromSpace);
+    SetValue(transform, "tospace", probe.toSpace);
+    if (probe.source.empty()) {
+        SetValue(transform, "in", probe.constant);
+    } else {
+        mx::NodePtr source = AddNode(doc, probe.source, "g", "vector3");
+        SetValue(source, "space", probe.sourceSpace);
+        Connect(transform, "in", source);
+    }
+
+    mx::NodePtr component = AddNode(doc, "extract", "e", "float");
+    Connect(component, "in", transform);
+    SetValue(component, "index", probe.component);
+
+    // ifgreater: value1 > value2 ? in1 : in2.
+    mx::NodePtr colour = AddNode(doc, "ifgreater", "c", "color3");
+    if (probe.redAbove) {
+        Connect(colour, "value1", component);
+        SetValue(colour, "value2", probe.threshold);
+    } else {
+        SetValue(colour, "value1", probe.threshold);
+        Connect(colour, "value2", component);
+    }
+    SetValue(colour, "in1", mx::Color3(0.8f, 0.1f, 0.1f));
+    SetValue(colour, "in2", mx::Color3(0.1f, 0.8f, 0.1f));
+
+    mx::NodePtr bsdf = AddNode(doc, "oren_nayar_diffuse_bsdf", "d", "BSDF");
+    SetValue(bsdf, "weight", 1.0f);
+    SetValue(bsdf, "roughness", 0.0f);
+    Connect(bsdf, "color", colour);
+
+    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+    Connect(surface, "bsdf", bsdf);
+    SetValue(surface, "opacity", 1.0f);
+    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+    Connect(material, "surfaceshader", surface);
+
+    return CompileMaterial(doc, compiler, shadeKernel, name);
+}
+
 /// A material whose albedo is a sampled image.
 ///
 /// The file name is never opened: the test publishes the decoded image straight
@@ -1137,6 +1210,77 @@ MeshPrototype MakeSphere(int rings = 48, int segments = 96)
         }
     }
     return prototype;
+}
+
+/// Faces of the cube [-1, 1]^3, wound so each geometric normal faces out.
+///
+/// `faces` is a mask over +X, -X, +Y, -Y, +Z, -Z in that order (bit 0 is +X),
+/// so a closed box is 0x3F and its lid alone 0x04: a body of water can then
+/// be built the way a tiled ocean is, out of pieces that only close together.
+MeshPrototype MakeBoxFaces(unsigned faces, const char* name)
+{
+    MeshPrototype prototype;
+    prototype.debugName = name;
+    for (int face = 0; face < 6; ++face) {
+        if ((faces & (1u << face)) == 0u) {
+            continue;
+        }
+        const int axis = face / 2;
+        const float sign = (face % 2) == 0 ? 1.0f : -1.0f;
+        // The two in-plane axes, ordered so that u x v is the outward normal.
+        const int a = (axis + 1) % 3;
+        const int b = (axis + 2) % 3;
+        const auto base = static_cast<std::uint32_t>(prototype.positions.size() / 3);
+        const float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (const auto& corner : corners) {
+            float p[3] = {0, 0, 0};
+            float n[3] = {0, 0, 0};
+            p[axis] = sign;
+            p[a] = corner[0];
+            p[b] = corner[1] * sign;
+            n[axis] = sign;
+            prototype.positions.insert(prototype.positions.end(), {p[0], p[1], p[2]});
+            prototype.normals.insert(prototype.normals.end(), {n[0], n[1], n[2]});
+        }
+        prototype.indices.insert(prototype.indices.end(),
+                                 {base, base + 1u, base + 2u, base, base + 2u, base + 3u});
+    }
+    return prototype;
+}
+
+/// A camera at `eye` looking along `forward`, USD convention: it looks down
+/// its own -Z, so that column is -forward.
+RenderCamera LookAlong(const float eye[3], const float forward[3], float tanHalfFov)
+{
+    const auto normalise = [](float v[3]) {
+        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        for (int i = 0; i < 3; ++i) {
+            v[i] /= length;
+        }
+    };
+    float z[3] = {-forward[0], -forward[1], -forward[2]};
+    normalise(z);
+    // x = up x z with up = +Y, unless the view is straight up or down.
+    float up[3] = {0.0f, 1.0f, 0.0f};
+    if (std::abs(z[1]) > 0.99f) {
+        up[1] = 0.0f;
+        up[2] = 1.0f;
+    }
+    float x[3] = {up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2],
+                  up[0] * z[1] - up[1] * z[0]};
+    normalise(x);
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2],
+                        z[0] * x[1] - z[1] * x[0]};
+    RenderCamera camera;
+    for (int i = 0; i < 3; ++i) {
+        camera.cameraToWorld[0 + i] = x[i];
+        camera.cameraToWorld[4 + i] = y[i];
+        camera.cameraToWorld[8 + i] = z[i];
+        camera.cameraToWorld[12 + i] = eye[i];
+    }
+    camera.tanHalfFov = tanHalfFov;
+    camera.aspect = 1.0f;
+    return camera;
 }
 
 Transform3x4 Transform(float sx, float sy, float sz, float tx, float ty, float tz)
@@ -6637,13 +6781,13 @@ int main()
             for (std::size_t i = 0; i < baked.positions.size(); i += 3) {
                 const float x = baked.positions[i];
                 const float z = baked.positions[i + 2];
-                baked.positions[i] = c * x + s * z;
-                baked.positions[i + 2] = -s * x + c * z;
+                baked.positions.Mutable()[i] = c * x + s * z;
+                baked.positions.Mutable()[i + 2] = -s * x + c * z;
 
                 const float nx = baked.normals[i];
                 const float nz = baked.normals[i + 2];
-                baked.normals[i] = c * nx + s * nz;
-                baked.normals[i + 2] = -s * nx + c * nz;
+                baked.normals.Mutable()[i] = c * nx + s * nz;
+                baked.normals.Mutable()[i + 2] = -s * nx + c * nz;
             }
 
             Scene scene;
@@ -6683,6 +6827,222 @@ int main()
             const float bakedLuminance = Luminance(byHost);
             CHECK(std::abs(tiltedLuminance - bakedLuminance) <=
                   0.04f * std::max(tiltedLuminance, bakedLuminance));
+        }
+
+        // --- MaterialX space transforms use the placement and the camera ------
+        //
+        // `transformpoint`, `transformvector` and `transformnormal` between
+        // object and world read the hit's instance transform. A material cannot
+        // see that matrix any other way, so a transform that never receives it
+        // compiles, renders, and returns its input unchanged; on an instance
+        // placed with the identity -- every other test here -- that is even
+        // the right answer. Camera space, which MaterialX does not define, is
+        // USD's: right handed, looking down -Z, as `cameraToWorld` says.
+        //
+        // Each probe is placed so that the identity lands on the other side of
+        // its threshold from the true answer, and the albedo says which side:
+        // red right, green wrong. Read in a furnace, so the pixel is the albedo.
+        {
+            RenderSettings furnace;
+            furnace.lightGeometry = true;
+            furnace.samplesPerPixel = 16;
+            furnace.maxBounces = 2;
+            for (int i = 0; i < 3; ++i) {
+                furnace.environmentColor[i] = 1.0f;
+                furnace.sunRadiance[i] = 0.0f;
+            }
+
+            const float angle = 0.6f;   // radians about Y
+            Transform3x4 rotation;
+            rotation.m[0] = std::cos(angle);   rotation.m[2] = std::sin(angle);
+            rotation.m[8] = -std::sin(angle);  rotation.m[10] = std::cos(angle);
+
+            // LookDownZ(4), rolled a quarter turn about its view axis: camera
+            // x is world +Y and camera y world -X, so a direction differs
+            // between the two spaces as well as a point.
+            RenderCamera rolled = LookDownZ(4.0f);
+            rolled.cameraToWorld[0] = 0.0f;  rolled.cameraToWorld[1] = 1.0f;
+            rolled.cameraToWorld[4] = -1.0f; rolled.cameraToWorld[5] = 0.0f;
+
+            const Transform3x4 back = Transform(1.0f, 1.0f, 1.0f, 0.0f, 0.0f, -1.0f);
+            struct Case {
+                const char* name;
+                SpaceProbe probe;
+                Transform3x4 placement;
+                RenderCamera camera;
+            };
+            const Case cases[] = {
+                // A point on a quad moved back to z = -1: -1 in world, 0 in
+                // object space.
+                {"space-point-object-to-world",
+                 {"transformpoint", "object", "world", "position", "object",
+                  mx::Vector3(0.0f), 2, -0.5f, false},
+                 back, LookDownZ(4.0f)},
+                {"space-point-world-to-object",
+                 {"transformpoint", "world", "object", "position", "world",
+                  mx::Vector3(0.0f), 2, -0.5f, true},
+                 back, LookDownZ(4.0f)},
+                // A direction on a quad stretched twice in x: object x 1 is
+                // world x 2.
+                {"space-vector-object-to-world",
+                 {"transformvector", "object", "world", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 0, 1.5f, true},
+                 Transform(2.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f), LookDownZ(4.0f)},
+                // The quad's normal, +Z in object space, turned about Y: its
+                // world x is sin(0.6) = 0.56.
+                {"space-normal-object-to-world",
+                 {"transformnormal", "object", "world", "normal", "object",
+                  mx::Vector3(0.0f), 0, 0.3f, true},
+                 rotation, LookDownZ(4.0f)},
+                // The same quad seen from z = 4: five units ahead of the camera,
+                // so camera z is -5, from world space and from object space.
+                {"space-point-world-to-camera",
+                 {"transformpoint", "world", "camera", "position", "world",
+                  mx::Vector3(0.0f), 2, -4.5f, false},
+                 back, LookDownZ(4.0f)},
+                {"space-point-object-to-camera",
+                 {"transformpoint", "object", "camera", "position", "object",
+                  mx::Vector3(0.0f), 2, -4.5f, false},
+                 back, LookDownZ(4.0f)},
+                // And back: the point five units ahead of the camera is the
+                // quad's own origin.
+                {"space-point-camera-to-object",
+                 {"transformpoint", "camera", "object", "", "",
+                  mx::Vector3(0.0f, 0.0f, -5.0f), 2, -0.5f, true},
+                 back, LookDownZ(4.0f)},
+                // Directions under the rolled camera: world +X is camera -Y,
+                // and a camera +X normal is world +Y.
+                {"space-vector-world-to-camera",
+                 {"transformvector", "world", "camera", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 1, -0.5f, false},
+                 Transform3x4{}, rolled},
+                {"space-normal-camera-to-world",
+                 {"transformnormal", "camera", "world", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 1, 0.5f, true},
+                 Transform3x4{}, rolled},
+            };
+
+            for (const Case& entry : cases) {
+                const CompiledMaterial probe = MakeSpaceProbeMaterial(
+                    libraries, compiler, tracer.ShadeKernelSource(), entry.probe,
+                    entry.name);
+                CHECK(!probe.spirv.empty());
+                if (probe.spirv.empty()) {
+                    continue;
+                }
+
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.instances.push_back({0, entry.placement, 0, true});
+                tracer.SetScene(scene, {probe});
+                const std::vector<float> image =
+                    tracer.Render(kWidth, kHeight, entry.camera, furnace);
+                SavePpm(image, entry.name);
+
+                const Pixel centre = Window(image, 0.5f, 0.5f, 6);
+                std::printf("  %s: %.4f %.4f %.4f (red right, green wrong)\n",
+                            entry.name, centre.r, centre.g, centre.b);
+                CHECK(centre.r > centre.g * 4.0f);
+            }
+        }
+
+        // --- A camera inside a closed transmissive body is in its medium ----
+        //
+        // A path learns it is in a medium by refracting into one, which a
+        // camera ray that starts inside never does: it saw the water clear up
+        // to the surface, and the surface from below as glass seen from the
+        // air (docs/camera-medium.md). Each case puts the eye at the centre of
+        // the cube [-2, 2]^3 in a white furnace.
+        //
+        // Total internal reflection is the sharp instrument. Looking along
+        // (1, 1, 1), every wall is met at 54.7 degrees from its normal, past
+        // water's critical angle of 48.8, and a cube's walls keep those angles
+        // under reflection: a camera that knows it is in the water sees a ray
+        // that can never leave, and reads black; one that does not sees the
+        // walls as air-side glass and the furnace through them.
+        {
+            RenderSettings furnace;
+            furnace.lightGeometry = true;
+            furnace.samplesPerPixel = 16;
+            furnace.maxBounces = 8;
+            for (int i = 0; i < 3; ++i) {
+                furnace.environmentColor[i] = 1.0f;
+                furnace.sunRadiance[i] = 0.0f;
+            }
+            const float eye[3] = {0.0f, 0.0f, 0.0f};
+            const float diagonal[3] = {1.0f, 1.0f, 1.0f};
+            const float alongX[3] = {1.0f, 0.0f, 0.0f};
+            // Narrow, so the whole read window is within a degree of the axis.
+            const RenderCamera trapped = LookAlong(eye, diagonal, 0.05f);
+            const RenderCamera straight = LookAlong(eye, alongX, 0.05f);
+            const Transform3x4 cube = Transform(2.0f, 2.0f, 2.0f, 0.0f, 0.0f, 0.0f);
+
+            const CompiledMaterial water = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(0.0f, 0.0f, 0.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "camera medium clear water", 1.33f);
+            // ln(4) / 2 per unit, so the two units from the eye to the wall
+            // transmit exactly a quarter.
+            const float sigma = float(std::log(4.0) / 2.0);
+            const CompiledMaterial murky = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(sigma, sigma, sigma), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "camera medium absorbing water", 1.33f);
+            CHECK(!water.spirv.empty() && !murky.spirv.empty());
+            if (!water.spirv.empty() && !murky.spirv.empty()) {
+                const auto render = [&](const std::vector<MeshPrototype>& pieces,
+                                        const CompiledMaterial& material,
+                                        const RenderCamera& camera,
+                                        const char* name) {
+                    Scene scene;
+                    for (std::size_t i = 0; i < pieces.size(); ++i) {
+                        scene.prototypes.push_back(pieces[i]);
+                        scene.instances.push_back(
+                            {static_cast<std::uint32_t>(i), cube, 0, true});
+                    }
+                    tracer.SetScene(scene, {material});
+                    const std::vector<float> image =
+                        tracer.Render(kWidth, kHeight, camera, furnace);
+                    SavePpm(image, name);
+                    const double value = Luminance(Window(image, 0.5f, 0.5f, 4));
+                    std::printf("  %s: %.4f\n", name, value);
+                    return value;
+                };
+
+                const MeshPrototype box = MakeBoxFaces(0x3Fu, "box");
+                const MeshPrototype hull = MakeBoxFaces(0x3Fu & ~0x04u, "hull");
+                const MeshPrototype lid = MakeBoxFaces(0x04u, "lid");
+
+                // One closed mesh: inside, so the diagonal is trapped.
+                const double closed = render({box}, water, trapped,
+                                             "camera-medium-closed");
+                CHECK(closed < 0.05);
+                // The same body as a lid and a hull, two placements of two
+                // meshes sharing a material: the shape a tiled ocean surface
+                // closed by a skirt and a floor has, and inside it just the same.
+                const double pieces = render({hull, lid}, water, trapped,
+                                             "camera-medium-pieces");
+                CHECK(pieces < 0.05);
+                // The lid alone encloses nothing. Met from behind on the way up
+                // and not at all on the way down, it must not be read as water
+                // around the camera, and the diagonal leaves through it.
+                const double sheet = render({lid}, water, trapped,
+                                            "camera-medium-open-sheet");
+                CHECK(sheet > 0.5);
+
+                // Absorption between the eye and the first surface. Straight
+                // out through the +X wall, two units of water at a quarter per
+                // two units: the murky box reads a quarter of the clear one.
+                const double clear = render({box}, water, straight,
+                                            "camera-medium-clear");
+                const double dimmed = render({box}, murky, straight,
+                                             "camera-medium-absorbing");
+                const double ratio = clear > 0.0 ? dimmed / clear : 0.0;
+                std::printf("  camera in absorbing water: ratio %.4f (closed "
+                            "form 0.25)\n", ratio);
+                CHECK(clear > 0.5);
+                CHECK_NEAR(ratio, 0.25, 0.02);
+            }
         }
 
         // --- A cast shadow ---------------------------------------------------

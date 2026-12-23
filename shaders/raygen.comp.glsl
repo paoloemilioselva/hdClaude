@@ -97,9 +97,14 @@ void main()
     pathHeroOnly.values[index] = 0u;
     // No surface yet, so no light link to answer to.
     pathLastInstance.values[index] = -1;
-    // A camera ray starts in vacuum.
-    pathMedium.values[2u * index + 0u] = vec4(0.0);
-    pathMedium.values[2u * index + 1u] = vec4(0.0);
+    // A camera ray starts in the medium the camera is in: vacuum, unless the
+    // call's camera-medium probe found a material enclosing the eye and that
+    // material an interior (docs/camera-medium.md). Written as a transmission
+    // into it would write it, so everything downstream -- the walk, the
+    // relative index a dielectric reads, the shadow ray's attenuation -- is
+    // the path that refracted in.
+    pathMedium.values[2u * index + 0u] = cameraMedium.interior[0];
+    pathMedium.values[2u * index + 1u] = cameraMedium.interior[1];
     activeQueue.values[index] = index;
 
     if (index == 0u)

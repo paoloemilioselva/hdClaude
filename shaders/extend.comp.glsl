@@ -45,7 +45,9 @@ layout(push_constant) uniform ExtendParams {
     /// 0 traces the active queue. 1 builds the fog majorants instead, one
     /// invocation per sample point (fog.glsl); a pass of this kernel rather
     /// than a kernel of its own because it needs exactly the traversal
-    /// library this kernel is compiled with.
+    /// library this kernel is compiled with. 2 finds the material enclosing
+    /// the camera, in one invocation, for the same reason
+    /// (extend_camera_medium).
     uint mode;
 } extendParams;
 
@@ -341,6 +343,190 @@ void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
 }
 
 
+// --- The camera's medium (docs/camera-medium.md) -----------------------------
+//
+// A camera ray starts in vacuum unless something says otherwise, and nothing
+// else can: a path learns it is inside a medium by refracting into it, which
+// a path that *starts* inside never does. So a camera under water saw clear
+// water up to the first surface, and that surface's underside as glass seen
+// from the air -- no total internal reflection, no Snell's window.
+//
+// What decides it here is the rule the shade kernel already applies to every
+// transmission: the geometric normal faces out, so a ray that meets a surface
+// from behind is leaving what that surface encloses. The camera is inside a
+// material when, in every one of the probe directions, the *first* surface of
+// that material the ray meets is met from behind.
+//
+// Per material rather than per placement, because a large body of water is
+// rarely one mesh: an ocean is a tiled surface, each tile its own instance,
+// closed underneath by a skirt and a floor that are other meshes again. All of
+// them bound to the one material is what makes them one boundary.
+//
+// Every direction, rather than one or most, because a single-sided sheet
+// encloses nothing and must not be read as enclosing the camera: a window pane
+// seen from behind, or an ocean surface that was never closed, is met from
+// behind along some directions and not met at all along the others. Six
+// directions, a rotated frame so that none of them runs along the axis-aligned
+// seams a tiled surface is made of.
+//
+// The innermost enclosing material wins, which for nested closed boundaries is
+// the one met first along any direction. Whether it is a medium at all -- a
+// closed opaque room encloses the camera too -- is the material's to say, and
+// the shade kernel's camera-medium mode asks it.
+
+const uint kCameraMediumDirections = 6u;
+const uint kCameraMediumCandidates = 8u;
+const uint kCameraMediumSeen = 16u;
+const uint kCameraMediumCrossings = 64u;
+
+vec3 extend_camera_medium_direction(uint index)
+{
+    // An arbitrary rotation, fixed so that the answer is the same every call.
+    const mat3 frameAxes = mat3(
+        vec3(0.8231, 0.4546, 0.3404),
+        vec3(-0.4087, 0.8890, -0.2063),
+        vec3(-0.3964, 0.0545, 0.9165));
+    vec3 axis = frameAxes[index >> 1u];
+    return normalize((index & 1u) == 0u ? axis : -axis);
+}
+
+void extend_camera_medium()
+{
+    if (gl_GlobalInvocationID.x != 0u)
+    {
+        return;
+    }
+
+    cameraMedium.interior[0] = vec4(0.0);
+    cameraMedium.interior[1] = vec4(0.0);
+    cameraMedium.material = ~0u;
+    for (uint m = 0u; m < frame.materialCount; ++m)
+    {
+        dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL + m] = uvec4(0u, 1u, 1u, 0u);
+    }
+
+    vec3 eye = frame.cameraToWorld[3].xyz;
+
+    uint candidateMaterial[kCameraMediumCandidates];
+    uint candidateBehind[kCameraMediumCandidates];
+    ivec4 candidateRecord[kCameraMediumCandidates];
+    vec3 candidatePosition[kCameraMediumCandidates];
+    uint candidates = 0u;
+
+    for (uint d = 0u; d < kCameraMediumDirections; ++d)
+    {
+        vec3 direction = extend_camera_medium_direction(d);
+        // The materials this direction has already met once. A material's
+        // first surface along the ray is the only one that answers.
+        uint seen[kCameraMediumSeen];
+        uint seenCount = 0u;
+        uint resolved = 0u;
+        float t = 0.0;
+        for (uint crossing = 0u; crossing < kCameraMediumCrossings; ++crossing)
+        {
+            bool hitGeometry = false;
+            float tHit = 1.0e30;
+            vec2 barycentrics = vec2(0.0);
+            int instance = -1;
+            int primitive = -1;
+            extend_trace(eye, direction, t, 1.0e30, HDCLAUDE_MASK_INDIRECT_RAYS,
+                         false, 0u, 0u, 0x9e3779b9u + d, hitGeometry, tHit,
+                         barycentrics, instance, primitive);
+            if (!hitGeometry)
+            {
+                break;
+            }
+            // Past this hit, by an amount relative to its distance so that a
+            // stage in centimetres steps as surely as one in metres. Coincident
+            // surfaces -- the shared edge of two tiles -- are met once.
+            t = tHit + max(1.0e-5 * tHit, 1.0e-6);
+
+            InstanceGeometry geometry = hdclaude_instance(instance);
+            if (geometry.splats != 0ul || geometry.segments != 0ul)
+            {
+                continue;   // a particle or a curve encloses nothing
+            }
+            uint material = hdclaude_instance_material(instance, primitive);
+            bool already = false;
+            for (uint s = 0u; s < seenCount; ++s)
+            {
+                already = already || seen[s] == material;
+            }
+            if (already)
+            {
+                continue;
+            }
+            if (seenCount < kCameraMediumSeen)
+            {
+                seen[seenCount++] = material;
+            }
+
+            ivec4 record = ivec4(instance, primitive,
+                                 floatBitsToInt(barycentrics.x),
+                                 floatBitsToInt(barycentrics.y));
+            vec3 position = eye + direction * tHit;
+            SurfacePoint point = hdclaude_reconstruct(record, direction, position);
+            bool fromBehind = dot(point.geometricNormal, direction) > 0.0;
+
+            if (d == 0u)
+            {
+                // Only a material met from behind in the first direction can
+                // enclose the camera, so only those are followed further.
+                if (fromBehind && candidates < kCameraMediumCandidates)
+                {
+                    candidateMaterial[candidates] = material;
+                    candidateBehind[candidates] = 1u;
+                    candidateRecord[candidates] = record;
+                    candidatePosition[candidates] = position;
+                    ++candidates;
+                }
+                continue;
+            }
+
+            for (uint c = 0u; c < candidates; ++c)
+            {
+                if (candidateMaterial[c] == material)
+                {
+                    if (fromBehind)
+                    {
+                        candidateBehind[c] |= 1u << d;
+                    }
+                    resolved |= 1u << c;
+                }
+            }
+            // Every candidate has answered for this direction.
+            if (d > 0u && resolved == (1u << candidates) - 1u)
+            {
+                break;
+            }
+        }
+        if (d == 0u && candidates == 0u)
+        {
+            return;   // nothing is even met from behind: open air
+        }
+    }
+
+    // In the order the first direction met them, so the first that every
+    // direction agrees on is the innermost.
+    const uint everyDirection = (1u << kCameraMediumDirections) - 1u;
+    for (uint c = 0u; c < candidates; ++c)
+    {
+        if (candidateBehind[c] == everyDirection)
+        {
+            cameraMedium.material = candidateMaterial[c];
+            cameraMedium.record = candidateRecord[c];
+            cameraMedium.position = vec4(candidatePosition[c], 1.0);
+            cameraMedium.direction = vec4(extend_camera_medium_direction(0u), 0.0);
+            if (candidateMaterial[c] < frame.materialCount)
+            {
+                dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL +
+                                    candidateMaterial[c]] = uvec4(1u, 1u, 1u, 0u);
+            }
+            return;
+        }
+    }
+}
+
 void main()
 {
 #ifdef HDCLAUDE_READS_TIME
@@ -353,6 +539,11 @@ void main()
     if (extendParams.mode == 1u)
     {
         hdclaude_fog_build_majorant(gl_GlobalInvocationID.x);
+        return;
+    }
+    if (extendParams.mode == 2u)
+    {
+        extend_camera_medium();
         return;
     }
 

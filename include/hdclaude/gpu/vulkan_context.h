@@ -196,6 +196,11 @@ class VulkanContext {
     /// demonstrated by emptying the driver's own cache, which makes an
     /// otherwise reproducible render diverge, and restoring it, which stops it.
     VkPipelineCache PipelineCache() const { return _pipelineCache; }
+    /// Write the pipeline cache to disk now. The destructor does too; this is
+    /// for after a batch of compiles, so a session that ends without the
+    /// destructor -- killed, or crashed -- keeps them. Not to be called while
+    /// another thread creates pipelines.
+    void SavePipelineCache() const;
     std::uint32_t QueueFamily() const { return _queueFamily; }
 
     const VulkanCapabilities& Capabilities() const { return _capabilities; }
@@ -317,7 +322,6 @@ class VulkanContext {
     /// set, else a file in the system temporary directory.
     static std::filesystem::path PipelineCachePath();
     void CreatePipelineCache();
-    void SavePipelineCache() const;
 
     VkDevice _device = VK_NULL_HANDLE;
     VkPipelineCache _pipelineCache = VK_NULL_HANDLE;

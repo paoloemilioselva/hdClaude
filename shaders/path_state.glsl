@@ -199,6 +199,32 @@ layout(set = 0, binding = 21, scalar) buffer PathScatterPdf { float values[]; } 
 #define HDCLAUDE_INSIDE 1.0
 layout(set = 0, binding = 25, scalar) buffer PathMedium { vec4 values[]; } pathMedium;
 
+// The medium the camera is in, which every camera ray starts in.
+//
+// Found once per call, before the first camera ray, in two steps
+// (docs/camera-medium.md). `extend` in its camera-medium mode probes outwards
+// from the eye and names the innermost material whose surfaces enclose it, with
+// one hit on them; that material's shade pipeline, in its own camera-medium
+// mode, then asks the surface which interior a ray entering it there would
+// enter, and writes it here in exactly the terms a transmission writes
+// `pathMedium`. Raygen copies it to every path.
+//
+//   interior[0], interior[1]  as pathMedium's pair; all zero is vacuum
+//   record                    the hit, as `hits` encodes one
+//   position                  the hit position in world space
+//   direction                 the probe ray's direction
+//   material                  the enclosing material, or ~0u for none
+layout(set = 0, binding = 42, scalar) buffer CameraMedium {
+    vec4 interior[2];
+    ivec4 record;
+    vec4 position;
+    vec4 direction;
+    uint material;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} cameraMedium;
+
 // Whether this path has already been collapsed onto its hero wavelength.
 //
 // A dispersive surface refracts each wavelength into a different direction, and
@@ -711,6 +737,25 @@ InstanceGeometry hdclaude_instance(int index)
     geometry.displayColor = attributes.displayColor;
     return geometry;
 }
+
+#ifdef HDCLAUDE_READS_SPACES
+/// The four matrices a MaterialX space transform in the material code reads
+/// (SpaceMatrices, pathtracer_generator.cpp), for the placement a hit is on and
+/// the frame's camera. Called before every hdclaude_set_surface_hit that has a
+/// placement; a displacement has neither, and keeps the identities the
+/// material declares.
+///
+/// A mat3x4 here multiplies a row vector (hdclaude_linear); the transpose,
+/// widened, is the mat4 a column vector is multiplied by, which is what the
+/// stock MaterialX nodes write.
+void hdclaude_set_spaces(InstanceGeometry geometry)
+{
+    hdclaude_object_to_world = mat4(transpose(geometry.objectToWorld));
+    hdclaude_world_to_object = mat4(transpose(geometry.worldToObject));
+    hdclaude_camera_to_world = frame.cameraToWorld;
+    hdclaude_world_to_camera = inverse(frame.cameraToWorld);
+}
+#endif
 
 /// Placement `index`'s material and the address of its prototype's
 /// per-primitive materials: all the material sort needs, without assembling
