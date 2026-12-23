@@ -1514,6 +1514,28 @@ mx::FileSearchPath DefaultMaterialXSourceSearchPath()
                                      mx::FilePath(HDCLAUDE_MTLX_LIBRARY_DIR));
 }
 
+namespace {
+
+/// MaterialX 1.39.3's GLSL `time` node, completed.
+///
+/// Its graph is frame / fps, but the library -- as OpenUSD 25.08 and 26.03
+/// ship it -- names both of the divide's inputs `in1`. The second is dropped,
+/// the divisor keeps its default of one, and `time` returns the frame number:
+/// twenty-four times too much, with nothing reported. Repaired in the loaded
+/// document, not in the installed file, and only where the divisor is missing;
+/// 1.39.4 replaced the graph with the host's own time.
+void RepairTimeNode(mx::DocumentPtr libraries)
+{
+    mx::NodeGraphPtr graph = libraries->getNodeGraph("NG_time_float_genglsl");
+    mx::NodePtr divide = graph ? graph->getNode("time") : nullptr;
+    if (divide && divide->getCategory() == "divide" && !divide->getInput("in2"))
+    {
+        divide->addInput("in2", "float")->setInterfaceName("fps");
+    }
+}
+
+}  // namespace
+
 mx::DocumentPtr LoadMaterialXLibraries(const mx::FilePath& stdlibDir,
                                        const mx::FilePath& hdclaudeDir)
 {
@@ -1525,6 +1547,7 @@ mx::DocumentPtr LoadMaterialXLibraries(const mx::FilePath& stdlibDir,
     mx::FileSearchPath hdclaudeSearch(hdclaudeDir.getParentPath());
     mx::loadLibraries({hdclaudeDir.getBaseName()}, hdclaudeSearch, libraries);
 
+    RepairTimeNode(libraries);
     return libraries;
 }
 

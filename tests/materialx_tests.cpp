@@ -938,6 +938,26 @@ void TestUnknownTransformSpacesAreReported(mx::DocumentPtr libraries)
     }
 }
 
+/// `time` divides the frame by its `fps` wherever the library writes it as a
+/// graph, which 1.39.3 does with the divisor missing (RepairTimeNode).
+void TestTimeNodeHasItsDivisor(mx::DocumentPtr libraries)
+{
+    mx::NodeGraphPtr graph = libraries->getNodeGraph("NG_time_float_genglsl");
+    if (!graph) {
+        std::printf("  time node: not a graph in this MaterialX\n");
+        return;
+    }
+    mx::NodePtr divide = graph->getNode("time");
+    CHECK(divide != nullptr);
+    if (!divide) {
+        return;
+    }
+    mx::InputPtr frame = divide->getInput("in1");
+    mx::InputPtr rate = divide->getInput("in2");
+    CHECK(frame && frame->getNodeName() == "frame");
+    CHECK(rate && rate->getInterfaceName() == "fps");
+}
+
 void TestDisplacementIsReadFromTheDocument(mx::DocumentPtr libraries)
 {
     struct Case {
@@ -1628,6 +1648,7 @@ int main()
     TestDispersionIsReadFromTheDocument(libraries);
     TestThinWalledIsReadFromTheDocument(libraries);
     TestUnknownTransformSpacesAreReported(libraries);
+    TestTimeNodeHasItsDivisor(libraries);
     TestDisplacementIsReadFromTheDocument(libraries);
     TestDisplacementGeneratesItsOwnProgram(compiler, libraries);
     TestRoutedImagesNameTheirSamplerAfterTheImage(libraries);
