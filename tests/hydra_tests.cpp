@@ -739,6 +739,20 @@ void TestDdsKeepsFloatRange()
     CHECK_NEAR(TexelHalf(image, 0, 0, 0), 12.5, 1e-2);
     CHECK_NEAR(TexelHalf(image, 0, 0, 2), 12.5, 1e-2);
     CHECK_NEAR(TexelHalf(image, 0, 0, 3), 1.0, 1e-3);
+
+    // Above 65504, which a half turns to infinity: kept, as 32-bit floats.
+    const float sun = 124161.0f;
+    std::memcpy(&bits, &sun, sizeof(bits));
+    PutU32(single, single.size() - 4, bits);
+    image = {};
+    CHECK(DecodeDds(single, &image));
+    CHECK(image.format == hdclaude::TexelFormat::Rgba32Sfloat);
+    CHECK_EQ(image.texels.size(), 16u);
+    float stored[4] = {};
+    std::memcpy(stored, image.texels.data(), sizeof(stored));
+    CHECK_EQ(stored[0], sun);
+    CHECK_EQ(stored[2], sun);
+    CHECK_EQ(stored[3], 1.0f);
 }
 
 /// What is refused is refused with a reason, never decoded as something else.

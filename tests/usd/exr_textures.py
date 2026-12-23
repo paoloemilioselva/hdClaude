@@ -15,6 +15,11 @@ OpenEXR Python module:
   - a `.tex` that is not OpenEXR: reported as unreadable, as RenderMan's own
     older format is.
 
+A fourth is a dome light's map with a sun in it, 32-bit float and brighter than
+the largest half (65504): converted to half it was infinite, and every path
+that met it a NaN. Written as `.exr` for OpenUSD's reader and as `.tex` for
+hdClaude's, it lights a grey floor by what the map holds, to 3%.
+
 Each EXR is rendered with texture compression off and on, because a texture
 hdClaude compresses itself once lost the flag that says its rows are stored
 top first, and rendered upside down.
@@ -25,6 +30,7 @@ names -- the build tree's, under ctest -- or else what compile.py last
 installed.
 """
 
+import math
 import os
 import struct
 import subprocess
@@ -106,6 +112,93 @@ def write_exr(path, tiled, interop=None):
         out.write(head + table + b"".join(chunks))
 
 
+SUN = 124161.0
+SKY = 1.0
+DOME_WIDTH, DOME_HEIGHT = 64, 32
+SUN_AT = (20, 7)   # column, and row from the top: 48 degrees up
+
+
+def dome_texel(x, y):
+    return SUN if (x, y) == SUN_AT else SKY
+
+
+def write_dome(path):
+    """A latitude-longitude map in 32-bit floats, scanline, uncompressed."""
+    channels = b"".join(name + b"\0" + struct.pack("<iB3xii", 2, 0, 1, 1)
+                        for name in (b"B", b"G", b"R")) + b"\0"
+    box = struct.pack("<4i", 0, 0, DOME_WIDTH - 1, DOME_HEIGHT - 1)
+    head = b"\x76\x2f\x31\x01" + struct.pack("<I", 2) + b"".join([
+        attribute("channels", "chlist", channels),
+        attribute("compression", "compression", b"\x00"),
+        attribute("dataWindow", "box2i", box),
+        attribute("displayWindow", "box2i", box),
+        attribute("lineOrder", "lineOrder", b"\x00"),
+        attribute("pixelAspectRatio", "float", struct.pack("<f", 1.0)),
+        attribute("screenWindowCenter", "v2f", struct.pack("<2f", 0.0, 0.0)),
+        attribute("screenWindowWidth", "float", struct.pack("<f", 1.0)),
+    ]) + b"\0"
+    chunks = []
+    for y in range(DOME_HEIGHT):
+        data = b"".join(struct.pack("<f", dome_texel(x, y))
+                        for x in range(DOME_WIDTH)) * 3
+        chunks.append(struct.pack("<2i", y, len(data)) + data)
+    offset = len(head) + 8 * len(chunks)
+    table = b""
+    for chunk in chunks:
+        table += struct.pack("<Q", offset)
+        offset += len(chunk)
+    with open(path, "wb") as out:
+        out.write(head + table + b"".join(chunks))
+
+
+def dome_irradiance():
+    """What the map puts on an upward-facing floor, as the sampler reads it:
+    bilinear between texel centres."""
+    fine = 8
+    total = 0.0
+    for j in range(DOME_HEIGHT // 2 * fine):
+        theta = (j + 0.5) / (DOME_HEIGHT * fine) * math.pi
+        row = (j + 0.5) / fine - 0.5
+        ring = 0.0
+        for i in range(DOME_WIDTH * fine):
+            column = (i + 0.5) / fine - 0.5
+            sun = (max(0.0, 1.0 - abs(column - SUN_AT[0])) *
+                   max(0.0, 1.0 - abs(row - SUN_AT[1])))
+            ring += SKY + (SUN - SKY) * sun
+        total += ring * math.sin(theta) * math.cos(theta)
+    return total * (math.pi / (DOME_HEIGHT * fine)) * (2.0 * math.pi / (DOME_WIDTH * fine))
+
+
+def build_dome_stage(path, texture):
+    if os.path.exists(path):
+        os.remove(path)
+    stage = Usd.Stage.CreateNew(path)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    stage.SetMetadata("metersPerUnit", 1.0)
+    cam = UsdGeom.Camera.Define(stage, "/camera")
+    cam.AddTranslateOp().Set(Gf.Vec3d(0.0, 3.0, 0.0))
+    cam.AddRotateXOp().Set(-90.0)
+    cam.CreateClippingRangeAttr(Gf.Vec2f(0.1, 100.0))
+    mesh = UsdGeom.Mesh.Define(stage, "/World/Floor")
+    mesh.CreatePointsAttr([(-9, 0, 9), (9, 0, 9), (9, 0, -9), (-9, 0, -9)])
+    mesh.CreateFaceVertexCountsAttr([4])
+    mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    material = UsdShade.Material.Define(stage, "/World/Material")
+    surface = UsdShade.Shader.Define(stage, "/World/Material/surface")
+    surface.CreateIdAttr("UsdPreviewSurface")
+    surface.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(1.0)
+    surface.CreateInput("ior", Sdf.ValueTypeNames.Float).Set(1.0)
+    surface.CreateInput("specularColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0, 0, 0))
+    surface.CreateInput("useSpecularWorkflow", Sdf.ValueTypeNames.Int).Set(1)
+    surface.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.5))
+    material.CreateSurfaceOutput().ConnectToSource(
+        surface.CreateOutput("surface", Sdf.ValueTypeNames.Token))
+    UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
+    UsdLux.DomeLight.Define(stage, "/Lights/Sky").CreateTextureFileAttr(texture)
+    stage.GetRootLayer().Save()
+
+
 def build_stage(path, texture):
     if os.path.exists(path):
         os.remove(path)
@@ -149,9 +242,11 @@ def build_stage(path, texture):
     stage.GetRootLayer().Save()
 
 
-def render(stage_path, output, compression):
+def render(stage_path, output, compression, samples=16):
     environment = dict(os.environ)
-    environment["HDCLAUDE_SAMPLES_PER_PIXEL"] = "16"
+    environment["HDCLAUDE_SAMPLES_PER_PIXEL"] = str(samples)
+    # Few updates: at the default four samples each, 4096 take minutes.
+    environment["HDCLAUDE_SAMPLES_PER_FRAME"] = str(min(samples, 64))
     environment["HDCLAUDE_RECONSTRUCTION"] = "off"
     environment["HDCLAUDE_TEXTURE_COMPRESSION"] = "1" if compression else "0"
     result = subprocess.run(
@@ -211,6 +306,27 @@ def main():
             if not interop and mentioned:
                 print(f"FAIL: {name} reported a disagreement it does not have")
                 failures += 1
+
+    # A dome whose sun is brighter than any half float.
+    expected = 0.5 / math.pi * dome_irradiance()
+    for name in ("sun.exr", "sun.tex"):
+        path = os.path.join(out, name)
+        write_dome(path)
+        stage = os.path.join(out, name.replace(".", "_") + ".usda")
+        build_dome_stage(stage, path)
+        image = os.path.join(out, name.replace(".", "_") + "_render.exr")
+        # Many samples, because nearly half of a one-texel sun's light is in
+        # the neighbours the sampler blends it into, and the dome is sampled by
+        # its texels: that part is found by scattered rays alone. At 16 samples
+        # the floor reads 3 to 12% low, at 4096 within 0.4%.
+        render(stage, image, True, samples=4096)
+        floor = window_mean(image, 0.35, 0.65)
+        print(f"  {name}: floor {floor[0]:.1f} {floor[1]:.1f} {floor[2]:.1f}, "
+              f"the map gives {expected:.1f}")
+        # Written so a NaN fails it.
+        if not all(abs(c / expected - 1.0) < 0.03 for c in floor):
+            print(f"FAIL: {name} does not light the floor by what it holds")
+            failures += 1
 
     # A `.tex` that is not OpenEXR: still reported.
     junk = os.path.join(out, "native.tex")

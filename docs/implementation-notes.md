@@ -9538,3 +9538,43 @@ behind it, which read 0 once the dome was hidden.
 `render` covers it on the textured furnace: the quad receives the same 0.8
 from the dome either way, and a corner that sees only the sky goes from white
 to exactly black.
+
+## 2026-12-23 -- A sky's sun that did not fit a half float
+
+Found while building `gallery/underwater.usda`: a camera under open sky rendered
+almost wholly black, with 972,339 non-finite values in an 800-pixel frame. (The
+stage has an overcast sky now, for the noise; the first one had a sun.) The
+water was blamed first and was innocent, since the frame was as broken without
+it. The dome's map was the cause. Poly Haven's pure skies keep their sun, and
+that map's brightest texel is 124,161.
+
+Every float texture was stored as half floats, whose largest finite value is
+65,504, so the sun became infinity on conversion. From there it did three things:
+a ray that found it returned infinity and the film turned to NaN, the importance
+distribution gave it no density, and a dome normalised to an illuminance in lux
+left it out of the sum. A map whose sun is clipped below 65,504 never shows any
+of this, which is how it went unseen.
+
+`HdClaudeStoreFloatTexels` now decides per image. An image whose finite values
+all fit stays half, as before; one that has a value above 65,504 is stored as
+32-bit float RGBA. It covers the Hio, DDS and OpenEXR readers, each of which had
+its own conversion. The map's values are kept, not clamped: a clamp would have
+rendered cleanly and lost light without saying so.
+
+`usd_exr_textures` lights a floor with a map whose sun texel is 124,161 and
+compares it with the irradiance summed from the map: 95.0, 94.8 and 94.6
+against 95.0, as `.exr` and as `.tex`. It takes 4,096 samples because so
+small a sun is noisy. At 256 it read 92, which looked like a bias and was not.
+
+Two more came out of the same session.
+
+**MaterialX 1.39.3's `time` node returns the frame number.** Its GLSL graph is
+meant to be `frame / fps`, but the library names both inputs of the divide
+`in1`, so the divisor is lost and stays at one. `usd_material_time` failed on
+OpenUSD 26.03 because of it. OpenUSD 25.08 ships the same graph; 26.05 and 26.08
+do not. `LoadMaterialXLibraries` adds the missing input to the loaded document
+when it is missing, and leaves the installed file alone.
+
+**A mesh with `subdivisionScheme = "none"` was reported as refined past the face
+budget.** It is never refined, so the warning was false, and it is no longer
+given.

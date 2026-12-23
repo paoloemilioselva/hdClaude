@@ -22,6 +22,7 @@
 #include <mutex>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <thread>
 #include <unordered_set>
@@ -1303,12 +1304,13 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
     // no linearisation of its own -- it assumes the sampler returns linear --
     // so doing it here is what makes an authored colour map mean what it says.
     //
-    // Every format here except the one- and two-channel sRGB ones is mandatory
-    // for sampling with linear filtering (Vulkan's required format support
-    // tables), so an HDR source keeps its range and a one-channel map stays
-    // one channel with no capability query. Those two are optional, and on a
-    // device without them the texels are widened to RGBA here, at upload, which
-    // costs that device the memory and changes nothing it samples.
+    // Every format here except the one- and two-channel sRGB ones and the
+    // 32-bit float one is mandatory for sampling with linear filtering
+    // (Vulkan's required format support tables), so an HDR source keeps its
+    // range and a one-channel map stays one channel with no capability query.
+    // The sRGB two are optional, and on a device without them the texels are
+    // widened to RGBA here, at upload, which costs that device the memory and
+    // changes nothing it samples.
     static constexpr VkComponentSwizzle R = VK_COMPONENT_SWIZZLE_R;
     static constexpr VkComponentSwizzle G = VK_COMPONENT_SWIZZLE_G;
     static constexpr VkComponentSwizzle Zero = VK_COMPONENT_SWIZZLE_ZERO;
@@ -1318,6 +1320,7 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
     switch (texture.format) {
         case TexelFormat::Rgba8Srgb:    description.format = VK_FORMAT_R8G8B8A8_SRGB; break;
         case TexelFormat::Rgba16Sfloat: description.format = VK_FORMAT_R16G16B16A16_SFLOAT; break;
+        case TexelFormat::Rgba32Sfloat: description.format = VK_FORMAT_R32G32B32A32_SFLOAT; break;
         case TexelFormat::Rgba8Unorm:   description.format = VK_FORMAT_R8G8B8A8_UNORM; break;
         case TexelFormat::R8Unorm:      description.format = VK_FORMAT_R8_UNORM; break;
         case TexelFormat::R8Srgb:       description.format = VK_FORMAT_R8_SRGB; break;
@@ -1358,6 +1361,15 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         return (properties.optimalTilingFeatures & needed) == needed;
     };
+    if (TexelIsFloat32(texture.format) && !filterable(description.format)) {
+        // Said rather than worked around: the values are ones a half turns to
+        // infinity (TexelFormat::Rgba32Sfloat), so there is no narrower form
+        // that holds them. No desktop device with ray queries is known to
+        // lack this.
+        throw std::runtime_error(
+            "texture " + texture.debugName + " holds values above 65504, and "
+            "this device cannot filter the 32-bit float format they need");
+    }
     if (TexelIsSrgb(texture.format) && channels < 4u &&
         !TexelIsCompressed(texture.format) && !filterable(description.format)) {
         const std::size_t pixels =

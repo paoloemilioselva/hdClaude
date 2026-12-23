@@ -1,5 +1,7 @@
 #include "dds_image.h"
 
+#include "float_texels.h"
+
 #include "pxr/base/gf/half.h"
 
 #include <bcdec.h>
@@ -802,46 +804,46 @@ bool HdClaudeDecodeDds(const void* bytes, std::size_t size,
 
     // The encoding, by the same rule as the Hio path: what the material
     // declared, else sRGB for eight-bit colour and linear for everything else.
-    const bool keepFloat = IsFloat(layout);
-    if (keepFloat) {
-        out->format = hdclaude::TexelFormat::Rgba16Sfloat;
-    } else {
-        bool srgb = false;
-        switch (colorSpace) {
-            case HdClaudeTextureColorSpace::Srgb: srgb = true; break;
-            case HdClaudeTextureColorSpace::Raw:  srgb = false; break;
-            case HdClaudeTextureColorSpace::Auto:
-                srgb = IsEightBitColour(layout);
-                break;
-        }
-        // A normal is data whatever the material declared: sRGB-decoding its
-        // encoded components would tilt every normal it holds.
-        if (layout.codec == Codec::Bc5Signed) {
-            srgb = false;
-        }
-        out->format = srgb ? hdclaude::TexelFormat::Rgba8Srgb
-                           : hdclaude::TexelFormat::Rgba8Unorm;
-    }
-
+    //
     // Bottom row first: DDS stores the top row first, and TextureImage's row 0
     // is v = 0, the bottom of the image.
     out->width = width;
     out->height = height;
-    const std::size_t texel = hdclaude::TexelSize(out->format);
     const std::size_t rowTexels = static_cast<std::size_t>(width) * 4u;
+    if (IsFloat(layout)) {
+        HdClaudeStoreFloatTexels(
+            static_cast<std::size_t>(width) * height, 4u,
+            [&](std::size_t i, std::uint32_t c) {
+                const std::size_t row = height - 1u - i / width;
+                return decoded.floats[row * rowTexels + (i % width) * 4u + c];
+            },
+            out);
+        return true;
+    }
+
+    bool srgb = false;
+    switch (colorSpace) {
+        case HdClaudeTextureColorSpace::Srgb: srgb = true; break;
+        case HdClaudeTextureColorSpace::Raw:  srgb = false; break;
+        case HdClaudeTextureColorSpace::Auto:
+            srgb = IsEightBitColour(layout);
+            break;
+    }
+    // A normal is data whatever the material declared: sRGB-decoding its
+    // encoded components would tilt every normal it holds.
+    if (layout.codec == Codec::Bc5Signed) {
+        srgb = false;
+    }
+    out->format = srgb ? hdclaude::TexelFormat::Rgba8Srgb
+                       : hdclaude::TexelFormat::Rgba8Unorm;
+
+    const std::size_t texel = hdclaude::TexelSize(out->format);
     out->texels.assign(static_cast<std::size_t>(width) * height * texel, 0);
     for (std::uint32_t y = 0; y < height; ++y) {
         const std::size_t from = static_cast<std::size_t>(y) * rowTexels;
         const std::size_t to = static_cast<std::size_t>(height - 1u - y) * rowTexels;
-        if (keepFloat) {
-            for (std::size_t i = 0; i < rowTexels; ++i) {
-                const GfHalf half(decoded.floats[from + i]);
-                std::memcpy(out->texels.data() + (to + i) * 2u, &half, sizeof(half));
-            }
-        } else {
-            std::copy_n(decoded.bytes.begin() + from, rowTexels,
-                        out->texels.begin() + to);
-        }
+        std::copy_n(decoded.bytes.begin() + from, rowTexels,
+                    out->texels.begin() + to);
     }
     return true;
 }

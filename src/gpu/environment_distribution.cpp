@@ -70,7 +70,11 @@ void TexelRgb(const TextureImage& map, std::uint32_t x, std::uint32_t y, float r
     float stored[3] = {0.0f, 0.0f, 0.0f};
     const std::uint32_t read = channels < 3u ? channels : 3u;
     for (std::uint32_t c = 0; c < read; ++c) {
-        if (TexelIsHalf(map.format)) {
+        if (TexelIsFloat32(map.format)) {
+            std::memcpy(&stored[c],
+                        map.texels.data() + (index + c) * sizeof(float),
+                        sizeof(float));
+        } else if (TexelIsHalf(map.format)) {
             std::uint16_t bits = 0;
             std::memcpy(&bits, map.texels.data() + (index + c) * 2, sizeof(bits));
             stored[c] = FromHalf(bits);

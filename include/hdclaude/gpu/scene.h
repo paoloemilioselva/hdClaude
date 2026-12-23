@@ -565,7 +565,10 @@ enum class TexelFormat : std::uint8_t {
     Rgba8Srgb,
     /// Half a channel. What a float or half source is kept in.
     Rgba16Sfloat,
-    /// The one- and two-channel forms of the three above.
+    /// 32 bits a channel: a float source holding a value a half cannot
+    /// (kLargestHalf), such as the sun in an HDRI. Always four channels.
+    Rgba32Sfloat,
+    /// The one- and two-channel forms of the first three above.
     R8Unorm,
     R8Srgb,
     R16Sfloat,
@@ -624,11 +627,20 @@ inline constexpr std::uint32_t TexelChannels(TexelFormat format)
     }
 }
 
-/// Whether `format` stores half floats; otherwise it stores bytes.
+/// Whether `format` stores half floats.
 inline constexpr bool TexelIsHalf(TexelFormat format)
 {
     return format == TexelFormat::Rgba16Sfloat ||
            format == TexelFormat::R16Sfloat || format == TexelFormat::Rg16Sfloat;
+}
+
+/// The largest finite value a half float holds.
+inline constexpr float kLargestHalf = 65504.0f;
+
+/// Whether `format` stores 32-bit floats.
+inline constexpr bool TexelIsFloat32(TexelFormat format)
+{
+    return format == TexelFormat::Rgba32Sfloat;
 }
 
 /// Whether the sampler sRGB-decodes `format`'s colour channels.
@@ -640,7 +652,8 @@ inline constexpr bool TexelIsSrgb(TexelFormat format)
            format == TexelFormat::Bc3Srgb;
 }
 
-/// `format`'s encoding with `channels` channels (1, 2 or 4).
+/// `format`'s encoding with `channels` channels (1, 2 or 4). Not for
+/// Rgba32Sfloat, which has no narrower form.
 inline constexpr TexelFormat TexelWithChannels(TexelFormat format,
                                                std::uint32_t channels)
 {
@@ -661,7 +674,8 @@ inline constexpr TexelFormat TexelWithChannels(TexelFormat format,
 /// Bytes one texel of an uncompressed `format` occupies.
 inline constexpr std::uint32_t TexelSize(TexelFormat format)
 {
-    return TexelChannels(format) * (TexelIsHalf(format) ? 2u : 1u);
+    return TexelChannels(format) *
+           (TexelIsFloat32(format) ? 4u : (TexelIsHalf(format) ? 2u : 1u));
 }
 
 /// Bytes a `width` by `height` image in `format` occupies.

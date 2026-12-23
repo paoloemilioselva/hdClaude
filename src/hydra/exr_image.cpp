@@ -1,5 +1,7 @@
 #include "exr_image.h"
 
+#include "float_texels.h"
+
 #include "pxr/base/gf/half.h"
 #include "pxr/usd/ar/asset.h"
 #include "pxr/usd/ar/resolvedPath.h"
@@ -194,23 +196,35 @@ bool HdClaudeDecodeExr(const std::string& resolvedPath, hdclaude::TextureImage* 
     out->format = hdclaude::TexelWithChannels(hdclaude::TexelFormat::Rgba16Sfloat,
                                               static_cast<std::uint32_t>(stored));
     out->topDown = true;
-    const size_t texel = sizeof(GfHalf) * static_cast<size_t>(stored);
-    out->texels.assign(static_cast<size_t>(width) * height * texel, 0);
+    // A file of halves is decoded straight into the texels. One with a wider
+    // channel is decoded as floats first, because converting on the way in
+    // turns what a half cannot hold into infinity (float_texels.h).
+    bool wide = false;
+    for (const int index : {slotOf[0], slotOf[1], slotOf[2], slotOf[3], colour ? -1 : grey}) {
+        wide = wide || (index >= 0 &&
+                        channels->entries[index].pixel_type != EXR_PIXEL_HALF);
+    }
+    const size_t component = wide ? sizeof(float) : sizeof(GfHalf);
+    const size_t texel = component * static_cast<size_t>(stored);
+    std::vector<std::uint8_t> floats;
+    std::vector<std::uint8_t>& decoded = wide ? floats : out->texels;
+    decoded.assign(static_cast<size_t>(width) * height * texel, 0);
     if (colour) {
         // A missing alpha is opaque, as it is for every other loader.
-        const GfHalf one(1.0f);
+        const GfHalf half(1.0f);
+        const float full = 1.0f;
+        const void* one = wide ? static_cast<const void*>(&full) : &half;
         for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
-            std::memcpy(out->texels.data() + i * texel + 3 * sizeof(GfHalf), &one,
-                        sizeof(GfHalf));
+            std::memcpy(decoded.data() + i * texel + 3 * component, one, component);
         }
     }
 
     // One chunk -- a tile or a block of scanlines -- decoded straight into
     // the texels at (x0, y0) from the data window's corner, each wanted
-    // channel converted to half in its own slot. The origin is the caller's:
-    // a tiled chunk's `start_x` and `start_y` are the tile's *index*, not its
-    // position in pixels, and reading them as pixels stacked every tile into
-    // the top-left corner.
+    // channel converted to the component stored in its own slot. The origin is
+    // the caller's: a tiled chunk's `start_x` and `start_y` are the tile's
+    // *index*, not its position in pixels, and reading them as pixels stacked
+    // every tile into the top-left corner.
     const auto decode = [&](const exr_chunk_info_t& chunk, int x0, int y0) -> bool {
         exr_decode_pipeline_t pipeline = EXR_DECODE_PIPELINE_INITIALIZER;
         exr_result_t r = exr_decoding_initialize(context, 0, &chunk, &pipeline);
@@ -232,13 +246,13 @@ bool HdClaudeDecodeExr(const std::string& resolvedPath, hdclaude::TextureImage* 
                 channel.decode_to_ptr = nullptr;
                 continue;
             }
-            channel.user_data_type = EXR_PIXEL_HALF;
-            channel.user_bytes_per_element = sizeof(GfHalf);
+            channel.user_data_type = wide ? EXR_PIXEL_FLOAT : EXR_PIXEL_HALF;
+            channel.user_bytes_per_element = static_cast<int16_t>(component);
             channel.user_pixel_stride = static_cast<int32_t>(texel);
             channel.user_line_stride = static_cast<int32_t>(texel * width);
-            channel.decode_to_ptr = out->texels.data() +
+            channel.decode_to_ptr = decoded.data() +
                                     (static_cast<size_t>(y0) * width + x0) * texel +
-                                    static_cast<size_t>(slot) * sizeof(GfHalf);
+                                    static_cast<size_t>(slot) * component;
         }
         r = exr_decoding_choose_default_routines(context, 0, &pipeline);
         if (r == EXR_ERR_SUCCESS) {
@@ -277,6 +291,18 @@ bool HdClaudeDecodeExr(const std::string& resolvedPath, hdclaude::TextureImage* 
             if (result != EXR_ERR_SUCCESS) return fail("could not find a scanline block", result);
             if (!decode(chunk, 0, y - window.min.y)) return false;
         }
+    }
+    if (wide) {
+        const auto count = static_cast<std::uint32_t>(stored);
+        HdClaudeStoreFloatTexels(
+            static_cast<size_t>(width) * height, count,
+            [&](size_t i, std::uint32_t c) {
+                float value = 0.0f;
+                std::memcpy(&value, floats.data() + (i * count + c) * sizeof(value),
+                            sizeof(value));
+                return value;
+            },
+            out);
     }
     return true;
 }

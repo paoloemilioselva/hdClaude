@@ -3,6 +3,7 @@
 #include "exr_image.h"
 
 #include "dds_image.h"
+#include "float_texels.h"
 #include "trace.h"
 
 #include "pxr/base/gf/half.h"
@@ -201,37 +202,47 @@ bool Widen(const HioImageSharedPtr& image, hdclaude::TextureImage* out,
     // nothing brightly and casts no shadow worth the name. Colour space does
     // not enter into it: a float image is linear by definition, so the sRGB
     // request only ever chooses between the two eight-bit forms.
-    const bool keepFloat = IsFloatType(type);
-    if (keepFloat) {
-        out->format = hdclaude::TexelFormat::Rgba16Sfloat;
-    } else {
-        switch (colorSpace) {
-            case HdClaudeTextureColorSpace::Srgb:
-                out->format = hdclaude::TexelFormat::Rgba8Srgb;
-                break;
-            case HdClaudeTextureColorSpace::Raw:
-                out->format = hdclaude::TexelFormat::Rgba8Unorm;
-                break;
-            case HdClaudeTextureColorSpace::Auto:
-                out->format = image->IsColorSpaceSRGB()
-                                  ? hdclaude::TexelFormat::Rgba8Srgb
-                                  : hdclaude::TexelFormat::Rgba8Unorm;
-                break;
-        }
-    }
-
     // One and two channels are kept as they are; three gain an opaque alpha,
     // because no three-channel format is guaranteed to be sampleable. The
     // image view turns a one-channel texture into grey -- a greyscale
     // roughness or mask map means grey, not red -- so storing one component
     // instead of four changes the memory and nothing the sampler returns.
     const size_t stored = channels <= 2 ? channels : 4;
+    const size_t pixels = static_cast<size_t>(width) * height;
+    if (IsFloatType(type)) {
+        HdClaudeStoreFloatTexels(
+            pixels, static_cast<std::uint32_t>(stored),
+            [&](size_t i, std::uint32_t c) {
+                // Alpha defaults to opaque.
+                return c < channels
+                           ? FloatComponent(raw.data() + (i * channels + c) *
+                                                             bytesPerComponent,
+                                            type)
+                           : 1.0f;
+            },
+            out);
+        return true;
+    }
+
+    switch (colorSpace) {
+        case HdClaudeTextureColorSpace::Srgb:
+            out->format = hdclaude::TexelFormat::Rgba8Srgb;
+            break;
+        case HdClaudeTextureColorSpace::Raw:
+            out->format = hdclaude::TexelFormat::Rgba8Unorm;
+            break;
+        case HdClaudeTextureColorSpace::Auto:
+            out->format = image->IsColorSpaceSRGB()
+                              ? hdclaude::TexelFormat::Rgba8Srgb
+                              : hdclaude::TexelFormat::Rgba8Unorm;
+            break;
+    }
+
     out->format = hdclaude::TexelWithChannels(out->format,
                                               static_cast<std::uint32_t>(stored));
     const size_t texel = hdclaude::TexelSize(out->format);
     out->texels.assign(static_cast<size_t>(width) * height * texel, 0);
 
-    const size_t pixels = static_cast<size_t>(width) * height;
     for (size_t i = 0; i < pixels; ++i) {
         for (size_t c = 0; c < stored; ++c) {
             // The component this channel reads, or none: alpha defaults to
@@ -240,14 +251,8 @@ bool Widen(const HioImageSharedPtr& image, hdclaude::TextureImage* out,
                 ? raw.data() + (i * channels + c) * bytesPerComponent
                 : nullptr;
 
-            if (keepFloat) {
-                WriteHalf(out->texels.data() + (i * stored + c) * 2,
-                          source ? FloatComponent(source, type) : 1.0f);
-            } else {
-                out->texels[i * stored + c] =
-                    source ? Quantise(source, type)
-                           : static_cast<std::uint8_t>(255);
-            }
+            out->texels[i * stored + c] =
+                source ? Quantise(source, type) : static_cast<std::uint8_t>(255);
         }
     }
     return true;
@@ -289,6 +294,8 @@ void Halve(hdclaude::TextureImage* image)
     const std::uint32_t height = std::max(1u, (image->height + 1u) / 2u);
     const bool srgb = hdclaude::TexelIsSrgb(image->format);
     const bool half = hdclaude::TexelIsHalf(image->format);
+    const bool wide = hdclaude::TexelIsFloat32(image->format);
+    const std::uint32_t component = wide ? 4u : (half ? 2u : 1u);
     const std::uint32_t channels = hdclaude::TexelChannels(image->format);
     const std::size_t texel = hdclaude::TexelSize(image->format);
 
@@ -308,9 +315,11 @@ void Halve(hdclaude::TextureImage* image)
                         }
                         const std::size_t at =
                             (static_cast<std::size_t>(sy) * image->width + sx) *
-                                texel + c * (half ? 2u : 1u);
+                                texel + c * component;
                         float value = 0.0f;
-                        if (half) {
+                        if (wide) {
+                            std::memcpy(&value, &image->texels[at], sizeof(value));
+                        } else if (half) {
                             GfHalf stored;
                             std::memcpy(&stored, &image->texels[at],
                                         sizeof(stored));
@@ -329,8 +338,10 @@ void Halve(hdclaude::TextureImage* image)
                 float mean = taken > 0 ? sum / static_cast<float>(taken) : 0.0f;
                 const std::size_t to =
                     (static_cast<std::size_t>(y) * width + x) * texel +
-                    c * (half ? 2u : 1u);
-                if (half) {
+                    c * component;
+                if (wide) {
+                    std::memcpy(reduced.data() + to, &mean, sizeof(mean));
+                } else if (half) {
                     WriteHalf(reduced.data() + to, mean);
                 } else {
                     if (srgb && c < 3) {
@@ -609,6 +620,8 @@ void TracePoolImage(std::uint32_t slot, const std::string& assetPath, bool ok,
             encoding = "sRGB";
         } else if (hdclaude::TexelIsHalf(image.format)) {
             encoding = "linear half";
+        } else if (hdclaude::TexelIsFloat32(image.format)) {
+            encoding = "linear 32-bit float, for values above a half's 65504";
         }
         HdClaudeTrace("texture %u: %s (%ux%u, %u channel(s), %s)", slot,
                       assetPath.c_str(), image.width, image.height,
