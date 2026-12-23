@@ -54,7 +54,7 @@ FOLDERS = [
                   "subdivisionFaceBudget", "subdivisionFollowsCamera",
                   "retessellate", "curveGeometry", "curveSides",
                   "curveSegmentSamples", "sphereRadial", "sphereAxial",
-                  "splatTransport", "cullVolumes"]),
+                  "splatTransport", "cullVolumes", "cameraNearClip"]),
     ("Textures", ["textureQuality", "textureMemoryLimit", "textureCompression"]),
     ("Memory", ["hostInstanceData"]),
     ("Reconstruction", ["reconstruction", "reconstructionModel",

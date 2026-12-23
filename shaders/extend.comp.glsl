@@ -47,7 +47,8 @@ layout(push_constant) uniform ExtendParams {
     /// than a kernel of its own because it needs exactly the traversal
     /// library this kernel is compiled with. 2 finds the material enclosing
     /// the camera, in one invocation, for the same reason
-    /// (extend_camera_medium).
+    /// (extend_camera_medium). 3 puts each ray that starts on the near plane in
+    /// the medium its starting point is in (extend_near_plane).
     uint mode;
 } extendParams;
 
@@ -378,6 +379,17 @@ const uint kCameraMediumDirections = 6u;
 const uint kCameraMediumCandidates = 8u;
 const uint kCameraMediumSeen = 16u;
 const uint kCameraMediumCrossings = 64u;
+/// Points probed along each side of the near plane, corner to corner.
+const uint kCameraMediumNearPoints = 5u;
+
+/// The materials enclosing one point, innermost first, with the hit each was
+/// found by.
+struct CameraEnclosure {
+    uint count;
+    uint material[kCameraMediumCandidates];
+    ivec4 record[kCameraMediumCandidates];
+    vec3 position[kCameraMediumCandidates];
+};
 
 vec3 extend_camera_medium_direction(uint index)
 {
@@ -390,23 +402,9 @@ vec3 extend_camera_medium_direction(uint index)
     return normalize((index & 1u) == 0u ? axis : -axis);
 }
 
-void extend_camera_medium()
+void extend_camera_enclosure(vec3 eye, out CameraEnclosure enclosure)
 {
-    if (gl_GlobalInvocationID.x != 0u)
-    {
-        return;
-    }
-
-    cameraMedium.interior[0] = vec4(0.0);
-    cameraMedium.interior[1] = vec4(0.0);
-    cameraMedium.material = ~0u;
-    cameraMedium.index = 1.0;
-    for (uint m = 0u; m < frame.materialCount; ++m)
-    {
-        dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL + m] = uvec4(0u, 1u, 1u, 0u);
-    }
-
-    vec3 eye = frame.cameraToWorld[3].xyz;
+    enclosure.count = 0u;
 
     uint candidateMaterial[kCameraMediumCandidates];
     uint candidateBehind[kCameraMediumCandidates];
@@ -514,17 +512,187 @@ void extend_camera_medium()
     {
         if (candidateBehind[c] == everyDirection)
         {
-            cameraMedium.material = candidateMaterial[c];
-            cameraMedium.record = candidateRecord[c];
-            cameraMedium.position = vec4(candidatePosition[c], 1.0);
-            cameraMedium.direction = vec4(extend_camera_medium_direction(0u), 0.0);
-            if (candidateMaterial[c] < frame.materialCount)
-            {
-                dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL +
-                                    candidateMaterial[c]] = uvec4(1u, 1u, 1u, 0u);
-            }
+            uint slot = enclosure.count++;
+            enclosure.material[slot] = candidateMaterial[c];
+            enclosure.record[slot] = candidateRecord[c];
+            enclosure.position[slot] = candidatePosition[c];
+        }
+    }
+}
+
+bool extend_encloses(CameraEnclosure enclosure, uint material)
+{
+    for (uint c = 0u; c < enclosure.count; ++c)
+    {
+        if (enclosure.material[c] == material)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Ask `material` what it encloses, unless it is asked already or no slot is
+/// left. `used` counts the slots taken.
+void extend_ask_camera_medium(inout uint used, CameraEnclosure enclosure,
+                              uint which, bool eyeInside, bool crossesNear)
+{
+    uint material = enclosure.material[which];
+    for (uint s = 0u; s < used; ++s)
+    {
+        if (cameraMedium.slots[s].material == material)
+        {
             return;
         }
+    }
+    if (used == HDCLAUDE_CAMERA_MEDIA)
+    {
+        return;
+    }
+    uint slot = used++;
+    cameraMedium.slots[slot].material = material;
+    cameraMedium.slots[slot].record = enclosure.record[which];
+    cameraMedium.slots[slot].position = vec4(enclosure.position[which], 1.0);
+    cameraMedium.slots[slot].direction =
+        vec4(extend_camera_medium_direction(0u), 0.0);
+    cameraMedium.slots[slot].eyeInside = eyeInside ? 1u : 0u;
+    cameraMedium.slots[slot].crossesNear = crossesNear ? 1u : 0u;
+    if (material < frame.materialCount)
+    {
+        dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL + material] =
+            uvec4(1u, 1u, 1u, 0u);
+    }
+}
+
+void extend_camera_medium()
+{
+    if (gl_GlobalInvocationID.x != 0u)
+    {
+        return;
+    }
+
+    for (uint s = 0u; s < HDCLAUDE_CAMERA_MEDIA; ++s)
+    {
+        cameraMedium.slots[s].interior[0] = vec4(0.0);
+        cameraMedium.slots[s].interior[1] = vec4(0.0);
+        cameraMedium.slots[s].material = ~0u;
+        cameraMedium.slots[s].index = 1.0;
+        cameraMedium.slots[s].eyeInside = 0u;
+        cameraMedium.slots[s].crossesNear = 0u;
+    }
+    for (uint m = 0u; m < frame.materialCount; ++m)
+    {
+        dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL + m] = uvec4(0u, 1u, 1u, 0u);
+    }
+
+    uint used = 0u;
+    CameraEnclosure atEye;
+    extend_camera_enclosure(frame.cameraToWorld[3].xyz, atEye);
+
+    // A surface that crosses the near plane encloses the eye and not all of the
+    // plane, or part of the plane and not the eye. Those are asked first. What
+    // encloses both everywhere -- the room a pool is in -- decides nothing
+    // between one pixel and another.
+    if (frame.cameraNearClip != 0u)
+    {
+        for (uint p = 0u; p < kCameraMediumNearPoints * kCameraMediumNearPoints; ++p)
+        {
+            vec2 across = vec2(p % kCameraMediumNearPoints,
+                               p / kCameraMediumNearPoints);
+            vec2 ndc = across / float(kCameraMediumNearPoints - 1u) * 2.0 - 1.0;
+            CameraEnclosure atPoint;
+            extend_camera_enclosure(hdclaude_near_point(ndc), atPoint);
+            for (uint c = 0u; c < atPoint.count; ++c)
+            {
+                if (!extend_encloses(atEye, atPoint.material[c]))
+                {
+                    extend_ask_camera_medium(used, atPoint, c, false, true);
+                }
+            }
+            for (uint c = 0u; c < atEye.count; ++c)
+            {
+                if (!extend_encloses(atPoint, atEye.material[c]))
+                {
+                    extend_ask_camera_medium(used, atEye, c, true, true);
+                }
+            }
+        }
+    }
+    if (atEye.count > 0u)
+    {
+        extend_ask_camera_medium(used, atEye, 0u, true, false);
+    }
+}
+
+/// Puts a camera ray that starts on the near plane in the medium its starting
+/// point is in (RenderSettings::cameraNearClip).
+///
+/// Whether the eye is in the medium is known. Between it and this pixel's point
+/// on the plane, the last of the medium's surfaces crossed says which side the
+/// point is on: met from the front it was entered, from behind it was left, and
+/// with none crossed the point is where the eye is. Exact per ray, so the line
+/// where water meets the plane is as smooth as the water is.
+void extend_near_plane(uint path)
+{
+    uint slot = 0u;
+    while (slot < HDCLAUDE_CAMERA_MEDIA &&
+           cameraMedium.slots[slot].interior[1].w < 0.5)
+    {
+        ++slot;
+    }
+    if (slot == HDCLAUDE_CAMERA_MEDIA)
+    {
+        return;   // nothing around the camera has an interior
+    }
+
+    bool inside = cameraMedium.slots[slot].eyeInside != 0u;
+    if (cameraMedium.slots[slot].crossesNear != 0u)
+    {
+        vec3 eye = frame.cameraToWorld[3].xyz;
+        vec3 toPoint = pathOrigin.values[path] - eye;
+        float reach = length(toPoint);
+        vec3 direction = toPoint / reach;
+        float t = 0.0;
+        for (uint crossing = 0u; crossing < kCameraMediumCrossings; ++crossing)
+        {
+            bool hitGeometry = false;
+            float tHit = reach;
+            vec2 barycentrics = vec2(0.0);
+            int instance = -1;
+            int primitive = -1;
+            extend_trace(eye, direction, t, reach, HDCLAUDE_MASK_INDIRECT_RAYS,
+                         false, 0u, 0u, 0x9e3779b9u, hitGeometry, tHit,
+                         barycentrics, instance, primitive);
+            if (!hitGeometry)
+            {
+                break;
+            }
+            t = tHit + max(1.0e-5 * tHit, 1.0e-6);
+            InstanceGeometry geometry = hdclaude_instance(instance);
+            if (geometry.splats == 0ul && geometry.segments == 0ul &&
+                hdclaude_instance_material(instance, primitive) ==
+                    cameraMedium.slots[slot].material)
+            {
+                ivec4 record = ivec4(instance, primitive,
+                                     floatBitsToInt(barycentrics.x),
+                                     floatBitsToInt(barycentrics.y));
+                SurfacePoint point = hdclaude_reconstruct(
+                    record, direction, eye + direction * tHit);
+                inside = dot(point.geometricNormal, direction) < 0.0;
+            }
+            if (t >= reach)
+            {
+                break;
+            }
+        }
+    }
+
+    if (inside)
+    {
+        pathMedium.values[2u * path + 0u] = cameraMedium.slots[slot].interior[0];
+        pathMedium.values[2u * path + 1u] = cameraMedium.slots[slot].interior[1];
+        pathIndex.values[path] =
+            frame.facingRatio != 0u ? 1.0 : cameraMedium.slots[slot].index;
     }
 }
 
@@ -545,6 +713,14 @@ void main()
     if (extendParams.mode == 2u)
     {
         extend_camera_medium();
+        return;
+    }
+    if (extendParams.mode == 3u)
+    {
+        if (gl_GlobalInvocationID.x < frame.pathCount)
+        {
+            extend_near_plane(gl_GlobalInvocationID.x);
+        }
         return;
     }
 

@@ -6,10 +6,11 @@
 )
 
 # The same three spheres in the air and under the water -- an emitter, chrome
-# and a plastic -- seen by a camera above the surface and by one below it.
+# and a plastic -- seen by a camera above the surface, by one below it, and by one half in
+# the water (`split`, which needs the `cameraNearClip` render setting).
 #
-# Everything is in physical units, because the difference between the two
-# cameras is one of exposure. The sky delivers daylight in lux, the emitter
+# Everything is in physical units, because the difference between the cameras
+# is one of exposure. The sky delivers daylight in lux, the emitter
 # glows in nits, and each camera has a real f-stop, shutter and ISO.
 #
 # The sky is an overcast one on purpose (Poly Haven's kloofendal_overcast_
@@ -57,6 +58,26 @@ def Xform "World"
         double3 xformOp:translate = (0, -2.5, 3.6)
         float xformOp:rotateX = 20
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def Camera "split" (
+        doc = """Half in the water, level with it: f/5.6 at 1/90 s, ISO 100, four
+    tenths of a stop more than `above`. Needs the `cameraNearClip` render setting
+    (HDCLAUDE_CAMERA_NEAR_CLIP=1); without it the whole frame is seen from
+    whichever side of the surface the camera's own position is on. The near
+    distance is the size of the glass the water line crosses: 0.2 m makes it
+    0.4 by 0.22."""
+    )
+    {
+        float2 clippingRange = (0.2, 2000)
+        float focalLength = 18
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float exposure:fStop = 5.6
+        float exposure:time = 0.0111111
+        float exposure:iso = 100
+        double3 xformOp:translate = (0, 0.02, 3.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
     def DomeLight "sky" (

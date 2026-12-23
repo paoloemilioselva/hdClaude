@@ -312,6 +312,16 @@
         parmtag { "usdvaluetype" "bool" }
     }
     parm {
+        name    "cameraNearClip"
+        label   "Camera near clip"
+        type    toggle
+        size    1
+        default { 0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+    parm {
         name    "textureQuality"
         label   "Texture quality"
         type    string

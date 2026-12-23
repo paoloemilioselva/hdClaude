@@ -55,6 +55,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionModel)
                          (reconstructionAutoExposure)
                          (lightGeometry)
+                         (cameraNearClip)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -121,6 +122,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->lightGeometry, "HDCLAUDE_LIGHT_GEOMETRY"},
         {HdRenderSettingsTokens->domeLightCameraVisibility,
          "HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY"},
+        {_tokens->cameraNearClip, "HDCLAUDE_CAMERA_NEAR_CLIP"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
         {_tokens->hostInstanceData, "HDCLAUDE_HOST_INSTANCE_DATA"},
         {_tokens->tlasChunkSize, "HDCLAUDE_TLAS_CHUNK_SIZE"},
@@ -1217,6 +1219,12 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         {"Dome light camera visibility",
          HdRenderSettingsTokens->domeLightCameraVisibility,
          VtValue(TfGetenvBool("HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY", true))},
+        // Off by default: it hides whatever is nearer than the near plane, and
+        // a viewport's free camera places that plane where it likes. On, a
+        // water surface that crosses the plane splits the picture
+        // (docs/camera-medium.md).
+        {"Camera near clip", _tokens->cameraNearClip,
+         VtValue(TfGetenvBool("HDCLAUDE_CAMERA_NEAR_CLIP", false))},
         // On by default: a cull volume in the stage is authored intent. Off
         // ignores every one of them, for comparing a render with and without
         // them without editing the stage (docs/cull-volumes.md 4).

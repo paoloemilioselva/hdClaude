@@ -281,6 +281,22 @@ struct RenderSettings {
     /// background is black, not transparent.
     bool domeLightCameraVisibility = true;
 
+    /// Whether a perspective camera ray starts on the near clipping plane
+    /// instead of at the eye.
+    ///
+    /// Off, nothing between the eye and that plane is hidden, and a camera is
+    /// wholly in a medium or wholly out of it. On, what is nearer than the
+    /// plane is not seen, and each ray starts in the medium its own point of
+    /// the plane is in, so a water surface that crosses the plane is a line
+    /// across the picture. The plane is then the front of a housing with air
+    /// behind it: radiance is read in air on both sides of that line, so a
+    /// camera wholly under water reads 1 / n^2 of what it does with this off
+    /// (docs/camera-medium.md).
+    ///
+    /// Ignored for a camera with no projection. An orthographic camera always
+    /// starts at its near plane, and keeps one medium for the whole frame.
+    bool cameraNearClip = false;
+
     /// How a Gaussian splat cloud is transported.
     ///
     /// The two readings of the schema are genuinely different pictures, not a
@@ -772,6 +788,10 @@ class PathTracer {
 
     /// Whether the last call's camera rays started inside a medium.
     bool CameraInMedium() const { return _cameraInMedium; }
+
+    /// Whether that medium's surface crosses the near plane, so only part of
+    /// the frame starts in it (RenderSettings::cameraNearClip).
+    bool CameraMediumCrossesNear() const { return _cameraMediumCrossesNear; }
 
     /// How many bottom-level structures the last publication built, and how
     /// many it reused because another prototype had identical geometry.
@@ -1330,6 +1350,7 @@ class PathTracer {
     std::uint64_t _rayHash = 0;
     int _cameraMediumMaterial = -1;
     bool _cameraInMedium = false;
+    bool _cameraMediumCrossesNear = false;
 
     std::uint32_t _width = 0;
     std::uint32_t _height = 0;

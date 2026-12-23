@@ -126,16 +126,26 @@ vec4 hdclaude_response_spectrum(vec3 offset, vec4 lambda)
 // for the whole call, as it would for one path.
 void shade_camera_medium()
 {
-    if (gl_GlobalInvocationID.x != 0u ||
-        cameraMedium.material != shadeParams.materialId ||
-        shadeParams.thinWalled != 0u)
+    if (gl_GlobalInvocationID.x != 0u || shadeParams.thinWalled != 0u)
+    {
+        return;
+    }
+    // A material holds one slot at most.
+    uint slot = 0u;
+    while (slot < HDCLAUDE_CAMERA_MEDIA &&
+           cameraMedium.slots[slot].material != shadeParams.materialId)
+    {
+        ++slot;
+    }
+    if (slot == HDCLAUDE_CAMERA_MEDIA)
     {
         return;
     }
 
-    ivec4 record = cameraMedium.record;
-    SurfacePoint point = hdclaude_reconstruct(record, cameraMedium.direction.xyz,
-                                              cameraMedium.position.xyz);
+    ivec4 record = cameraMedium.slots[slot].record;
+    SurfacePoint point =
+        hdclaude_reconstruct(record, cameraMedium.slots[slot].direction.xyz,
+                             cameraMedium.slots[slot].position.xyz);
     // From outside: the view along the outward geometric normal, the ray it
     // stands for arriving against it.
     vec3 V = point.geometricNormal;
@@ -172,12 +182,12 @@ void shade_camera_medium()
         vec3 L = hdclaude_bsdf.sampledL;
         if (dot(L, L) > 0.5 && dot(L, point.geometricNormal) < 0.0)
         {
-            cameraMedium.interior[0] = vec4(hdclaude_bsdf.mediumExtinction,
+            cameraMedium.slots[slot].interior[0] = vec4(hdclaude_bsdf.mediumExtinction,
                                             hdclaude_bsdf.mediumAnisotropy);
-            cameraMedium.interior[1] = vec4(hdclaude_bsdf.mediumAlbedo,
+            cameraMedium.slots[slot].interior[1] = vec4(hdclaude_bsdf.mediumAlbedo,
                                             HDCLAUDE_INSIDE +
                                                 hdclaude_bsdf.mediumKind);
-            cameraMedium.index = hdclaude_bsdf.mediumIndex;
+            cameraMedium.slots[slot].index = hdclaude_bsdf.mediumIndex;
             return;
         }
     }

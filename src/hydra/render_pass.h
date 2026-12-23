@@ -193,6 +193,7 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// The enclosing material last reported as the camera's medium, or -1,
     /// and the published materials' names to report it by.
     int _reportedCameraMedium = -1;
+    bool _reportedCameraMediumCrossesNear = false;
     std::vector<std::string> _cameraMediumNames;
     std::string _reportedTextureBudget;
     bool _reportedMetersPerUnit = false;

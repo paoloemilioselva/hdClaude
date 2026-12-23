@@ -41,12 +41,11 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     float tanHalfFov;
     float aspect;
     uint  pathCount;
-    // Which bounce a dispatch is no longer lives here. It is a push constant on
-    // the two kernels that vary with it, because a field of a host-written
-    // uniform cannot vary within one command buffer -- see
-    // shaders/shade.comp.glsl. The slot is kept so the block's scalar layout is
-    // unchanged and every other field keeps its offset.
-    uint  unusedWasBounce;
+    // 1 when a perspective camera ray starts on the near plane rather than at
+    // the eye. See RenderSettings::cameraNearClip. It takes the slot the bounce
+    // index held before that became a push constant, so the block's scalar
+    // layout is unchanged.
+    uint  cameraNearClip;
     uint  lightCount;           // entries in the light table
     uint  hasDomeTexture;       // 1 when hdclaude_dome holds an environment map
     uint  hasDomeLight;         // 1 when a dome light supplied the environment
@@ -232,22 +231,44 @@ float hdclaude_emitted_in(float index)
 // enter, and writes it here in exactly the terms a transmission writes
 // `pathMedium`. Raygen copies it to every path.
 //
+// With the near plane respected (RenderSettings::cameraNearClip) rays start on
+// that plane, and a surface that crosses it puts some of them in the medium and
+// some out. There can then be several materials to ask -- the water's, and a
+// rock's the plane also cuts -- so there are several slots, and `extend` in its
+// near-plane mode decides each pixel from the first that has an interior.
+// Without it only slot 0 is used.
+//
 //   interior[0], interior[1]  as pathMedium's pair; all zero is vacuum
 //   record                    the hit, as `hits` encodes one
 //   position                  the hit position in world space
 //   direction                 the probe ray's direction
 //   material                  the enclosing material, or ~0u for none
 //   index                     the interior's refractive index; one in vacuum
-layout(set = 0, binding = 42, scalar) buffer CameraMedium {
+//   eyeInside                 1 when it encloses the eye itself
+//   crossesNear               1 when it encloses part of the near plane and not
+//                             the eye, or the eye and not all of the near plane
+#define HDCLAUDE_CAMERA_MEDIA 4u
+struct CameraMediumSlot {
     vec4 interior[2];
     ivec4 record;
     vec4 position;
     vec4 direction;
     uint material;
     float index;
-    uint pad1;
-    uint pad2;
+    uint eyeInside;
+    uint crossesNear;
+};
+layout(set = 0, binding = 42, scalar) buffer CameraMedium {
+    CameraMediumSlot slots[HDCLAUDE_CAMERA_MEDIA];
 } cameraMedium;
+
+/// The point on the camera's near plane at `ndc`, in world space. Only for a
+/// frame that carries a projection (frame.cameraRays != 0).
+vec3 hdclaude_near_point(vec2 ndc)
+{
+    vec4 nearPoint = frame.clipToView * vec4(ndc, -1.0, 1.0);
+    return (frame.cameraToWorld * vec4(nearPoint.xyz / nearPoint.w, 1.0)).xyz;
+}
 
 // Whether this path has already been collapsed onto its hero wavelength.
 //

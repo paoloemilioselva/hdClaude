@@ -7191,6 +7191,119 @@ int main()
             }
         }
 
+        // --- A water surface across the near plane ---------------------------
+        //
+        // Rays that start on the near plane (RenderSettings::cameraNearClip),
+        // each in the medium its own point of the plane is in. The eye looks
+        // level along -Z with the plane one unit ahead, spanning 0.05 either
+        // side of it, and a box of absorbing water has its top 0.005
+        // below the eye, or above it: either way the top crosses the plane, and
+        // the lower part of the frame is under water.
+        //
+        // The furnace of 1 reads 1 in the air part. In the water it reads 1 too
+        // where the water is clear, the plane being glass with air behind it,
+        // and exp(-sigma d) through the d from the *plane* to the far wall
+        // where it absorbs. Taken from the eye it would be a unit more.
+        {
+            const float sigma = 0.3f;
+            const float farWall = 3.0f;   // from the near plane
+            const CompiledMaterial clearWater = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(0.0f, 0.0f, 0.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "near plane clear water", 1.33f);
+            const CompiledMaterial absorbingWater = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(sigma, sigma, sigma), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "near plane absorbing water", 1.33f);
+            const CompiledMaterial wall = MakeDiffuseMaterial(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Color3(0.1f, 0.1f, 0.1f), "near plane wall");
+            CHECK(!clearWater.spirv.empty() && !absorbingWater.spirv.empty() &&
+                  !wall.spirv.empty());
+
+            RenderSettings split;
+            split.samplesPerPixel = 64;
+            split.maxBounces = 8;
+            split.cameraNearClip = true;
+            for (int i = 0; i < 3; ++i) {
+                split.environmentColor[i] = 1.0f;
+                split.sunRadiance[i] = 0.0f;
+            }
+            // The eye at the origin, the near plane at z = -1.
+            RenderCamera camera = LookDownZWithClip(0.0f, 1.0f, 100.0f);
+            {
+                const float narrow = 0.05f;
+                camera.tanHalfFov = narrow;
+                camera.worldToClip[0] = 1.0f / (narrow * camera.aspect);
+                camera.worldToClip[5] = 1.0f / narrow;
+            }
+
+            // Upper and lower quarter lines of the frame, both well clear of
+            // the water line at a tenth of the half height from the middle.
+            struct Halves { double air; double water; };
+            const auto render = [&](const CompiledMaterial& medium, float top,
+                                    const RenderSettings& settings,
+                                    bool wallInFront, const char* name) {
+                Scene scene;
+                scene.prototypes.push_back(MakeBoxFaces(0x3Fu, "water"));
+                scene.prototypes.push_back(MakeQuad());
+                // MakeBoxFaces spans -1 to 1: ten units deep, six wide, and
+                // from two behind the eye to the far wall.
+                const float back = -1.0f - farWall;
+                scene.instances.push_back(
+                    {0, Transform(6.0f, 5.0f, 0.5f * (2.0f - back), 0.0f,
+                                  top - 5.0f, 0.5f * (2.0f + back)),
+                     0, true});
+                if (wallInFront) {
+                    scene.instances.push_back(
+                        {1, Transform(1.0f, 1.0f, 1.0f, 0.0f, 0.0f, -0.5f), 1,
+                         true});
+                }
+                tracer.SetScene(scene, {medium, wall});
+                const std::vector<float> image =
+                    tracer.Render(kWidth, kHeight, camera, settings);
+                SavePpm(image, name);
+                const Halves halves{Luminance(Window(image, 0.5f, 0.8f, 4)),
+                                    Luminance(Window(image, 0.5f, 0.2f, 4))};
+                std::printf("  %s: air %.4f, water %.4f\n", name, halves.air,
+                            halves.water);
+                return halves;
+            };
+
+            const double through = std::exp(-double(sigma) * farWall);
+            for (const float top : {-0.005f, 0.005f}) {
+                const bool eyeInWater = top > 0.0f;
+                const Halves clear =
+                    render(clearWater, top, split, false,
+                           eyeInWater ? "near-plane-clear-eye-in"
+                                      : "near-plane-clear-eye-out");
+                CHECK(tracer.CameraInMedium());
+                CHECK(tracer.CameraMediumCrossesNear());
+                CHECK_NEAR(clear.air, 1.0, 0.02);
+                CHECK_NEAR(clear.water, 1.0, 0.03);
+                const Halves murky =
+                    render(absorbingWater, top, split, false,
+                           eyeInWater ? "near-plane-murky-eye-in"
+                                      : "near-plane-murky-eye-out");
+                CHECK_NEAR(murky.air, 1.0, 0.02);
+                CHECK_NEAR(murky.water / clear.water, through, 0.02);
+            }
+
+            // A wall half way to the plane is not seen, and with the setting
+            // off it is all that is. It must not hide the water either: the
+            // plane is past it, so it encloses nothing.
+            const Halves clipped = render(absorbingWater, -0.005f, split, true,
+                                          "near-plane-clips-a-wall");
+            CHECK_NEAR(clipped.air, 1.0, 0.02);
+            CHECK_NEAR(clipped.water, through, 0.03);
+            RenderSettings whole = split;
+            whole.cameraNearClip = false;
+            const Halves seen = render(absorbingWater, -0.005f, whole, true,
+                                       "near-plane-off");
+            CHECK(seen.air < 0.5);
+            CHECK(!tracer.CameraMediumCrossesNear());
+        }
+
         // --- A cast shadow ---------------------------------------------------
         {
             // A large backdrop with a smaller quad in front of it, both facing

@@ -648,6 +648,28 @@
         disablewhen "{ cullVolumes_control == block } { cullVolumes_control == none }"
     }
     parm {
+        name    "cameraNearClip_control"
+        label   "Camera near clip"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "cameraNearClip"
+        label   "Camera near clip"
+        type    toggle
+        size    1
+        default { 0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ cameraNearClip_control == block } { cameraNearClip_control == none }"
+    }
+    parm {
         name    "textureQuality_control"
         label   "Texture quality"
         type    string

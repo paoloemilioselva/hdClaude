@@ -148,8 +148,8 @@ With `open_pbr_surface`:
 ### Measured water, and an example
 
 `gallery/underwater.usda` is a complete example: a closed, waved body of water
-built by `scripts/generate_underwater.py`, with one camera above it and one
-below. Its `waterType` variant on `/World/Water/Looks/Water` selects one of
+built by `scripts/generate_underwater.py`, with one camera above it, one
+below and one half in the water. Its `waterType` variant on `/World/Water/Looks/Water` selects one of
 Jerlov's optical water types, from absorption and scattering measured by
 Williamson and Hollins (2022, doi:10.1364/AO.470464):
 
@@ -186,7 +186,8 @@ less what the water absorbs and reflects. A lamp in the water, seen from in the
 water, reads the radiance it was authored with; seen from the air it reads 1/1.77
 of it, less the reflection.
 
-The camera reads the radiance of the medium it is in. A housed camera has air
+The camera reads the radiance of the medium it is in, unless `cameraNearClip` is
+on (next section). A housed camera has air
 behind its port and would see 1/1.77 of that everywhere, which is one exposure
 for the whole picture and not a balance between things in it.
 
@@ -195,14 +196,50 @@ the kernels multiply it in at the camera and divide it out where light is emitte
 in a medium. Nothing that is entered and left again is affected, so glass in the
 air renders as it did.
 
+### Half in, half out
+
+With the `cameraNearClip` render setting on (`HDCLAUDE_CAMERA_NEAR_CLIP`, off by
+default) a perspective camera's rays start on its near clipping plane, and each
+starts in the medium its own point of that plane is in. The plane is then the
+glass at the front of an underwater housing, and a water surface that crosses it
+is a line across the picture. The `split` camera in `gallery/underwater.usda` is
+set up for it.
+
+- **The near distance is the size of the glass.** It is `near * aperture /
+  focal length` across: 0.4 m for a near of 0.2 m, an aperture of 36 mm and a
+  focal length of 18 mm. The camera has to be within half its height of the
+  water, and a wider one shows more of the wave.
+- **Nothing nearer than the plane is seen**, water included: the light absorbed
+  is what the water beyond the glass absorbs.
+- **Both halves are read in air**, the air behind the glass. A camera wholly
+  under water therefore reads 1/1.77 of what it does with the setting off, and
+  crossing the surface does not change the exposure of either half.
+- **The glass does not bend light**, as a dome port does not. A flat port would
+  magnify what is under water by a third.
+- The line is as sharp as the water is; there is no meniscus and no lens blur.
+
+How it is decided: the probe of section 2 is repeated from a 5 by 5 grid of
+points on the plane. A material that encloses the eye and not all of the points,
+or some of the points and not the eye, crosses the plane. Up to four such
+materials are asked for an interior, so that a rock or a wall cut by the plane
+does not hide the water, and the first that has one is used. Each ray then
+follows the segment from the eye to its own starting point, and the last of that
+material's surfaces it crosses says which side it is on (`extend`, mode 3).
+
+hdClaude says when it happens:
+
+    hdClaude: the surface of hdclaude_<material> crosses the camera's near plane, and the rays on its inner side start in that material's medium
+
 ## 4. Limits
 
-- **One medium per camera.** All camera rays start in the same medium. A
-  camera whose lens straddles the surface, half over and half under, is
-  treated as wholly one or the other: whatever its position, not its lens, is
-  inside. An orthographic camera is judged at its position too.
-- **The camera position is what counts.** A wave crest passing through the
-  camera flips the whole frame, which is correct, but sudden.
+- **One medium per camera, unless `cameraNearClip` is on.** Without it, all
+  camera rays start in the same medium: whatever the camera's position, not its
+  lens, is inside. A wave crest passing through the camera flips the whole
+  frame. With it, one medium's surface can cross the frame, not two. An
+  orthographic camera is always judged at its position.
+- **A crest smaller than a quarter of the near plane** can fall between the
+  points the probe tries, when nothing else of the water reaches the plane. It
+  is then missed until it grows.
 - **No nesting.** A glass bottle under water is entered from the water and
   left into vacuum, not back into the water (the scope `shade.comp.glsl`
   states: "nesting media is a scope this does not claim"). The camera's own
@@ -247,3 +284,13 @@ medium". The eye is at the centre of a cube of water in a white furnace:
   as at one, since neither end crosses the surface.
 - **A lamp behind rough water:** the same whether shadow rays find it alone or
   share it with scattered rays, so both scale by the same index.
+
+"A water surface across the near plane", with the eye level and the top of a box
+of water crossing the plane, once just above the eye and once just below it:
+
+- **Air half:** reads the furnace, 1 (1.017).
+- **Water half:** 1 where the water is clear (0.999), and `exp(-sigma d)` where
+  it absorbs, with `d` measured from the plane and not from the eye (0.399
+  against 0.407).
+- **A wall between the eye and the plane:** not seen, and does not hide the
+  water. With the setting off, it is all that is seen.

@@ -551,9 +551,27 @@ struct EnvironmentPush {
 struct ExtendPush {
     std::uint32_t bounce = 0;
     /// 0 traces; 1 builds the fog majorants (shaders/fog.glsl); 2 finds the
-    /// material enclosing the camera (docs/camera-medium.md).
+    /// material enclosing the camera (docs/camera-medium.md); 3 puts each ray
+    /// that starts on the near plane in the medium its starting point is in.
     std::uint32_t mode = 0;
 };
+
+/// Mirrors CameraMediumSlot in path_state.glsl.
+struct CameraMediumSlot {
+    float interior[2][4];
+    std::int32_t record[4];
+    float position[4];
+    float direction[4];
+    std::uint32_t material;
+    float index;
+    std::uint32_t eyeInside;
+    std::uint32_t crossesNear;
+};
+static_assert(sizeof(CameraMediumSlot) == 96,
+              "CameraMediumSlot must match path_state.glsl");
+
+/// HDCLAUDE_CAMERA_MEDIA in path_state.glsl.
+constexpr std::uint32_t kCameraMedia = 4;
 
 /// Mirrors FogVolume in path_state.glsl, scalar layout: four words, then two
 /// vec3s each followed by a pad.
@@ -589,10 +607,9 @@ struct FrameBlock {
     float tanHalfFov;
     float aspect;
     std::uint32_t pathCount;
-    /// Was the bounce index. It is a push constant now, on the two kernels
-    /// that vary with it; the slot stays so every field after it keeps its
-    /// offset. See shaders/path_state.glsl.
-    std::uint32_t unusedWasBounce;
+    /// 1 when perspective camera rays start on the near plane. See
+    /// RenderSettings::cameraNearClip.
+    std::uint32_t cameraNearClip;
     std::uint32_t lightCount;
     std::uint32_t hasDomeTexture;
     std::uint32_t hasDomeLight;
@@ -2962,12 +2979,11 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         // the next one builds.
         VulkanBuffer fogMajorants =
             MakeStorage(_allocator, kMaxFogVolumes * 4, "fog.majorants");
-        // The camera's medium: two vec4s of interior, the hit, its position
-        // and direction, then the material and the interior's index, padded to
-        // 96 bytes. Per slot because every call writes it before its first
-        // camera ray.
+        // The camera's medium, and the others its near plane may cut. Per slot
+        // because every call writes it before its first camera ray.
         VulkanBuffer cameraMedium =
-            MakeStorage(_allocator, 96, "camera.medium");
+            MakeStorage(_allocator, kCameraMedia * sizeof(CameraMediumSlot),
+                        "camera.medium");
         // Eight uints: activeCount, nextActiveCount, shadowCount, a pad, the two
         // ray accumulators, and the two hashes -- over what the rays were and over
         // what they hit. Everything past byte 16 is per call rather than per
@@ -2979,9 +2995,9 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         // the rest of the resolution-dependent state so it is created once rather
         // than per frame, though it does not depend on the resolution at all.
         BufferDescription rayReadbackDescription;
-        // The four per-call counters, then the camera-medium probe's answer:
-        // the enclosing material at 16 and the interior's second vec4 at 32.
-        rayReadbackDescription.size = 48;
+        // The four per-call counters, then the camera-medium probe's answers.
+        rayReadbackDescription.size =
+            16 + kCameraMedia * sizeof(CameraMediumSlot);
         rayReadbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         rayReadbackDescription.domain = BufferDomain::HostReadback;
         rayReadbackDescription.debugName = "counters.rayReadback";
@@ -4139,6 +4155,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         block.cameraRays = camera.orthographicHalfHeight > 0.0f     ? 2u
                            : std::abs(viewToClip[15]) < 1e-6f ? 1u
                                                               : 0u;
+        block.cameraNearClip =
+            settings.cameraNearClip && block.cameraRays == 1u ? 1u : 0u;
     }
     block.fogVolumeCount = _fogVolumeCount;
     // The previous frame's matrix, or this one's when there is no previous
@@ -4353,6 +4371,16 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                     }
                     _raygen.Dispatch(command, raygenSet, pixelGroupsX, pixelGroupsY);
                     Barrier(command);
+                    if (block.cameraNearClip != 0u) {
+                        // Which side of a water surface each ray's point of the
+                        // near plane is on: per sample, since the point moves
+                        // with the sample's place in the pixel.
+                        ExtendPush nearPush;
+                        nearPush.mode = 3;
+                        _extend.Dispatch(command, extendSet, pathGroups, 1, 1,
+                                         &nearPush, sizeof(nearPush));
+                        Barrier(command);
+                    }
                 } else {
                     // Promote the compacted queue into the active one, then
                     // reset the counters this bounce writes.
@@ -4584,15 +4612,11 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         rays.size = 16;
         vkCmdCopyBuffer(command, slot.counters.Handle(), slot.rayReadback.Handle(), 1,
                         &rays);
-        VkBufferCopy probe[2]{};
-        probe[0].srcOffset = 80;   // material
-        probe[0].dstOffset = 16;
-        probe[0].size = 4;
-        probe[1].srcOffset = 16;   // interior[1]
-        probe[1].dstOffset = 32;
-        probe[1].size = 16;
+        VkBufferCopy probe{};
+        probe.dstOffset = 16;
+        probe.size = kCameraMedia * sizeof(CameraMediumSlot);
         vkCmdCopyBuffer(command, slot.cameraMedium.Handle(),
-                        slot.rayReadback.Handle(), 2, probe);
+                        slot.rayReadback.Handle(), 1, &probe);
     });
 
     std::uint32_t rayCounts[4] = {0, 0, 0, 0};
@@ -4607,13 +4631,22 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     {
         const auto* bytes =
             static_cast<const unsigned char*>(slot.rayReadback.MappedData());
-        std::uint32_t material = 0;
-        float interior[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        std::memcpy(&material, bytes + 16, sizeof(material));
-        std::memcpy(interior, bytes + 32, sizeof(interior));
-        _cameraMediumMaterial =
-            material < _shade.size() ? static_cast<int>(material) : -1;
-        _cameraInMedium = interior[3] > 0.5f;
+        CameraMediumSlot media[kCameraMedia];
+        std::memcpy(media, bytes + 16, sizeof(media));
+        // The first with an interior, which is the one the kernels use, or
+        // the first asked when none has.
+        const CameraMediumSlot* found = &media[0];
+        for (const CameraMediumSlot& medium : media) {
+            if (medium.interior[1][3] > 0.5f) {
+                found = &medium;
+                break;
+            }
+        }
+        _cameraMediumMaterial = found->material < _shade.size()
+                                    ? static_cast<int>(found->material)
+                                    : -1;
+        _cameraInMedium = found->interior[1][3] > 0.5f;
+        _cameraMediumCrossesNear = _cameraInMedium && found->crossesNear != 0u;
     }
 
     _lastDepth.assign(static_cast<std::size_t>(paths), 1.0f);

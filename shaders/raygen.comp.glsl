@@ -77,6 +77,13 @@ void main()
     }
 
     vec3 origin = (frame.cameraToWorld * vec4(originCamera, 1.0)).xyz;
+    // The near plane as the front of the camera: nothing nearer is seen, and
+    // the ray is in whatever medium its own point of that plane is in.
+    bool fromNearPlane = frame.cameraNearClip != 0u;
+    if (fromNearPlane)
+    {
+        origin = hdclaude_near_point(ndc);
+    }
     vec3 direction = normalize((frame.cameraToWorld * vec4(directionCamera, 0.0)).xyz);
 
     pathOrigin.values[index] = origin;
@@ -89,7 +96,14 @@ void main()
     // The camera reads radiance in the medium it is in, and a path carries
     // L / n^2 (pathIndex in path_state.glsl). A facing-ratio frame shows
     // colours, not light, so it has nothing to scale.
-    float cameraIndex = frame.facingRatio != 0u ? 1.0 : cameraMedium.index;
+    //
+    // From the near plane, the plane is the glass of a housing with air behind
+    // it, and the camera reads radiance in that air, whichever side of the
+    // water a pixel is on. Read in the medium instead, the part of a frame
+    // under the water would be n^2 brighter than the part above it.
+    float cameraIndex = frame.facingRatio != 0u || fromNearPlane
+                            ? 1.0
+                            : cameraMedium.slots[0].index;
     pathThroughput.values[index] = vec4(cameraIndex * cameraIndex);
     pathIndex.values[index] = cameraIndex;
     pathRadiance.values[index] = vec4(0.0);
@@ -108,8 +122,14 @@ void main()
     // into it would write it, so everything downstream -- the walk, the
     // relative index a dielectric reads, the shadow ray's attenuation -- is
     // the path that refracted in.
-    pathMedium.values[2u * index + 0u] = cameraMedium.interior[0];
-    pathMedium.values[2u * index + 1u] = cameraMedium.interior[1];
+    //
+    // From the near plane it starts in vacuum here, and `extend` in its
+    // near-plane mode, which runs next, puts it in the medium its own starting
+    // point is in: this kernel traces nothing.
+    pathMedium.values[2u * index + 0u] =
+        fromNearPlane ? vec4(0.0) : cameraMedium.slots[0].interior[0];
+    pathMedium.values[2u * index + 1u] =
+        fromNearPlane ? vec4(0.0) : cameraMedium.slots[0].interior[1];
     activeQueue.values[index] = index;
 
     if (index == 0u)

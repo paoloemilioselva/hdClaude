@@ -66,6 +66,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionModel)
                          (reconstructionAutoExposure)
                          (lightGeometry)
+                         (cameraNearClip)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -1526,6 +1527,8 @@ void HdClaudeRenderPass::_Execute(
         _tokens->lightGeometry, false);
     settings.domeLightCameraVisibility = _renderDelegate->GetRenderSetting<bool>(
         HdRenderSettingsTokens->domeLightCameraVisibility, true);
+    settings.cameraNearClip = _renderDelegate->GetRenderSetting<bool>(
+        _tokens->cameraNearClip, false);
     // Named rather than numbered, and matched exactly: anything that is not
     // "volume" is coverage, so a typo renders the schema's own model rather
     // than silently selecting the one that needs an invented length scale.
@@ -1858,16 +1861,26 @@ void HdClaudeRenderPass::_Execute(
         // has to be closed for it to answer yes (docs/camera-medium.md).
         const int enclosing =
             tracer->CameraInMedium() ? tracer->CameraMediumMaterial() : -1;
-        if (enclosing != _reportedCameraMedium) {
+        const bool crossesNear = tracer->CameraMediumCrossesNear();
+        if (enclosing != _reportedCameraMedium ||
+            crossesNear != _reportedCameraMediumCrossesNear) {
             if (enclosing >= 0 &&
                 static_cast<std::size_t>(enclosing) < _cameraMediumNames.size()) {
-                TF_STATUS("hdClaude: the camera is inside %s, and its rays "
-                          "start in that material's medium",
-                          _cameraMediumNames[enclosing].c_str());
+                if (crossesNear) {
+                    TF_STATUS("hdClaude: the surface of %s crosses the "
+                              "camera's near plane, and the rays on its inner "
+                              "side start in that material's medium",
+                              _cameraMediumNames[enclosing].c_str());
+                } else {
+                    TF_STATUS("hdClaude: the camera is inside %s, and its rays "
+                              "start in that material's medium",
+                              _cameraMediumNames[enclosing].c_str());
+                }
             } else if (_reportedCameraMedium >= 0) {
                 TF_STATUS("hdClaude: the camera is no longer inside a medium");
             }
             _reportedCameraMedium = enclosing;
+            _reportedCameraMediumCrossesNear = crossesNear;
         }
         const auto& kernels = tracer->LastKernelProfile();
         if (kernels.valid) {
