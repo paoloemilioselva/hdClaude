@@ -120,17 +120,12 @@ that means:
 
 Any transmissive, non-thin-walled material with an interior.
 
-**With MaterialX 1.39.4, as on the Linux workstation, `open_pbr_surface`
-cannot be used for this.** Its generated graph is broken there independently
-of this feature: the render suite's furnace reads 3.85 instead of 1, and its
-reflection lobe carries almost nothing. Under water, the Snell's window is
-right, but the total internal reflection around it, and the skirt seen from
-inside, render black, and they did before this change too. The plain graph,
-`layer(dielectric_bsdf R, layer_vdf(dielectric_bsdf T, anisotropic_vdf))` with
-`ior` 1.33 and `absorption = -ln(colour) / depth`, renders it correctly. Check
-OpenPBR on the MaterialX the host actually uses before relying on it.
+`open_pbr_surface` works on every MaterialX hdClaude is built against. Until
+2026-12-24 it was wrong on 1.39.4, the Linux workstation's version, whose
+library gives it a second graph written for rasterisers; hdClaude now uses the
+reference graph there too (docs/implementation-notes.md, 2026-12-24).
 
-**`standard_surface` has no interior in MaterialX 1.39.4.** Its node graph
+**`standard_surface` has no interior in MaterialX.** Its node graph
 declares `transmission_depth` and `transmission_scatter` and never reads them,
 and the generated transmission is one `dielectric_bsdf` tinted by
 `transmission_color`. So the probe finds the camera inside, and the index,

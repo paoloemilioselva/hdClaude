@@ -1535,6 +1535,39 @@ void RepairTimeNode(mx::DocumentPtr libraries)
     }
 }
 
+/// MaterialX 1.39.4's second graphs for GLSL, removed.
+///
+/// That version gives `open_pbr_surface`, `standard_surface` and `gltf_pbr`
+/// each an `..._optim` graph for the genglsl target, which hdClaude's target
+/// inherits, beside the reference graph every other target reads. They are
+/// written for a rasteriser, with a `mix` of BSDFs replaced by an `add` of its
+/// two sides pre-multiplied: the rewrite the generator refuses from 1.39.5
+/// (KeepAuthoredBsdfGraph). In OpenPBR it is the two thin-film blends, one of
+/// them the top of the specular layer, so its base was lit twice over. With
+/// the graphs gone from the loaded document the nodes resolve to the reference
+/// ones, as in 1.39.3 and 1.39.5.
+void RemoveRasteriserGraphs(mx::DocumentPtr libraries)
+{
+    const auto isOne = [](const std::string& name) {
+        return mx::stringEndsWith(name, "_optim");
+    };
+    for (const mx::ImplementationPtr& implementation :
+         libraries->getImplementations())
+    {
+        if (isOne(implementation->getName()))
+        {
+            libraries->removeImplementation(implementation->getName());
+        }
+    }
+    for (const mx::NodeGraphPtr& graph : libraries->getNodeGraphs())
+    {
+        if (isOne(graph->getName()))
+        {
+            libraries->removeNodeGraph(graph->getName());
+        }
+    }
+}
+
 }  // namespace
 
 mx::DocumentPtr LoadMaterialXLibraries(const mx::FilePath& stdlibDir,
@@ -1549,6 +1582,7 @@ mx::DocumentPtr LoadMaterialXLibraries(const mx::FilePath& stdlibDir,
     mx::loadLibraries({hdclaudeDir.getBaseName()}, hdclaudeSearch, libraries);
 
     RepairTimeNode(libraries);
+    RemoveRasteriserGraphs(libraries);
     return libraries;
 }
 

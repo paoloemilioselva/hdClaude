@@ -9611,3 +9611,16 @@ One of the new tests was wrong before the code was. `Light::uAxis` and `vAxis`
 default to unit X and Y, and setting only the components a rotated lamp needs
 left a skewed rectangle whose size did not match its `area`. Set all three
 components of each.
+
+## 2026-12-24 -- OpenPBR on MaterialX 1.39.4
+
+The underwater scene glowed flat cyan there, and
+its render furnace had long read 3.85. That version ships a second graph for
+`open_pbr_surface`, `standard_surface` and `gltf_pbr`, named `..._optim`, for the
+genglsl target, which hdClaude's target inherits from. In OpenPBR's, the thin-film
+blends are an `add` of pre-multiplied lobes, the same rewrite that
+`premultipliedBsdfAdd` makes in 1.39.5 and that was turned off on 2026-10-23.
+Turning that option off could not help, because here the rewrite is in the file.
+`LoadMaterialXLibraries` removes those graphs from the loaded document, and the
+scene then matches 1.39.3 to 1e-6 per pixel. `materialx` checks which graph each
+model resolves to.

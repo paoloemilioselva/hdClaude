@@ -958,6 +958,28 @@ void TestTimeNodeHasItsDivisor(mx::DocumentPtr libraries)
     CHECK(rate && rate->getInterfaceName() == "fps");
 }
 
+/// The shading models resolve to their reference graphs, not to the ones
+/// 1.39.4 writes for a rasteriser (RemoveRasteriserGraphs).
+void TestShadingModelsUseTheReferenceGraphs(mx::DocumentPtr libraries)
+{
+    for (const char* name : {"ND_open_pbr_surface_surfaceshader",
+                             "ND_standard_surface_surfaceshader",
+                             "ND_gltf_pbr_surfaceshader"}) {
+        mx::NodeDefPtr definition = libraries->getNodeDef(name);
+        CHECK(definition != nullptr);
+        if (!definition) {
+            continue;
+        }
+        mx::InterfaceElementPtr graph =
+            definition->getImplementation("genglsl_pt");
+        CHECK(graph != nullptr);
+        if (graph) {
+            std::printf("  %s: %s\n", name, graph->getName().c_str());
+            CHECK(!mx::stringEndsWith(graph->getName(), "_optim"));
+        }
+    }
+}
+
 void TestDisplacementIsReadFromTheDocument(mx::DocumentPtr libraries)
 {
     struct Case {
@@ -1649,6 +1671,7 @@ int main()
     TestThinWalledIsReadFromTheDocument(libraries);
     TestUnknownTransformSpacesAreReported(libraries);
     TestTimeNodeHasItsDivisor(libraries);
+    TestShadingModelsUseTheReferenceGraphs(libraries);
     TestDisplacementIsReadFromTheDocument(libraries);
     TestDisplacementGeneratesItsOwnProgram(compiler, libraries);
     TestRoutedImagesNameTheirSamplerAfterTheImage(libraries);
