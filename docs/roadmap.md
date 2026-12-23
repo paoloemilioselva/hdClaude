@@ -746,6 +746,12 @@ Tracked here rather than decided prematurely.
     cancel for a camera or a light *inside* a dielectric: an emitter sealed in
     glass or water would come out `eta^2` too bright. Recorded so the choice is
     made once, deliberately, if such a scene arrives.
+    **Such a scene arrived 2026-12-23:** `gallery/underwater.usda` has a camera
+    and an emitter in the water. With the water made clear and everything
+    around it glowing at 1, its camera reads 0.997 through the surface, where
+    radiance scaling at an index of 1.33 would give about 1.77. The balance
+    between the sky and a lamp under water is therefore off by that factor,
+    which exposure cannot correct. The choice is still open.
 13. **Raised 2026-10-28: a transmissive `generalized_schlick_bsdf` is behind
     the dielectric.** It now decides its side from the geometric normal, takes
     total internal reflection into its Fresnel, and splits lobes only in RT

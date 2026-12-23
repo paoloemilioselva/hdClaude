@@ -150,6 +150,37 @@ With `open_pbr_surface`:
 | `transmission_scatter` | optional | in-scatter, for murk |
 | `geometry_thin_walled` | 0 | |
 
+### Measured water, and an example
+
+`gallery/underwater.usda` is a complete example: a closed, waved body of water
+built by `scripts/generate_underwater.py`, with one camera above it and one
+below. Its `waterType` variant on `/World/Water/Looks/Water` selects one of
+Jerlov's optical water types, from absorption and scattering measured by
+Williamson and Hollins (2022, doi:10.1364/AO.470464):
+
+| `waterType` | water | `transmission_color` | `transmission_depth` (m) | `transmission_scatter` |
+|---|---|---|---|---|
+| `IB` | clear ocean | 0.368, 0.652, 0.672 | 2.344 | 0.227, 0.287, 0.314 |
+| `II` (default) | ocean | 0.368, 0.598, 0.587 | 2.105 | 0.320, 0.372, 0.413 |
+| `III` | turbid ocean | 0.368, 0.530, 0.489 | 1.708 | 0.453, 0.490, 0.532 |
+| `1C` | clear coastal | 0.368, 0.486, 0.434 | 1.38 | 0.557, 0.590, 0.632 |
+| `3C` | coastal | 0.368, 0.442, 0.390 | 1.057 | 0.648, 0.683, 0.729 |
+| `5C` | murky coastal | 0.396, 0.431, 0.368 | 0.624 | 0.710, 0.746, 0.797 |
+
+The depths are metres, so a stage in other units has to scale them. The
+scattering anisotropy, 0.92, is a stand-in for the forward peak of sea water and
+is not from the paper.
+
+The underwater camera is exposed one and a quarter stops above the one in the
+air, for the light the water absorbs and for the missing `eta^2` described
+below (0.82 of a stop).
+
+The sky is overcast on purpose. There is no light sampling inside a medium, so
+a path under water finds the sky only by scattering or refracting into it. That
+works for a sky that is bright everywhere. In a clear one, a few texels of sun
+hold most of the light (77% of it in the brightest 0.01% of one map measured),
+and at 4,096 samples the water was still blotchy and still getting brighter.
+
 ## 4. Limits
 
 - **One medium per camera.** All camera rays start in the same medium. A

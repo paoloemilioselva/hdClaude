@@ -1,0 +1,242 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# The same three spheres in the air and under the water -- an emitter, chrome
+# and a plastic -- seen by a camera above the surface and by one below it.
+#
+# Everything is in physical units, because the difference between the two
+# cameras is one of exposure. The sky delivers daylight in lux, the emitter
+# glows in nits, and each camera has a real f-stop, shutter and ISO.
+#
+# The sky is an overcast one on purpose (Poly Haven's kloofendal_overcast_
+# puresky, at 15,000 lux). A clear sky's sun is a few texels holding most of
+# its light, and through a waved surface a path only finds it by chance, so the
+# water stays blotchy however many samples it is given.
+#
+# What water it is, is the `waterType` variant on /World/Water/Looks/Water:
+# Jerlov's IB and II (clear ocean), III, and 1C, 3C and 5C (coastal, ever
+# murkier), from measured absorption and scattering. scripts/
+# generate_underwater.py says where the numbers come from and writes the two
+# layers referenced below. docs/camera-medium.md says what makes a camera be
+# under water; hdClaude prints a line when it finds that it is.
+
+def Xform "World"
+{
+    def Camera "above" (
+        doc = """Above the surface, under an overcast sky: f/8 at 1/60 s, ISO 100."""
+    )
+    {
+        float2 clippingRange = (0.05, 2000)
+        float focalLength = 28
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float exposure:fStop = 8
+        float exposure:time = 0.0166667
+        float exposure:iso = 100
+        double3 xformOp:translate = (0, 1.7, 6.5)
+        float xformOp:rotateX = -17
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def Camera "below" (
+        doc = """A diver looking up at the spheres: f/4 at 1/100 s, ISO 100, one and a
+    quarter stops more than `above`."""
+    )
+    {
+        float2 clippingRange = (0.05, 2000)
+        float focalLength = 18
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float exposure:fStop = 4
+        float exposure:time = 0.01
+        float exposure:iso = 100
+        double3 xformOp:translate = (0, -2.5, 3.6)
+        float xformOp:rotateX = 20
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX"]
+    }
+
+    def DomeLight "sky" (
+        prepend apiSchemas = ["PhotometricDomeLightAPI"]
+    )
+    {
+        asset inputs:texture:file = @C:/Users/paolo/Desktop/code/short001/studio/public/hdri/kloofendal_overcast_puresky_2k.hdr@
+        token inputs:texture:format = "latlong"
+        float photometric:illuminance = 15000
+        float xformOp:rotateY = 0
+        uniform token[] xformOpOrder = ["xformOp:rotateY"]
+    }
+
+    def Xform "Water"
+    {
+        def "Body" (
+            prepend references = @./underwater_water.usdc@
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/Water/Looks/Water>
+        }
+
+        def Scope "Looks"
+        {
+            def "Water" (
+                prepend references = @./underwater_looks.usda@
+                variants = {
+                    string waterType = "II"
+                }
+            )
+            {
+            }
+        }
+    }
+
+    def Mesh "Seabed" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        # Above the water body's own floor at -5, and inside its walls.
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-299, -4, 299), (299, -4, 299), (299, -4, -299), (-299, -4, -299)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        float3[] extent = [(-299, -4, -299), (299, -4, 299)]
+        rel material:binding = </World/Looks/sand>
+    }
+
+    def Xform "InAir"
+    {
+        def Sphere "emissive" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/emissive>
+            double3 xformOp:translate = (-1.4, 0.85, -1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Sphere "chrome" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/chrome>
+            double3 xformOp:translate = (0, 0.85, -1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Sphere "plastic" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/plastic>
+            double3 xformOp:translate = (1.4, 0.85, -1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "InWater"
+    {
+        def Sphere "emissive" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/emissive>
+            double3 xformOp:translate = (-1.4, -1.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Sphere "chrome" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/chrome>
+            double3 xformOp:translate = (0, -1.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Sphere "plastic" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.45
+            float3[] extent = [(-0.45, -0.45, -0.45), (0.45, 0.45, 0.45)]
+            rel material:binding = </World/Looks/plastic>
+            double3 xformOp:translate = (1.4, -1.0, 1.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Scope "Looks"
+    {
+        def Material "emissive"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/emissive/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 0
+                float inputs:specular_weight = 0
+                float inputs:emission_luminance = 4000
+                color3f inputs:emission_color = (1, 0.72, 0.42)
+                token outputs:out
+            }
+        }
+
+        def Material "chrome"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/chrome/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_metalness = 1
+                color3f inputs:base_color = (0.55, 0.556, 0.554)
+                float inputs:specular_roughness = 0.03
+                token outputs:out
+            }
+        }
+
+        def Material "plastic"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/plastic/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.8, 0.09, 0.03)
+                float inputs:specular_roughness = 0.25
+                float inputs:specular_ior = 1.5
+                token outputs:out
+            }
+        }
+
+        def Material "sand"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/sand/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.55, 0.47, 0.34)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+}
