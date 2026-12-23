@@ -190,6 +190,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     std::uint64_t _textureMemoryLimit = 0;
     bool _textureCompression = false;
     bool _reportedNoCompression = false;
+    /// The enclosing material last reported as the camera's medium, or -1,
+    /// and the published materials' names to report it by.
+    int _reportedCameraMedium = -1;
+    std::vector<std::string> _cameraMediumNames;
     std::string _reportedTextureBudget;
     bool _reportedMetersPerUnit = false;
     std::string _reportedUnavailable;

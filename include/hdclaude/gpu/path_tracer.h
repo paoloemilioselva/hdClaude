@@ -751,6 +751,15 @@ class PathTracer {
     /// disagreeing ray hash puts it upstream of traversal.
     std::uint64_t RayHash() const { return _rayHash; }
 
+    /// The material whose surfaces enclosed the camera on the last call, or -1
+    /// when none did (docs/camera-medium.md). An enclosing material need not
+    /// be a medium: a closed opaque room encloses the camera and has no
+    /// interior, which `CameraInMedium` answers.
+    int CameraMediumMaterial() const { return _cameraMediumMaterial; }
+
+    /// Whether the last call's camera rays started inside a medium.
+    bool CameraInMedium() const { return _cameraInMedium; }
+
     /// How many bottom-level structures the last publication built, and how
     /// many it reused because another prototype had identical geometry.
     ///
@@ -1306,6 +1315,8 @@ class PathTracer {
     std::uint64_t _shadowRayCount = 0;
     std::uint64_t _hitHash = 0;
     std::uint64_t _rayHash = 0;
+    int _cameraMediumMaterial = -1;
+    bool _cameraInMedium = false;
 
     std::uint32_t _width = 0;
     std::uint32_t _height = 0;
@@ -1440,6 +1451,9 @@ class PathTracer {
         /// Each fog volume's majorant, as float bits: built at the start of
         /// every frame that walks fog (shaders/fog.glsl).
         VulkanBuffer fogMajorants;
+        /// The medium the camera is in, found at the start of every call
+        /// (shaders/path_state.glsl, docs/camera-medium.md).
+        VulkanBuffer cameraMedium;
         VulkanBuffer pickReadback;
         VulkanBuffer guideReadback;
         VulkanBuffer motionReadback;

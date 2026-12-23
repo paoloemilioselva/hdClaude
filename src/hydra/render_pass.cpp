@@ -1313,6 +1313,10 @@ void HdClaudeRenderPass::_Execute(
             }
             tracer->SetSceneTime(_currentFrame, _timeCodesPerSecond);
             tracer->SetScene(scene, materials, traversal);
+            _cameraMediumNames.clear();
+            for (const hdclaude::CompiledMaterial& material : materials) {
+                _cameraMediumNames.push_back(material.debugName);
+            }
             HdClaudeAddMilliseconds(
                 stages.publishMilliseconds,
                 std::chrono::duration<double, std::milli>(
@@ -1846,6 +1850,23 @@ void HdClaudeRenderPass::_Execute(
         stages.shadowRays.store(tracer->ShadowRays(), std::memory_order_relaxed);
         stages.hitHash.store(tracer->HitHash(), std::memory_order_relaxed);
         stages.rayHash.store(tracer->RayHash(), std::memory_order_relaxed);
+
+        // Said once each time it changes, because whether the camera is under
+        // the water is decided by a probe a user cannot see, from geometry that
+        // has to be closed for it to answer yes (docs/camera-medium.md).
+        const int enclosing =
+            tracer->CameraInMedium() ? tracer->CameraMediumMaterial() : -1;
+        if (enclosing != _reportedCameraMedium) {
+            if (enclosing >= 0 &&
+                static_cast<std::size_t>(enclosing) < _cameraMediumNames.size()) {
+                TF_STATUS("hdClaude: the camera is inside %s, and its rays "
+                          "start in that material's medium",
+                          _cameraMediumNames[enclosing].c_str());
+            } else if (_reportedCameraMedium >= 0) {
+                TF_STATUS("hdClaude: the camera is no longer inside a medium");
+            }
+            _reportedCameraMedium = enclosing;
+        }
         const auto& kernels = tracer->LastKernelProfile();
         if (kernels.valid) {
             stages.kernelPrepareMs.store(kernels.prepareMs,

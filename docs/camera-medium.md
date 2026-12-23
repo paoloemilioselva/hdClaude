@@ -1,0 +1,193 @@
+# A camera inside a medium
+
+How hdClaude decides that the camera is under water (or inside glass, honey,
+any closed transmissive body), and what a water mesh has to look like for it
+to decide correctly.
+
+## 1. The problem
+
+A path learns that it is inside a medium by *refracting into one*: the shade
+kernel records the interior when a transmission crosses a surface from its
+front (`shaders/shade.comp.glsl`, "Crossing into or out of an interior
+medium"). A camera ray that starts inside never crosses that surface, so
+before this existed it started in vacuum and
+
+- the water between the lens and the first surface was perfectly clear, and
+- the underside of the water surface shaded as glass seen *from the air*: the
+  relative index the dielectric reads was the wrong way round, so there was no
+  total internal reflection and no Snell's window.
+
+Every path that went out through the surface and came back in was right. Only
+the stretch from the camera to its first surface was wrong.
+
+## 2. What the renderer does
+
+Once per render call, before the first camera ray:
+
+1. **Probe** (`extend`, mode 2, one invocation). Six rays leave the camera
+   position along a fixed, slightly rotated frame. Each walks through every
+   surface in its path, up to 64 crossings, and notes, for each *material*,
+   whether the first surface of that material it meets is met from behind,
+   with the geometric normal facing away from the camera.
+2. **Decide.** A material encloses the camera when its first surface is met
+   from behind in **all six** directions. Among the enclosing materials, the
+   innermost wins, meaning the one met first along the first direction.
+3. **Ask the material** (`shade`, mode 1, one invocation of that material's
+   pipeline). The surface is sampled as a ray arriving from outside at normal
+   incidence would sample it. The first sample that transmits inwards names
+   the interior, exactly as a refraction into it would record it. A material
+   that never transmits (an opaque room) or is thin-walled has no interior,
+   and the camera stays in vacuum.
+4. **Start every camera ray in it** (`raygen`). From there the medium walk,
+   the relative index, total internal reflection and shadow-ray attenuation
+   are the ones a path that had refracted in would get.
+
+The host reads the answer back after each call. The render pass reports it on
+the console each time it changes:
+
+    hdClaude: the camera is inside hdclaude_<material>, and its rays start in that material's medium
+    hdClaude: the camera is no longer inside a medium
+
+If you expect to be under water and don't see the first line, the water body
+is not closed in the sense of section 3.
+
+### Why every direction and per material
+
+- **Every direction:** an open sheet encloses nothing. A single-sided window
+  pane behind the camera, or an ocean surface that was never closed, is met
+  from behind along some directions and not at all along others. Requiring all
+  six keeps such a sheet from putting the whole frame inside glass.
+- **Per material, not per mesh:** a large body of water is rarely one mesh. A
+  tiled ocean is many instances, closed by a skirt and a floor that are other
+  meshes again. Being bound to one material is what makes them one boundary.
+
+## 3. Requirements for a water mesh
+
+A water body is a **closed boundary of one material** whose geometric normals
+**face out of the water**. For an FFT ocean built from tiled surface instances,
+that means:
+
+1. **Close it.** The tiled surface alone is an open sheet, and the camera under
+   it is in vacuum. Add:
+   - a **skirt**: vertical walls around the edge of the tiled area, from the
+     surface down to the floor;
+   - a **floor** below the deepest point the camera can reach, and below the
+     seabed if there is one.
+
+   Together with the surface tiles these must leave no gap. The tiles can stay
+   instances; the skirt and floor can be one extra mesh.
+2. **One material.** Bind the surface tiles, the skirt and the floor to the
+   **same material prim**. Two material prims with identical networks are two
+   materials, and neither one closes.
+3. **Winding outward.** The *geometric* normal (from the triangle winding and
+   the mesh's `orientation`) must point out of the water: up on the surface,
+   outward on the skirt, down on the floor. Authored `normals` don't count.
+   They shade, but don't decide which side is inside, so an inside-out mesh
+   shades plausibly and puts every path on the wrong side.
+4. **Watertight seams.** The probe and every path crossing the surface step
+   through the mesh exactly.
+   - Adjacent tiles must share their edge vertices **bit for bit** after their
+     transforms. That means a periodic FFT, tiles translated by exactly the
+     period, and no T-junctions.
+   - The skirt's top edge must use the **same positions** as the surface tiles'
+     boundary vertices, sampled from the same displaced heights.
+
+   A crack leaks paths, which shows as speckles. It can also hide the boundary
+   from one probe direction, which drops the whole frame back to vacuum.
+5. **Author the normals.** A mesh without `normals` gets smooth normals
+   computed from its own faces (`Hd_SmoothNormals`). A tile's edge vertices
+   then only see the triangles on their side, and every seam shows as a crease
+   in the reflections and in the Snell's window. Author vertex normals from the
+   periodic field itself, so the two sides of a seam get the same normal.
+6. **No overlap.** Tiles must meet edge to edge, not overlap. Two surfaces of
+   the same water stacked on each other are two interfaces.
+7. **Bake the waves into the points.** If the surface is displaced at render
+   time, the skirt cannot follow it, and the seam between them opens. Author
+   the FFT heights as mesh points, per frame for an animated ocean.
+8. **Not thin-walled.** A thin-walled material has no inside by definition
+   (`geometry_thin_walled` on OpenPBR, `thin_walled` on standard_surface).
+9. **Things in the water are separate meshes with their own materials.** The
+   seabed, rocks and fish are just surfaces inside the volume. Don't make the
+   water's floor out of the seabed's material. Put the water floor below the
+   seabed instead; where an opaque seabed covers it, it is never seen.
+10. **Air pockets are water surfaces too.** A bubble, or the air inside a
+   diving bell, is a closed surface **of the water material wound inward**,
+   with the normal pointing into the air. A ray from the water meets it from
+   behind and leaves the water; a ray from inside the bubble meets it from the
+   front and enters the water.
+
+### The material
+
+Any transmissive, non-thin-walled material with an interior.
+
+**With MaterialX 1.39.4, as on the Linux workstation, `open_pbr_surface`
+cannot be used for this.** Its generated graph is broken there independently
+of this feature: the render suite's furnace reads 3.85 instead of 1, and its
+reflection lobe carries almost nothing. Under water, the Snell's window is
+right, but the total internal reflection around it, and the skirt seen from
+inside, render black, and they did before this change too. The plain graph,
+`layer(dielectric_bsdf R, layer_vdf(dielectric_bsdf T, anisotropic_vdf))` with
+`ior` 1.33 and `absorption = -ln(colour) / depth`, renders it correctly. Check
+OpenPBR on the MaterialX the host actually uses before relying on it.
+
+**`standard_surface` has no interior in MaterialX 1.39.4.** Its node graph
+declares `transmission_depth` and `transmission_scatter` and never reads them,
+and the generated transmission is one `dielectric_bsdf` tinted by
+`transmission_color`. So the probe finds the camera inside, and the index,
+total internal reflection and the Snell's window are right. But the colour is
+applied once per surface crossing, not per distance: the seabed seen straight
+through the water is untinted however far away it is. It is also much noisier
+than the plain graph at the same sample count, with or without this feature.
+
+With `open_pbr_surface`:
+
+| input | value | meaning |
+|---|---|---|
+| `transmission_weight` | 1 | the surface is a dielectric interface |
+| `specular_ior` | 1.33 | water |
+| `transmission_color` | e.g. (0.55, 0.85, 0.80) | the colour left after `transmission_depth` |
+| `transmission_depth` | e.g. 4 | in **scene units** (docs/roadmap.md, 2026-11-03) |
+| `transmission_scatter` | optional | in-scatter, for murk |
+| `geometry_thin_walled` | 0 | |
+
+## 4. Limits
+
+- **One medium per camera.** All camera rays start in the same medium. A
+  camera whose lens straddles the surface, half over and half under, is
+  treated as wholly one or the other: whatever its position, not its lens, is
+  inside. An orthographic camera is judged at its position too.
+- **The camera position is what counts.** A wave crest passing through the
+  camera flips the whole frame, which is correct, but sudden.
+- **No nesting.** A glass bottle under water is entered from the water and
+  left into vacuum, not back into the water (the scope `shade.comp.glsl`
+  states: "nesting media is a scope this does not claim"). The camera's own
+  medium is the innermost enclosing one.
+- **No `eta^2` across the interface.** Radiance is not scaled by the square of
+  the relative index when it refracts (docs/roadmap.md, item 12, raised 2026-10-28). For
+  a camera under water this is the case that does not cancel: light from the
+  sky arrives at the lens about 1.77 times dimmer than a radiance-scaled
+  renderer would report. Compensate with exposure if it matters.
+- **Probe budget.** 64 crossings per direction and 8 candidate materials. A
+  dense field of instances between the camera and the water boundary (a kelp
+  forest of thousands of instances in one probe direction) can use up the
+  crossings before the boundary is reached, and the camera then stays in
+  vacuum.
+- **Lobe choice.** A material with two interiors (subsurface and transmission
+  both weighted) gives the camera whichever lobe the probe's first inward
+  sample took, for the whole call.
+- **Cut-outs** count as present or absent along the probe exactly as they do
+  for a ray; a cut-out hole in the water surface is a hole in the boundary.
+
+## 5. Tests
+
+`render_tests.cpp`, "A camera inside a closed transmissive body is in its
+medium". The eye is at the centre of a cube of water in a white furnace:
+
+- **Closed box, looking along (1, 1, 1):** every wall is met past water's
+  critical angle, so the ray is trapped and reads 0. A camera in vacuum
+  would see the walls transmit instead, as the open sheet below does.
+- **The same box as a lid plus a hull**, two meshes sharing one material:
+  also 0.
+- **The lid alone:** encloses nothing, so the ray leaves (0.72).
+- **An absorbing box with σ = ln 4 / 2, looking straight out two units:**
+  reads a quarter of the clear box (0.2435 against 0.25).

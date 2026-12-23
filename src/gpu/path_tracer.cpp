@@ -516,6 +516,7 @@ std::vector<BindingDescription> KernelBindings()
     // Which slots of the texture array at 16 hold a top-down image
     // (TextureImage::topDown). Read only by code that samples that array.
     bindings.push_back(storage(41, "hdclaude_texture_flags"));
+    bindings.push_back(storage(42, "cameraMedium"));
 
     return bindings;
 }
@@ -534,6 +535,8 @@ struct ShadePush {
     std::uint32_t bounce = 0;
     /// One when the material is a thin-walled sheet. See shade.comp.glsl.
     std::uint32_t thinWalled = 0;
+    /// 0 shades the sorted queue; 1 answers the camera-medium probe.
+    std::uint32_t mode = 0;
 };
 
 /// Mirrors EnvironmentParams in environment.comp.glsl.
@@ -545,7 +548,8 @@ struct EnvironmentPush {
 /// ray is primary, which is what a cull volume's two flags are about.
 struct ExtendPush {
     std::uint32_t bounce = 0;
-    /// 0 traces; 1 builds the fog majorants (shaders/fog.glsl).
+    /// 0 traces; 1 builds the fog majorants (shaders/fog.glsl); 2 finds the
+    /// material enclosing the camera (docs/camera-medium.md).
     std::uint32_t mode = 0;
 };
 
@@ -2939,6 +2943,11 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         // the next one builds.
         VulkanBuffer fogMajorants =
             MakeStorage(_allocator, kMaxFogVolumes * 4, "fog.majorants");
+        // The camera's medium: two vec4s of interior, the hit, its position
+        // and direction, and the material, padded to 96 bytes. Per slot because
+        // every call writes it before its first camera ray.
+        VulkanBuffer cameraMedium =
+            MakeStorage(_allocator, 96, "camera.medium");
         // Eight uints: activeCount, nextActiveCount, shadowCount, a pad, the two
         // ray accumulators, and the two hashes -- over what the rays were and over
         // what they hit. Everything past byte 16 is per call rather than per
@@ -2950,7 +2959,9 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         // the rest of the resolution-dependent state so it is created once rather
         // than per frame, though it does not depend on the resolution at all.
         BufferDescription rayReadbackDescription;
-        rayReadbackDescription.size = 16;
+        // The four per-call counters, then the camera-medium probe's answer:
+        // the enclosing material at 16 and the interior's second vec4 at 32.
+        rayReadbackDescription.size = 48;
         rayReadbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         rayReadbackDescription.domain = BufferDomain::HostReadback;
         rayReadbackDescription.debugName = "counters.rayReadback";
@@ -3033,6 +3044,7 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         slot.specularRayReadback = std::move(specularRayReadback);
         slot.guidePick = std::move(guidePick);
         slot.fogMajorants = std::move(fogMajorants);
+        slot.cameraMedium = std::move(cameraMedium);
         slot.pickReadback = std::move(pickReadback);
         }
 
@@ -3116,6 +3128,7 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 36, slot.guidePick);
     pipeline.WriteBuffer(set, 37, _fogVolumes);
     pipeline.WriteBuffer(set, 38, slot.fogMajorants);
+    pipeline.WriteBuffer(set, 42, slot.cameraMedium);
     pipeline.WriteBuffer(set, 39, _emitterSpectra);
     pipeline.WriteBuffer(set, 40, _denoiseGuides);
 }
@@ -4289,6 +4302,30 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                                              &majorantPush, sizeof(majorantPush));
                             Barrier(command);
                         }
+
+                        // The medium the camera is in, once per call because
+                        // the camera can move between calls and not within one
+                        // (docs/camera-medium.md). `extend` finds the material
+                        // enclosing the eye and sizes that material's dispatch
+                        // to one invocation and every other to none; the one
+                        // pipeline that runs asks its material for the interior.
+                        ExtendPush probePush;
+                        probePush.mode = 2;
+                        _extend.Dispatch(command, extendSet, 1, 1, 1, &probePush,
+                                         sizeof(probePush));
+                        Barrier(command);
+                        for (std::size_t i = 0; i < _shade.size(); ++i) {
+                            ShadePush push;
+                            push.materialId = static_cast<std::uint32_t>(i);
+                            push.thinWalled = _materialThinWalled[i];
+                            push.mode = 1;
+                            _shade[i].DispatchIndirect(
+                                command, shadeSets[i], slot.dispatchArgs,
+                                (kDispatchSlotFirstMaterial + push.materialId) *
+                                    kDispatchArgStride,
+                                &push, sizeof(push));
+                            Barrier(command);
+                        }
                     }
                     _raygen.Dispatch(command, raygenSet, pixelGroupsX, pixelGroupsY);
                     Barrier(command);
@@ -4523,6 +4560,15 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         rays.size = 16;
         vkCmdCopyBuffer(command, slot.counters.Handle(), slot.rayReadback.Handle(), 1,
                         &rays);
+        VkBufferCopy probe[2]{};
+        probe[0].srcOffset = 80;   // material
+        probe[0].dstOffset = 16;
+        probe[0].size = 4;
+        probe[1].srcOffset = 16;   // interior[1]
+        probe[1].dstOffset = 32;
+        probe[1].size = 16;
+        vkCmdCopyBuffer(command, slot.cameraMedium.Handle(),
+                        slot.rayReadback.Handle(), 2, probe);
     });
 
     std::uint32_t rayCounts[4] = {0, 0, 0, 0};
@@ -4533,6 +4579,18 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // answer: a render is the whole sequence, not a bag of them.
     _hitHash = _hitHash * 1099511628211ull + rayCounts[2];
     _rayHash = _rayHash * 1099511628211ull + rayCounts[3];
+
+    {
+        const auto* bytes =
+            static_cast<const unsigned char*>(slot.rayReadback.MappedData());
+        std::uint32_t material = 0;
+        float interior[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        std::memcpy(&material, bytes + 16, sizeof(material));
+        std::memcpy(interior, bytes + 32, sizeof(interior));
+        _cameraMediumMaterial =
+            material < _shade.size() ? static_cast<int>(material) : -1;
+        _cameraInMedium = interior[3] > 0.5f;
+    }
 
     _lastDepth.assign(static_cast<std::size_t>(paths), 1.0f);
     std::memcpy(_lastDepth.data(), slot.guideReadback.MappedData(),

@@ -1212,6 +1212,77 @@ MeshPrototype MakeSphere(int rings = 48, int segments = 96)
     return prototype;
 }
 
+/// Faces of the cube [-1, 1]^3, wound so each geometric normal faces out.
+///
+/// `faces` is a mask over +X, -X, +Y, -Y, +Z, -Z in that order (bit 0 is +X),
+/// so a closed box is 0x3F and its lid alone 0x04: a body of water can then
+/// be built the way a tiled ocean is, out of pieces that only close together.
+MeshPrototype MakeBoxFaces(unsigned faces, const char* name)
+{
+    MeshPrototype prototype;
+    prototype.debugName = name;
+    for (int face = 0; face < 6; ++face) {
+        if ((faces & (1u << face)) == 0u) {
+            continue;
+        }
+        const int axis = face / 2;
+        const float sign = (face % 2) == 0 ? 1.0f : -1.0f;
+        // The two in-plane axes, ordered so that u x v is the outward normal.
+        const int a = (axis + 1) % 3;
+        const int b = (axis + 2) % 3;
+        const auto base = static_cast<std::uint32_t>(prototype.positions.size() / 3);
+        const float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        for (const auto& corner : corners) {
+            float p[3] = {0, 0, 0};
+            float n[3] = {0, 0, 0};
+            p[axis] = sign;
+            p[a] = corner[0];
+            p[b] = corner[1] * sign;
+            n[axis] = sign;
+            prototype.positions.insert(prototype.positions.end(), {p[0], p[1], p[2]});
+            prototype.normals.insert(prototype.normals.end(), {n[0], n[1], n[2]});
+        }
+        prototype.indices.insert(prototype.indices.end(),
+                                 {base, base + 1u, base + 2u, base, base + 2u, base + 3u});
+    }
+    return prototype;
+}
+
+/// A camera at `eye` looking along `forward`, USD convention: it looks down
+/// its own -Z, so that column is -forward.
+RenderCamera LookAlong(const float eye[3], const float forward[3], float tanHalfFov)
+{
+    const auto normalise = [](float v[3]) {
+        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        for (int i = 0; i < 3; ++i) {
+            v[i] /= length;
+        }
+    };
+    float z[3] = {-forward[0], -forward[1], -forward[2]};
+    normalise(z);
+    // x = up x z with up = +Y, unless the view is straight up or down.
+    float up[3] = {0.0f, 1.0f, 0.0f};
+    if (std::abs(z[1]) > 0.99f) {
+        up[1] = 0.0f;
+        up[2] = 1.0f;
+    }
+    float x[3] = {up[1] * z[2] - up[2] * z[1], up[2] * z[0] - up[0] * z[2],
+                  up[0] * z[1] - up[1] * z[0]};
+    normalise(x);
+    const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2],
+                        z[0] * x[1] - z[1] * x[0]};
+    RenderCamera camera;
+    for (int i = 0; i < 3; ++i) {
+        camera.cameraToWorld[0 + i] = x[i];
+        camera.cameraToWorld[4 + i] = y[i];
+        camera.cameraToWorld[8 + i] = z[i];
+        camera.cameraToWorld[12 + i] = eye[i];
+    }
+    camera.tanHalfFov = tanHalfFov;
+    camera.aspect = 1.0f;
+    return camera;
+}
+
 Transform3x4 Transform(float sx, float sy, float sz, float tx, float ty, float tz)
 {
     Transform3x4 t;
@@ -6849,6 +6920,105 @@ int main()
                 std::printf("  %s: %.4f %.4f %.4f (red right, green wrong)\n",
                             entry.name, centre.r, centre.g, centre.b);
                 CHECK(centre.r > centre.g * 4.0f);
+            }
+        }
+
+        // --- A camera inside a closed transmissive body is in its medium ----
+        //
+        // A path learns it is in a medium by refracting into one, which a
+        // camera ray that starts inside never does: it saw the water clear up
+        // to the surface, and the surface from below as glass seen from the
+        // air (docs/camera-medium.md). Each case puts the eye at the centre of
+        // the cube [-2, 2]^3 in a white furnace.
+        //
+        // Total internal reflection is the sharp instrument. Looking along
+        // (1, 1, 1), every wall is met at 54.7 degrees from its normal, past
+        // water's critical angle of 48.8, and a cube's walls keep those angles
+        // under reflection: a camera that knows it is in the water sees a ray
+        // that can never leave, and reads black; one that does not sees the
+        // walls as air-side glass and the furnace through them.
+        {
+            RenderSettings furnace;
+            furnace.lightGeometry = true;
+            furnace.samplesPerPixel = 16;
+            furnace.maxBounces = 8;
+            for (int i = 0; i < 3; ++i) {
+                furnace.environmentColor[i] = 1.0f;
+                furnace.sunRadiance[i] = 0.0f;
+            }
+            const float eye[3] = {0.0f, 0.0f, 0.0f};
+            const float diagonal[3] = {1.0f, 1.0f, 1.0f};
+            const float alongX[3] = {1.0f, 0.0f, 0.0f};
+            // Narrow, so the whole read window is within a degree of the axis.
+            const RenderCamera trapped = LookAlong(eye, diagonal, 0.05f);
+            const RenderCamera straight = LookAlong(eye, alongX, 0.05f);
+            const Transform3x4 cube = Transform(2.0f, 2.0f, 2.0f, 0.0f, 0.0f, 0.0f);
+
+            const CompiledMaterial water = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(0.0f, 0.0f, 0.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "camera medium clear water", 1.33f);
+            // ln(4) / 2 per unit, so the two units from the eye to the wall
+            // transmit exactly a quarter.
+            const float sigma = float(std::log(4.0) / 2.0);
+            const CompiledMaterial murky = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(sigma, sigma, sigma), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "camera medium absorbing water", 1.33f);
+            CHECK(!water.spirv.empty() && !murky.spirv.empty());
+            if (!water.spirv.empty() && !murky.spirv.empty()) {
+                const auto render = [&](const std::vector<MeshPrototype>& pieces,
+                                        const CompiledMaterial& material,
+                                        const RenderCamera& camera,
+                                        const char* name) {
+                    Scene scene;
+                    for (std::size_t i = 0; i < pieces.size(); ++i) {
+                        scene.prototypes.push_back(pieces[i]);
+                        scene.instances.push_back(
+                            {static_cast<std::uint32_t>(i), cube, 0, true});
+                    }
+                    tracer.SetScene(scene, {material});
+                    const std::vector<float> image =
+                        tracer.Render(kWidth, kHeight, camera, furnace);
+                    SavePpm(image, name);
+                    const double value = Luminance(Window(image, 0.5f, 0.5f, 4));
+                    std::printf("  %s: %.4f\n", name, value);
+                    return value;
+                };
+
+                const MeshPrototype box = MakeBoxFaces(0x3Fu, "box");
+                const MeshPrototype hull = MakeBoxFaces(0x3Fu & ~0x04u, "hull");
+                const MeshPrototype lid = MakeBoxFaces(0x04u, "lid");
+
+                // One closed mesh: inside, so the diagonal is trapped.
+                const double closed = render({box}, water, trapped,
+                                             "camera-medium-closed");
+                CHECK(closed < 0.05);
+                // The same body as a lid and a hull, two placements of two
+                // meshes sharing a material: the shape a tiled ocean surface
+                // closed by a skirt and a floor has, and inside it just the same.
+                const double pieces = render({hull, lid}, water, trapped,
+                                             "camera-medium-pieces");
+                CHECK(pieces < 0.05);
+                // The lid alone encloses nothing. Met from behind on the way up
+                // and not at all on the way down, it must not be read as water
+                // around the camera, and the diagonal leaves through it.
+                const double sheet = render({lid}, water, trapped,
+                                            "camera-medium-open-sheet");
+                CHECK(sheet > 0.5);
+
+                // Absorption between the eye and the first surface. Straight
+                // out through the +X wall, two units of water at a quarter per
+                // two units: the murky box reads a quarter of the clear one.
+                const double clear = render({box}, water, straight,
+                                            "camera-medium-clear");
+                const double dimmed = render({box}, murky, straight,
+                                             "camera-medium-absorbing");
+                const double ratio = clear > 0.0 ? dimmed / clear : 0.0;
+                std::printf("  camera in absorbing water: ratio %.4f (closed "
+                            "form 0.25)\n", ratio);
+                CHECK(clear > 0.5);
+                CHECK_NEAR(ratio, 0.25, 0.02);
             }
         }
 
