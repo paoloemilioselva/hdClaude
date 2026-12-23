@@ -200,7 +200,7 @@ PathTracerSyntax::PathTracerSyntax(TypeSystemPtr typeSystem) : VkSyntax(typeSyst
     // be changed together.
     static const string kBsdfDefault =
         "BSDF(vec3(0.0),vec3(1.0),vec4(0.0),vec3(0.0),0.0,0.0,vec3(0.0),"
-        "vec3(0.0),vec3(0.0),0.0,vec3(0.0),vec3(0.0),0.0,0.0)";
+        "vec3(0.0),vec3(0.0),0.0,vec3(0.0),vec3(0.0),0.0,0.0,1.0)";
     static const string kBsdfDefinition =
         "struct BSDF {\n"
         "    vec3  response;\n"
@@ -217,6 +217,7 @@ PathTracerSyntax::PathTracerSyntax(TypeSystemPtr typeSystem) : VkSyntax(typeSyst
         "    vec3  mediumAlbedo    ;\n"
         "    float mediumAnisotropy;\n"
         "    float mediumKind   ;\n"
+        "    float mediumIndex  ;\n"
         "};";
 
     registerTypeSyntax(Type::BSDF,

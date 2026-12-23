@@ -108,7 +108,9 @@ void main()
         radiance = max(radiance, vec3(0.0));
 
         pathRadiance.values[path] +=
-            pathThroughput.values[path] * hdclaude_film_emission(radiance, lambda);
+            pathThroughput.values[path] *
+            hdclaude_emitted_in(pathIndex.values[path]) *
+            hdclaude_film_emission(radiance, lambda);
         pathThroughput.values[path] = vec4(0.0);
         return;
     }
@@ -142,7 +144,9 @@ void main()
         if (distance > 0.0 &&
             delivers(light.lightLink, light.shadowLink, lastInstance, scatterPdf))
         {
+            // The light is a surface the path met, in the medium it is in.
             vec4 emission = pathThroughput.values[path] *
+                            hdclaude_emitted_in(pathIndex.values[path]) *
                             hdclaude_upsample_emission(
                                 light.radiance *
                                     hdclaude_light_shaping(light, -direction, normal),

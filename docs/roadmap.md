@@ -413,6 +413,7 @@ reversed.
 | 2026-12-08 | An OpenEXR file under an extension no image plugin claims is read by its content | A RenderMan `.tex` is OpenEXR under RenderMan's extension, and Hio chooses a reader by extension, so Stirling's Offline variant rendered all 26 of its textures as the placeholder. The file's own magic number is what OpenImageIO trusts too; OpenEXRCore ships with every OpenUSD and Houdini hdClaude builds against. A `.tex` in RenderMan's older native format is still reported. Where the file's `colorInteropID` disagrees with the colour space its material reads it in, that is reported and the material wins. |
 | 2026-12-10 | A dome is hidden from the camera by Hydra's `domeLightCameraVisibility` render setting, and only from camera rays; `render_claude` passes usdrecord's `--enableDomeLightVisibility` unless `HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY` turns it off | The key is OpenUSD's own, which Storm and hdEmbree read and usdview and usdrecord set, so no `hdclaude:` name is needed. Only the first ray of a path is affected, so the dome still lights the scene and shows in reflections and through glass. usdrecord sends the setting off unless given the flag, so honouring it without the flag would have hidden every dome the scripts and gallery render. The image stays opaque, because the film's alpha is its sample count |
 | 2026-11-12 | Curves with normals are ribbons, built as a triangle strip in either curve mode | UsdGeomBasisCurves images curves with widths and normals "as ribbons oriented in the direction of the interpolated normal vectors", their widths the ribbon's width; hdClaude drew every curve as a tube, so the Moana island's palm fronds, pandanus leaves and beach grass shaded as clouds of cylinders. A ribbon is flat, so a span of one is exactly a quad across the curve along cross(N, T), facing N: the strip Storm draws, two triangles a span against a swept tube's twelve, built as a mesh so it is intersected, two-sided and shaded with N as every mesh is. Normals carry their own interpolation -- vertex through the basis, varying linearly per segment with the segment-plus-one count the schema warns about, uniform, constant -- and a count matching none is refused by name. A point whose normal is zero or along the curve is given no width and counted in the prim's warning, rather than an orientation the asset did not author |
+| 2026-12-24 | A path carries radiance over the square of the index it is in, and the closures stay as they were | Scaling each refraction, as pbrt does, would make a BTDF return more than it receives, which MaterialX forbids and the closure tests check, and would feed the factor to Russian roulette as noise on ordinary glass. Carried this way it cancels exactly across anything entered and left, and appears only for a camera or an emitter in a medium |
 
 ## Open questions
 
@@ -736,22 +737,12 @@ Tracked here rather than decided prematurely.
     every one of them. So the fix depends on where a coefficient came from, which
     the generated code no longer knows. Every gallery stage is in metres, so
     nothing rendered so far is affected.
-12. **Raised 2026-10-28: the BTDF carries no `eta^2`.** A refraction's
-    `f / pdf` is `(1 - F) G2 / G1`. Radiance is not scaled by `(eta_V / eta_L)^2`
-    across the interface, as pbrt's radiance mode scales it. This is the
-    convention MaterialX's requirements point to: its specification asks every
-    BSDF to conserve energy and be reciprocal, and a radiance-scaled BTDF
-    returns `eta^2 (1 - F)` from inside glass. The scale cancels for any path
-    that enters and leaves a medium, so no gallery scene shows it. It does not
-    cancel for a camera or a light *inside* a dielectric: an emitter sealed in
-    glass or water would come out `eta^2` too bright. Recorded so the choice is
-    made once, deliberately, if such a scene arrives.
-    **Such a scene arrived 2026-12-23:** `gallery/underwater.usda` has a camera
-    and an emitter in the water. With the water made clear and everything
-    around it glowing at 1, its camera reads 0.997 through the surface, where
-    radiance scaling at an index of 1.33 would give about 1.77. The balance
-    between the sky and a lamp under water is therefore off by that factor,
-    which exposure cannot correct. The choice is still open.
+12. **Closed 2026-12-24: light in a medium is scaled by `n^2`.** Raised
+    2026-10-28 because the BTDF carries no `eta^2`, and made to matter by
+    `gallery/underwater.usda`, which has a camera and an emitter in the water.
+    The closures still conserve energy, as MaterialX asks. The path carries
+    radiance over `n^2` instead, and the index is applied at the camera and at
+    emission (docs/camera-medium.md, "Brightness under water").
 13. **Raised 2026-10-28: a transmissive `generalized_schlick_bsdf` is behind
     the dielectric.** It now decides its side from the geometric normal, takes
     total internal reflection into its Fresnel, and splits lobes only in RT

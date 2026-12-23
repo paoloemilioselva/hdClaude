@@ -1440,6 +1440,8 @@ class PathTracer {
         /// or zero in vacuum. Written when a transmission event crosses into a
         /// surface whose closure published one.
         VulkanBuffer medium;
+        /// The refractive index of the medium each path is in, one in vacuum.
+        VulkanBuffer mediumIndex;
         /// Whether each path has already been collapsed onto its hero
         /// wavelength by a dispersive surface, so the collapse compensates
         /// exactly once.

@@ -518,6 +518,7 @@ std::vector<BindingDescription> KernelBindings()
     // (TextureImage::topDown). Read only by code that samples that array.
     bindings.push_back(storage(41, "hdclaude_texture_flags"));
     bindings.push_back(storage(42, "cameraMedium"));
+    bindings.push_back(storage(43, "pathIndex"));
 
     return bindings;
 }
@@ -2934,6 +2935,9 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         VulkanBuffer scatterPdf = MakeStorage(_allocator, paths * 4, "path.scatterPdf");
         // The interior medium a path is inside, as an absorption coefficient.
         VulkanBuffer medium = MakeStorage(_allocator, paths * 32, "path.medium");
+        // The refractive index of that medium.
+        VulkanBuffer mediumIndex =
+            MakeStorage(_allocator, paths * 4, "path.mediumIndex");
         // Whether a dispersive surface has already collapsed the path's packet onto
         // its hero wavelength.
         VulkanBuffer heroOnly = MakeStorage(_allocator, paths * 4, "path.heroOnly");
@@ -2959,8 +2963,9 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         VulkanBuffer fogMajorants =
             MakeStorage(_allocator, kMaxFogVolumes * 4, "fog.majorants");
         // The camera's medium: two vec4s of interior, the hit, its position
-        // and direction, and the material, padded to 96 bytes. Per slot because
-        // every call writes it before its first camera ray.
+        // and direction, then the material and the interior's index, padded to
+        // 96 bytes. Per slot because every call writes it before its first
+        // camera ray.
         VulkanBuffer cameraMedium =
             MakeStorage(_allocator, 96, "camera.medium");
         // Eight uints: activeCount, nextActiveCount, shadowCount, a pad, the two
@@ -3038,6 +3043,7 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         slot.rng = std::move(rng);
         slot.scatterPdf = std::move(scatterPdf);
         slot.medium = std::move(medium);
+        slot.mediumIndex = std::move(mediumIndex);
         slot.heroOnly = std::move(heroOnly);
         slot.lastInstance = std::move(lastInstance);
         slot.hits = std::move(hits);
@@ -3144,6 +3150,7 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 37, _fogVolumes);
     pipeline.WriteBuffer(set, 38, slot.fogMajorants);
     pipeline.WriteBuffer(set, 42, slot.cameraMedium);
+    pipeline.WriteBuffer(set, 43, slot.mediumIndex);
     pipeline.WriteBuffer(set, 39, _emitterSpectra);
     pipeline.WriteBuffer(set, 40, _denoiseGuides);
 }
@@ -4239,7 +4246,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             for (VulkanBuffer* buffer :
                  {&slot.origin, &slot.direction, &slot.throughput, &slot.radiance,
                   &slot.wavelengths, &slot.pixel, &slot.rng, &slot.scatterPdf, &slot.medium,
-                  &slot.heroOnly, &slot.hits, &slot.activeQueue, &slot.nextActiveQueue,
+                  &slot.mediumIndex, &slot.heroOnly, &slot.hits,
+                  &slot.activeQueue, &slot.nextActiveQueue,
                   &slot.shadowRays, &slot.materialQueue}) {
                 if (buffer->Valid()) {
                     vkCmdFillBuffer(command, buffer->Handle(), 0, VK_WHOLE_SIZE,

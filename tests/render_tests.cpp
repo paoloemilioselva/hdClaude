@@ -274,6 +274,24 @@ CompiledMaterial MakeDiffuseMaterial(mx::DocumentPtr libraries,
     return CompileMaterial(doc, compiler, shadeKernel, name);
 }
 
+/// A surface that emits `radiance` and reflects nothing.
+CompiledMaterial MakeEmitter(mx::DocumentPtr libraries,
+                             const GlslCompiler& compiler,
+                             const std::string& shadeKernel, float radiance,
+                             const std::string& name)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+    mx::NodePtr edf = AddNode(doc, "uniform_edf", "e", "EDF");
+    SetValue(edf, "color", mx::Color3(radiance, radiance, radiance));
+    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+    Connect(surface, "edf", edf);
+    SetValue(surface, "opacity", 1.0f);
+    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+    Connect(material, "surfaceshader", surface);
+    return CompileMaterial(doc, compiler, shadeKernel, name);
+}
+
 /// A transmissive dielectric with an absorbing interior, for Beer-Lambert.
 ///
 /// `layer(top: dielectric_bsdf, base: anisotropic_vdf)` is how MaterialX says
@@ -2679,7 +2697,11 @@ int main()
             const float emitted = 2.0f;
             const double reflectance =
                 ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
-            const double expected = (1.0 - reflectance) * emitted;
+            // The quad has nothing behind it but the light, so the light is on
+            // the glass's side of it: in the glass, whose n^2 its radiance is
+            // taken up over (pathIndex in path_state.glsl).
+            const double expected =
+                (1.0 - reflectance) * emitted / (double(ior) * ior);
 
             const struct { float roughness; const char* name; } lobes[] = {
                 {0.0f, "delta"},
@@ -7042,6 +7064,130 @@ int main()
                             "form 0.25)\n", ratio);
                 CHECK(clear > 0.5);
                 CHECK_NEAR(ratio, 0.25, 0.02);
+
+                // --- Radiance across the interface ---------------------------
+                //
+                // Radiance over n^2 is what refraction keeps, so the furnace
+                // of 1 outside is n^2 inside: the closed form for a clear body
+                // in equilibrium with it, whatever its walls reflect.
+                const double n2 = 1.33 * 1.33;
+                std::printf("  furnace seen from in the water: %.4f (closed "
+                            "form %.4f)\n", clear, n2);
+                CHECK_NEAR(clear, n2, 0.02 * n2);
+
+                RenderSettings dark = furnace;
+                dark.samplesPerPixel = 256;
+                for (int i = 0; i < 3; ++i) {
+                    dark.environmentColor[i] = 0.0f;
+                }
+                // The unit quad turned to face -X, half size, at x = 1.
+                Transform3x4 facing;
+                facing.m[0] = 0.0f;  facing.m[2] = -0.5f;  facing.m[3] = 1.0f;
+                facing.m[5] = 0.5f;
+                facing.m[8] = 0.5f;  facing.m[10] = 0.0f;
+                const float away[3] = {-4.0f, 0.0f, 0.0f};
+                const RenderCamera outside = LookAlong(away, alongX, 0.02f);
+
+                const auto renderWith = [&](const CompiledMaterial* body,
+                                            const CompiledMaterial* card,
+                                            const Light* lamp,
+                                            const RenderCamera& camera,
+                                            const RenderSettings& with,
+                                            const char* name) {
+                    Scene scene;
+                    std::vector<CompiledMaterial> used;
+                    const auto place = [&](const MeshPrototype& mesh,
+                                           const Transform3x4& at,
+                                           const CompiledMaterial& material) {
+                        const auto id = static_cast<std::uint32_t>(used.size());
+                        scene.prototypes.push_back(mesh);
+                        scene.instances.push_back({id, at, id, true});
+                        used.push_back(material);
+                    };
+                    if (body) place(box, cube, *body);
+                    if (card) place(MakeQuad(), facing, *card);
+                    if (lamp) scene.lights.push_back(*lamp);
+                    tracer.SetScene(scene, used);
+                    const double value = Luminance(Window(
+                        tracer.Render(kWidth, kHeight, camera, with), 0.5f, 0.5f, 8));
+                    std::printf("  %s: %.4f\n", name, value);
+                    return value;
+                };
+
+                // An emitter in the water. Seen from in it, its own radiance;
+                // seen from the air, that over n^2 and through one interface.
+                const CompiledMaterial glow = MakeEmitter(
+                    libraries, compiler, tracer.ShadeKernelSource(), 1.0f,
+                    "camera medium emitter");
+                CHECK(!glow.spirv.empty());
+                const double inAir = renderWith(nullptr, &glow, nullptr, straight,
+                                                dark, "emitter in air");
+                const double fromWater = renderWith(&water, &glow, nullptr, straight,
+                                                    dark, "emitter and eye in water");
+                const double fromAir = renderWith(&water, &glow, nullptr, outside,
+                                                  dark, "emitter in water, eye in air");
+                const double f0 = (0.33 / 2.33) * (0.33 / 2.33);
+                CHECK(inAir > 0.5);
+                CHECK_NEAR(fromWater / inAir, 1.0, 0.01);
+                CHECK_NEAR(fromAir / inAir, (1.0 - f0) / n2, 0.01);
+
+                // A lamp in the water lighting a card in it, seen from in it:
+                // one medium throughout, so its index changes nothing. Dense
+                // enough that nothing returns from the walls, which do differ.
+                const CompiledMaterial white = MakeDiffuseMaterial(
+                    libraries, compiler, tracer.ShadeKernelSource(),
+                    mx::Color3(0.8f, 0.8f, 0.8f), "camera medium card");
+                const CompiledMaterial dense = MakeScatteringMedium(
+                    libraries, compiler, tracer.ShadeKernelSource(),
+                    mx::Vector3(2.0f, 2.0f, 2.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                    0.0f, "camera medium dense water", 1.33f);
+                const CompiledMaterial denseMatched = MakeScatteringMedium(
+                    libraries, compiler, tracer.ShadeKernelSource(),
+                    mx::Vector3(2.0f, 2.0f, 2.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                    0.0f, "camera medium dense air", 1.0001f);
+                Light lamp;
+                lamp.type = static_cast<std::uint32_t>(LightType::Rect);
+                lamp.position[0] = -1.0f;
+                lamp.direction[0] = 1.0f;
+                lamp.direction[1] = lamp.direction[2] = 0.0f;
+                lamp.uAxis[0] = 0.0f;
+                lamp.uAxis[1] = 0.5f;
+                lamp.vAxis[1] = 0.0f;
+                lamp.vAxis[2] = 0.5f;
+                lamp.area = 1.0f;
+                for (float& channel : lamp.radiance) {
+                    channel = 1000.0f;
+                }
+                const double lit = renderWith(&dense, &white, &lamp, straight, dark,
+                                              "lamp, card and eye in water");
+                const double matched = renderWith(&denseMatched, &white, &lamp,
+                                                  straight, dark,
+                                                  "the same at index one");
+                CHECK(matched > 0.0);
+                CHECK_NEAR(lit / matched, 1.0, 0.03);
+
+                // A lamp behind a rough interface, which a shadow ray and a
+                // scattered ray both reach. With its geometry hidden only the
+                // shadow ray does, and must carry the same light alone.
+                const CompiledMaterial frosted = MakeScatteringMedium(
+                    libraries, compiler, tracer.ShadeKernelSource(),
+                    mx::Vector3(0.0f, 0.0f, 0.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                    0.0f, "camera medium rough water", 1.33f, 0.2f);
+                lamp.position[0] = 1.0f;
+                lamp.direction[0] = -1.0f;
+                for (float& channel : lamp.radiance) {
+                    channel = 1.0f;
+                }
+                RenderSettings hidden = dark;
+                dark.samplesPerPixel = hidden.samplesPerPixel = 1024;
+                hidden.lightGeometry = false;
+                const double both = renderWith(&frosted, nullptr, &lamp, outside,
+                                               dark, "lamp in rough water, both ways");
+                const double shadowOnly =
+                    renderWith(&frosted, nullptr, &lamp, outside, hidden,
+                               "lamp in rough water, shadow rays only");
+                CHECK(both > 0.0);
+                CHECK_NEAR(shadowOnly / both, 1.0, 0.03);
             }
         }
 

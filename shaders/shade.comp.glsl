@@ -177,6 +177,7 @@ void shade_camera_medium()
             cameraMedium.interior[1] = vec4(hdclaude_bsdf.mediumAlbedo,
                                             HDCLAUDE_INSIDE +
                                                 hdclaude_bsdf.mediumKind);
+            cameraMedium.index = hdclaude_bsdf.mediumIndex;
             return;
         }
     }
@@ -392,8 +393,10 @@ void main()
     ClosureData emissionData = ClosureData(CLOSURE_TYPE_EMISSION, vec3(0.0), V,
                                            point.shadingNormal, point.position, 1.0);
     hdclaude_material_shade(emissionData);
+    // Emitted into the medium the path arrived through.
     pathRadiance.values[path] +=
-        throughput * hdclaude_upsample_emission(hdclaude_emission, lambda);
+        throughput * hdclaude_emitted_in(pathIndex.values[path]) *
+        hdclaude_upsample_emission(hdclaude_emission, lambda);
 
     // --- Next-event estimation ----------------------------------------------
     //
@@ -648,8 +651,27 @@ void main()
                     }
                 }
 
+                // A light with a place in the scene shines in the medium the
+                // shadow ray crosses, found as the interior above is, and a
+                // path takes its radiance up over n^2 -- as the environment
+                // kernel does when a scattered ray meets the same light. A
+                // dome, a distant light and the sun are outside every medium.
+                float emitted = 1.0;
+                if (emitter < frame.lightCount &&
+                    lights.values[emitter].type != HDCLAUDE_LIGHT_DISTANT)
+                {
+                    float index = pathIndex.values[path];
+                    if (!lightInFront && shadeParams.thinWalled == 0u)
+                    {
+                        index = dot(point.geometricNormal, V) > 0.0
+                                    ? hdclaude_bsdf.mediumIndex
+                                    : 1.0;
+                    }
+                    emitted = hdclaude_emitted_in(index);
+                }
+
                 vec4 contribution =
-                    throughput *
+                    throughput * emitted *
                     lightResponse *
                     hdclaude_upsample_emission(lightSample.radiance, lambda,
                                                lightSample.colorTemperature,
@@ -723,6 +745,7 @@ void main()
     vec3 mediumAlbedo = hdclaude_bsdf.mediumAlbedo;
     float mediumAnisotropy = hdclaude_bsdf.mediumAnisotropy;
     float mediumKind = hdclaude_bsdf.mediumKind;
+    float mediumIndex = hdclaude_bsdf.mediumIndex;
 
     if (!(dot(L, L) > 0.5))
     {
@@ -805,6 +828,7 @@ void main()
         pathMedium.values[2u * path + 1u] =
             goingIn ? vec4(mediumAlbedo, HDCLAUDE_INSIDE + mediumKind)
                     : vec4(0.0);
+        pathIndex.values[path] = goingIn ? mediumIndex : 1.0;
     }
 
     // What the environment kernel weighs against, if this ray misses. A delta

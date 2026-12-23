@@ -109,6 +109,10 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
     float etaInv = etaT / etaI;
 
     bool transmissive = scatter_mode != 0;
+    if (transmissive)
+    {
+        hdclaude_publish_index(bsdf, ior);
+    }
     // Only RT chooses between lobes. Asked for one lobe, the closure has no
     // alternative to weigh; see mx_dielectric_bsdf.
     bool choosesLobe = scatter_mode == 2;

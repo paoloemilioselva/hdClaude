@@ -291,6 +291,10 @@ void hdclaude_dielectric_bsdf(ClosureData closureData, float weight, vec3 tint, 
     // Only RT chooses; only T is a base.
     bool choosesLobe = scatter_mode == 2;
     bool layerBase = scatter_mode == 1;
+    if (transmissive && !thinSheet)
+    {
+        hdclaude_publish_index(bsdf, ior);
+    }
     // A lobe is a delta whenever *either* alpha is degenerate, not only when
     // their average is.
     //

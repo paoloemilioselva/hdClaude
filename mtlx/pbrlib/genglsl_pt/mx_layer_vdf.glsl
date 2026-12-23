@@ -29,5 +29,7 @@ void mx_layer_vdf(ClosureData closureData, BSDF top, BSDF base, out BSDF result)
     // The interior the top layer encloses. `layer_vdf` is the only place a
     // surface and a volume are joined, so it is the only place this is read off
     // a base rather than selected between two lobes.
+    // Its index is still the surface's to say: a VDF has none.
     hdclaude_carry_medium(result, base);
+    result.mediumIndex = top.mediumIndex;
 }

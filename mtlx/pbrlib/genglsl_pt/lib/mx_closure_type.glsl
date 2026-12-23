@@ -189,6 +189,18 @@ void hdclaude_publish_subsurface(inout BSDF bsdf, vec3 extinction,
     bsdf.mediumKind = HDCLAUDE_MEDIUM_REFLECTANCE;
 }
 
+/// Record the refractive index of what lies behind a refracting interface.
+///
+/// Published by the lobe that refracts, whichever way it is crossed, and
+/// carried with the interior by the combinators' selection: the integrator
+/// needs the index of the medium a path is in (pathIndex in path_state.glsl).
+/// Every other lobe leaves it at one, a lobe that carries light across without
+/// bending it -- subsurface, a diffuse transmission -- among them.
+void hdclaude_publish_index(inout BSDF bsdf, float ior)
+{
+    bsdf.mediumIndex = ior > 0.0 ? ior : 1.0;
+}
+
 /// Copy an interior medium from the lobe a combinator selected.
 void hdclaude_carry_medium(inout BSDF result, BSDF selected)
 {
@@ -196,6 +208,7 @@ void hdclaude_carry_medium(inout BSDF result, BSDF selected)
     result.mediumAlbedo = selected.mediumAlbedo;
     result.mediumAnisotropy = selected.mediumAnisotropy;
     result.mediumKind = selected.mediumKind;
+    result.mediumIndex = selected.mediumIndex;
 }
 
 /// No interior. Written by the evaluation types, where nothing has been
@@ -209,6 +222,7 @@ void hdclaude_clear_medium(inout BSDF result)
     result.mediumAlbedo = vec3(0.0);
     result.mediumAnisotropy = 0.0;
     result.mediumKind = HDCLAUDE_MEDIUM_NONE;
+    result.mediumIndex = 1.0;
 }
 
 // Which interior a *shadow ray* crosses, under evaluation.
@@ -331,6 +345,7 @@ float hdclaude_dispersed_ior(float ior, float abbe, float lambda)
 //       vec3  mediumAlbedo;      // its albedo, read per mediumKind
 //       float mediumAnisotropy;  // interior Henyey-Greenstein g
 //       float mediumKind;        // none, single-scattering albedo, reflectance
+//       float mediumIndex;       // refractive index behind the selected lobe
 //   };
 //
 // The struct definition and its default-value expression come from the same

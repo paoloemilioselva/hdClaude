@@ -86,7 +86,12 @@ void main()
     // decorrelated from the lens and light sequences rather than sharing their
     // stratification.
     pathWavelengths.values[index] = hdclaude_sample_hero(hdclaude_random(rng));
-    pathThroughput.values[index] = vec4(1.0);
+    // The camera reads radiance in the medium it is in, and a path carries
+    // L / n^2 (pathIndex in path_state.glsl). A facing-ratio frame shows
+    // colours, not light, so it has nothing to scale.
+    float cameraIndex = frame.facingRatio != 0u ? 1.0 : cameraMedium.index;
+    pathThroughput.values[index] = vec4(cameraIndex * cameraIndex);
+    pathIndex.values[index] = cameraIndex;
     pathRadiance.values[index] = vec4(0.0);
     pathPixel.values[index] = index;
     pathRng.values[index] = rng;

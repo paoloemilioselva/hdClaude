@@ -43,8 +43,8 @@ def Xform "World"
     }
 
     def Camera "below" (
-        doc = """A diver looking up at the spheres: f/4 at 1/100 s, ISO 100, one and a
-    quarter stops more than `above`."""
+        doc = """A diver looking up at the spheres: f/4 at 1/180 s, ISO 100, four
+    tenths of a stop more than `above`."""
     )
     {
         float2 clippingRange = (0.05, 2000)
@@ -52,7 +52,7 @@ def Xform "World"
         float horizontalAperture = 36
         float verticalAperture = 20.25
         float exposure:fStop = 4
-        float exposure:time = 0.01
+        float exposure:time = 0.0055556
         float exposure:iso = 100
         double3 xformOp:translate = (0, -2.5, 3.6)
         float xformOp:rotateX = 20

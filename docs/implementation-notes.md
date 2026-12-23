@@ -9578,3 +9578,36 @@ when it is missing, and leaves the installed file alone.
 **A mesh with `subdivisionScheme = "none"` was reported as refined past the face
 budget.** It is never refined, so the warning was false, and it is no longer
 given.
+
+## 2026-12-24 -- Brightness across a refracting surface
+
+Measured on `gallery/underwater.usda` with clear water and everything around it
+glowing at 1: the camera in the water read 0.997, where the physics says 1.77.
+Refraction squeezes light into a narrower cone, so radiance grows by `n^2` on
+entering, and nothing applied that. It cancels for a path that enters and leaves,
+so it had never shown.
+
+The obvious fix, a factor in each refraction, was not taken. It breaks the energy
+conservation the closure tests assert, and Russian roulette would see the
+throughput of ordinary glass jump up and down. A path carries radiance over `n^2`
+instead, which refraction leaves alone:
+
+- `pathIndex` (binding 43) holds the index of the medium each path is in. The
+  closure that refracts publishes it (`mediumIndex` in the BSDF struct), and
+  `shade` records it when the path crosses.
+- `raygen` multiplies by the camera medium's `n^2`.
+- Emission taken up in a medium is divided by that medium's `n^2`: surfaces,
+  analytic lights, splats, and next-event estimation, by the index on the light's
+  side. The sky and distant lights are outside every medium.
+
+Six gallery scenes at 128 or 256 samples came out the same as before: four
+identical to the bit, and the glass ball and the OpenPBR playground within an rms
+of 7e-5.
+
+The test of a light behind an open quad of glass now expects `1 / n^2`: nothing
+closes that quad, so its light is in the glass.
+
+One of the new tests was wrong before the code was. `Light::uAxis` and `vAxis`
+default to unit X and Y, and setting only the components a rotated lamp needs
+left a skewed rectangle whose size did not match its `area`. Set all three
+components of each.

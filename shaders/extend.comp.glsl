@@ -400,6 +400,7 @@ void extend_camera_medium()
     cameraMedium.interior[0] = vec4(0.0);
     cameraMedium.interior[1] = vec4(0.0);
     cameraMedium.material = ~0u;
+    cameraMedium.index = 1.0;
     for (uint m = 0u; m < frame.materialCount; ++m)
     {
         dispatchArgs.values[HDCLAUDE_DISPATCH_MATERIAL + m] = uvec4(0u, 1u, 1u, 0u);
@@ -910,8 +911,8 @@ void main()
                 // already writes the film directly for the same reason -- one
                 // invocation owns this path, so no atomic is involved.
                 pathRadiance.values[path] +=
-                    throughput * hdclaude_film_emission(max(emitted, vec3(0.0)),
-                                                        lambda);
+                    throughput * hdclaude_emitted_in(pathIndex.values[path]) *
+                    hdclaude_film_emission(max(emitted, vec3(0.0)), lambda);
                 throughput = vec4(0.0);
                 hitGeometry = false;
                 light = -1;

@@ -199,6 +199,29 @@ layout(set = 0, binding = 21, scalar) buffer PathScatterPdf { float values[]; } 
 #define HDCLAUDE_INSIDE 1.0
 layout(set = 0, binding = 25, scalar) buffer PathMedium { vec4 values[]; } pathMedium;
 
+// The refractive index of the medium each path is in: one in vacuum.
+//
+// Radiance changes where it refracts, by the square of the relative index,
+// because the same light fills a narrower cone in the denser medium. What does
+// not change is L / n^2, and that is what a path carries: a BSDF here conserves
+// energy, with no n^2 in it, and a path through glass needs none, since what it
+// gains going in it loses coming out (docs/camera-medium.md 4).
+//
+// It is needed at the two ends of a path. A radiance emitted inside a medium is
+// divided by that medium's n^2 as the path takes it up
+// (hdclaude_emitted_in), and raygen multiplies by the square of the camera's
+// own. A sky, a distant light and the stand-in sun are outside every medium,
+// so they are taken up as they are.
+//
+// Written with `pathMedium`, by the same crossings.
+layout(set = 0, binding = 43, scalar) buffer PathIndex { float values[]; } pathIndex;
+
+/// What a path carries, per unit of radiance emitted in a medium of `index`.
+float hdclaude_emitted_in(float index)
+{
+    return 1.0 / (index * index);
+}
+
 // The medium the camera is in, which every camera ray starts in.
 //
 // Found once per call, before the first camera ray, in two steps
@@ -214,13 +237,14 @@ layout(set = 0, binding = 25, scalar) buffer PathMedium { vec4 values[]; } pathM
 //   position                  the hit position in world space
 //   direction                 the probe ray's direction
 //   material                  the enclosing material, or ~0u for none
+//   index                     the interior's refractive index; one in vacuum
 layout(set = 0, binding = 42, scalar) buffer CameraMedium {
     vec4 interior[2];
     ivec4 record;
     vec4 position;
     vec4 direction;
     uint material;
-    uint pad0;
+    float index;
     uint pad1;
     uint pad2;
 } cameraMedium;

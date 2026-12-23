@@ -171,15 +171,34 @@ The depths are metres, so a stage in other units has to scale them. The
 scattering anisotropy, 0.92, is a stand-in for the forward peak of sea water and
 is not from the paper.
 
-The underwater camera is exposed one and a quarter stops above the one in the
-air, for the light the water absorbs and for the missing `eta^2` described
-below (0.82 of a stop).
+The underwater camera is exposed four tenths of a stop above the one in the
+air, for the light the water absorbs. The water loses more than that, and the
+index of refraction gives 0.82 of a stop back ("Brightness under
+water", below).
 
 The sky is overcast on purpose. There is no light sampling inside a medium, so
 a path under water finds the sky only by scattering or refracting into it. That
 works for a sky that is bright everywhere. In a clear one, a few texels of sun
 hold most of the light (77% of it in the brightest 0.01% of one map measured),
 and at 4,096 samples the water was still blotchy and still getting brighter.
+
+### Brightness under water
+
+Radiance grows by the square of the index of refraction when light enters a
+denser medium, because the same light is squeezed into a narrower cone. So a
+camera in water (`n` 1.33) sees the sky 1.77 times brighter than one in the air,
+less what the water absorbs and reflects. A lamp in the water, seen from in the
+water, reads the radiance it was authored with; seen from the air it reads 1/1.77
+of it, less the reflection.
+
+The camera reads the radiance of the medium it is in. A housed camera has air
+behind its port and would see 1/1.77 of that everywhere, which is one exposure
+for the whole picture and not a balance between things in it.
+
+A path carries radiance divided by `n^2`, which refraction does not change, and
+the kernels multiply it in at the camera and divide it out where light is emitted
+in a medium. Nothing that is entered and left again is affected, so glass in the
+air renders as it did.
 
 ## 4. Limits
 
@@ -193,11 +212,13 @@ and at 4,096 samples the water was still blotchy and still getting brighter.
   left into vacuum, not back into the water (the scope `shade.comp.glsl`
   states: "nesting media is a scope this does not claim"). The camera's own
   medium is the innermost enclosing one.
-- **No `eta^2` across the interface.** Radiance is not scaled by the square of
-  the relative index when it refracts (docs/roadmap.md, item 12, raised 2026-10-28). For
-  a camera under water this is the case that does not cancel: light from the
-  sky arrives at the lens about 1.77 times dimmer than a radiance-scaled
-  renderer would report. Compensate with exposure if it matters.
+- **An emitter in water, seen past something made of glass in the same water,
+  is `n^2` too bright** (1.77 times). It follows from having no nesting: a path
+  that leaves the glass is recorded as being in vacuum.
+- **An open pane counts what is behind it as inside it.** A transmissive
+  surface that is not closed and not thin-walled is entered and never left, so
+  a lamp behind it, but not the sky, is dimmed by its `n^2`. Close the mesh or
+  make it thin-walled.
 - **Probe budget.** 64 crossings per direction and 8 candidate materials. A
   dense field of instances between the camera and the water boundary (a kelp
   forest of thousands of instances in one probe direction) can use up the
@@ -222,3 +243,12 @@ medium". The eye is at the centre of a cube of water in a white furnace:
 - **The lid alone:** encloses nothing, so the ray leaves (0.72).
 - **An absorbing box with σ = ln 4 / 2, looking straight out two units:**
   reads a quarter of the clear box (0.2435 against 0.25).
+- **The clear box, open to a furnace of 1 outside:** reads 1.791 against the
+  closed form 1.769, which is `n^2`.
+- **An emitter:** reads its own radiance with the eye in the air and with both
+  in the water; an emitter in the water seen from the air reads 0.554, which is
+  `(1 - F) / n^2`.
+- **A lamp lighting a card, all in dense water:** the same at an index of 1.33
+  as at one, since neither end crosses the surface.
+- **A lamp behind rough water:** the same whether shadow rays find it alone or
+  share it with scattered rays, so both scale by the same index.
