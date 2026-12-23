@@ -781,10 +781,11 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         entry.transforms);
     const int subdivisionLevel = choice.level;
 
-    if (choice.budgetClamped) {
+    if (choice.budgetClamped && HdClaudeWantsSubdivision(topology)) {
         // The one clamp worth a warning: it is the machine refusing, it names
         // a mesh, and it is actionable -- raise the budget, or accept that
-        // this mesh is as fine as it is going to get.
+        // this mesh is as fine as it is going to get. Not for a mesh whose
+        // scheme is `none`: it is never refined, so nothing held it back.
         TF_WARN(
             "hdClaude: mesh <%s> asked to be refined to level %d and was held "
             "at %d by the face budget of %zu; its control cage has %zu faces",
