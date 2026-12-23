@@ -133,6 +133,9 @@ void main()
     vec3 V = -rayDirection;
     uint rng = pathRng.values[path];
 
+#ifdef HDCLAUDE_READS_SPACES
+    hdclaude_set_spaces(hdclaude_instance(int(record.x)));
+#endif
     // Hand the geometry to the generated material. The setter assigns only the
     // members this material actually reads.
     hdclaude_set_surface_hit(point.position, point.shadingNormal, point.tangent,

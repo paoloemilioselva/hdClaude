@@ -709,6 +709,25 @@ InstanceGeometry hdclaude_instance(int index)
     return geometry;
 }
 
+#ifdef HDCLAUDE_READS_SPACES
+/// The four matrices a MaterialX space transform in the material code reads
+/// (SpaceMatrices, pathtracer_generator.cpp), for the placement a hit is on and
+/// the frame's camera. Called before every hdclaude_set_surface_hit that has a
+/// placement; a displacement has neither, and keeps the identities the
+/// material declares.
+///
+/// A mat3x4 here multiplies a row vector (hdclaude_linear); the transpose,
+/// widened, is the mat4 a column vector is multiplied by, which is what the
+/// stock MaterialX nodes write.
+void hdclaude_set_spaces(InstanceGeometry geometry)
+{
+    hdclaude_object_to_world = mat4(transpose(geometry.objectToWorld));
+    hdclaude_world_to_object = mat4(transpose(geometry.worldToObject));
+    hdclaude_camera_to_world = frame.cameraToWorld;
+    hdclaude_world_to_camera = inverse(frame.cameraToWorld);
+}
+#endif
+
 /// Placement `index`'s material and the address of its prototype's
 /// per-primitive materials: all the material sort needs, without assembling
 /// the rest.

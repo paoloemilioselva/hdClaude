@@ -726,6 +726,79 @@ CompiledMaterial MakeNormalMaterial(mx::DocumentPtr libraries,
     return CompileMaterial(doc, compiler, shadeKernel, name);
 }
 
+/// What a space-probe material transforms, and how it reads the answer.
+struct SpaceProbe {
+    std::string transform;      // transformpoint, transformvector, transformnormal
+    std::string fromSpace;
+    std::string toSpace;
+    // The geometry node the transform reads -- `position` or `normal` -- in
+    // `sourceSpace`; empty for the constant `constant` instead.
+    std::string source;
+    std::string sourceSpace;
+    mx::Vector3 constant;
+    int component = 0;          // which component of the result is read
+    float threshold = 0.0f;
+    bool redAbove = true;       // red when the component is above the threshold
+};
+
+/// A material whose albedo says which side of a threshold one component of a
+/// MaterialX space transform lands on: red on the side `probe` expects, green
+/// on the other.
+///
+/// A switch rather than the value itself because an albedo cannot carry a
+/// negative coordinate, and because each probe is placed so that the identity
+/// -- what a transform comes out as when its matrix never arrives -- lands on
+/// the green side.
+CompiledMaterial MakeSpaceProbeMaterial(mx::DocumentPtr libraries,
+                                        const GlslCompiler& compiler,
+                                        const std::string& shadeKernel,
+                                        const SpaceProbe& probe,
+                                        const std::string& name)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+
+    mx::NodePtr transform = AddNode(doc, probe.transform, "t", "vector3");
+    SetValue(transform, "fromspace", probe.fromSpace);
+    SetValue(transform, "tospace", probe.toSpace);
+    if (probe.source.empty()) {
+        SetValue(transform, "in", probe.constant);
+    } else {
+        mx::NodePtr source = AddNode(doc, probe.source, "g", "vector3");
+        SetValue(source, "space", probe.sourceSpace);
+        Connect(transform, "in", source);
+    }
+
+    mx::NodePtr component = AddNode(doc, "extract", "e", "float");
+    Connect(component, "in", transform);
+    SetValue(component, "index", probe.component);
+
+    // ifgreater: value1 > value2 ? in1 : in2.
+    mx::NodePtr colour = AddNode(doc, "ifgreater", "c", "color3");
+    if (probe.redAbove) {
+        Connect(colour, "value1", component);
+        SetValue(colour, "value2", probe.threshold);
+    } else {
+        SetValue(colour, "value1", probe.threshold);
+        Connect(colour, "value2", component);
+    }
+    SetValue(colour, "in1", mx::Color3(0.8f, 0.1f, 0.1f));
+    SetValue(colour, "in2", mx::Color3(0.1f, 0.8f, 0.1f));
+
+    mx::NodePtr bsdf = AddNode(doc, "oren_nayar_diffuse_bsdf", "d", "BSDF");
+    SetValue(bsdf, "weight", 1.0f);
+    SetValue(bsdf, "roughness", 0.0f);
+    Connect(bsdf, "color", colour);
+
+    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+    Connect(surface, "bsdf", bsdf);
+    SetValue(surface, "opacity", 1.0f);
+    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+    Connect(material, "surfaceshader", surface);
+
+    return CompileMaterial(doc, compiler, shadeKernel, name);
+}
+
 /// A material whose albedo is a sampled image.
 ///
 /// The file name is never opened: the test publishes the decoded image straight
@@ -6660,6 +6733,123 @@ int main()
             const float bakedLuminance = Luminance(byHost);
             CHECK(std::abs(tiltedLuminance - bakedLuminance) <=
                   0.04f * std::max(tiltedLuminance, bakedLuminance));
+        }
+
+        // --- MaterialX space transforms use the placement and the camera ------
+        //
+        // `transformpoint`, `transformvector` and `transformnormal` between
+        // object and world read the hit's instance transform. A material cannot
+        // see that matrix any other way, so a transform that never receives it
+        // compiles, renders, and returns its input unchanged; on an instance
+        // placed with the identity -- every other test here -- that is even
+        // the right answer. Camera space, which MaterialX does not define, is
+        // USD's: right handed, looking down -Z, as `cameraToWorld` says.
+        //
+        // Each probe is placed so that the identity lands on the other side of
+        // its threshold from the true answer, and the albedo says which side:
+        // red right, green wrong. Read in a furnace, so the pixel is the albedo.
+        {
+            RenderSettings furnace;
+            furnace.lightGeometry = true;
+            furnace.samplesPerPixel = 16;
+            furnace.maxBounces = 2;
+            for (int i = 0; i < 3; ++i) {
+                furnace.environmentColor[i] = 1.0f;
+                furnace.sunRadiance[i] = 0.0f;
+            }
+
+            const float angle = 0.6f;   // radians about Y
+            Transform3x4 rotation;
+            rotation.m[0] = std::cos(angle);   rotation.m[2] = std::sin(angle);
+            rotation.m[8] = -std::sin(angle);  rotation.m[10] = std::cos(angle);
+
+            // LookDownZ(4), rolled a quarter turn about its view axis: camera
+            // x is world +Y and camera y world -X, so a direction differs
+            // between the two spaces as well as a point.
+            RenderCamera rolled = LookDownZ(4.0f);
+            rolled.cameraToWorld[0] = 0.0f;  rolled.cameraToWorld[1] = 1.0f;
+            rolled.cameraToWorld[4] = -1.0f; rolled.cameraToWorld[5] = 0.0f;
+
+            const Transform3x4 back = Transform(1.0f, 1.0f, 1.0f, 0.0f, 0.0f, -1.0f);
+            struct Case {
+                const char* name;
+                SpaceProbe probe;
+                Transform3x4 placement;
+                RenderCamera camera;
+            };
+            const Case cases[] = {
+                // A point on a quad moved back to z = -1: -1 in world, 0 in
+                // object space.
+                {"space-point-object-to-world",
+                 {"transformpoint", "object", "world", "position", "object",
+                  mx::Vector3(0.0f), 2, -0.5f, false},
+                 back, LookDownZ(4.0f)},
+                {"space-point-world-to-object",
+                 {"transformpoint", "world", "object", "position", "world",
+                  mx::Vector3(0.0f), 2, -0.5f, true},
+                 back, LookDownZ(4.0f)},
+                // A direction on a quad stretched twice in x: object x 1 is
+                // world x 2.
+                {"space-vector-object-to-world",
+                 {"transformvector", "object", "world", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 0, 1.5f, true},
+                 Transform(2.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f), LookDownZ(4.0f)},
+                // The quad's normal, +Z in object space, turned about Y: its
+                // world x is sin(0.6) = 0.56.
+                {"space-normal-object-to-world",
+                 {"transformnormal", "object", "world", "normal", "object",
+                  mx::Vector3(0.0f), 0, 0.3f, true},
+                 rotation, LookDownZ(4.0f)},
+                // The same quad seen from z = 4: five units ahead of the camera,
+                // so camera z is -5, from world space and from object space.
+                {"space-point-world-to-camera",
+                 {"transformpoint", "world", "camera", "position", "world",
+                  mx::Vector3(0.0f), 2, -4.5f, false},
+                 back, LookDownZ(4.0f)},
+                {"space-point-object-to-camera",
+                 {"transformpoint", "object", "camera", "position", "object",
+                  mx::Vector3(0.0f), 2, -4.5f, false},
+                 back, LookDownZ(4.0f)},
+                // And back: the point five units ahead of the camera is the
+                // quad's own origin.
+                {"space-point-camera-to-object",
+                 {"transformpoint", "camera", "object", "", "",
+                  mx::Vector3(0.0f, 0.0f, -5.0f), 2, -0.5f, true},
+                 back, LookDownZ(4.0f)},
+                // Directions under the rolled camera: world +X is camera -Y,
+                // and a camera +X normal is world +Y.
+                {"space-vector-world-to-camera",
+                 {"transformvector", "world", "camera", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 1, -0.5f, false},
+                 Transform3x4{}, rolled},
+                {"space-normal-camera-to-world",
+                 {"transformnormal", "camera", "world", "", "",
+                  mx::Vector3(1.0f, 0.0f, 0.0f), 1, 0.5f, true},
+                 Transform3x4{}, rolled},
+            };
+
+            for (const Case& entry : cases) {
+                const CompiledMaterial probe = MakeSpaceProbeMaterial(
+                    libraries, compiler, tracer.ShadeKernelSource(), entry.probe,
+                    entry.name);
+                CHECK(!probe.spirv.empty());
+                if (probe.spirv.empty()) {
+                    continue;
+                }
+
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.instances.push_back({0, entry.placement, 0, true});
+                tracer.SetScene(scene, {probe});
+                const std::vector<float> image =
+                    tracer.Render(kWidth, kHeight, entry.camera, furnace);
+                SavePpm(image, entry.name);
+
+                const Pixel centre = Window(image, 0.5f, 0.5f, 6);
+                std::printf("  %s: %.4f %.4f %.4f (red right, green wrong)\n",
+                            entry.name, centre.r, centre.g, centre.b);
+                CHECK(centre.r > centre.g * 4.0f);
+            }
         }
 
         // --- A cast shadow ---------------------------------------------------

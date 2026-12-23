@@ -6,8 +6,10 @@
 // ships that layout, a standalone OpenUSD 26.03 the earlier one.
 #if __has_include(<MaterialXGenHw/Nodes/HwImageNode.h>)
 #include <MaterialXGenHw/Nodes/HwImageNode.h>
+#include <MaterialXGenHw/Nodes/HwTransformNode.h>
 #else
 #include <MaterialXGenShader/Nodes/HwImageNode.h>
+#include <MaterialXGenShader/Nodes/HwTransformNode.h>
 #endif
 #include <MaterialXGenShader/DefaultColorManagementSystem.h>
 #include <MaterialXGenShader/ShaderGraph.h>
@@ -383,6 +385,123 @@ void PathTracerSurfaceNode::emitFunctionCall(const ShaderNode& node,
 }
 
 // ---------------------------------------------------------------------------
+// Space transforms
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// The four matrices every space transform is built from, declared in a
+/// material that reads any of them (HDCLAUDE_READS_SPACES) and set by the
+/// kernel for the placement and the camera of each hit: hdclaude_set_spaces in
+/// shaders/path_state.glsl.
+constexpr const char* kSpaceGlobals[] = {
+    "hdclaude_object_to_world",
+    "hdclaude_world_to_object",
+    "hdclaude_camera_to_world",
+    "hdclaude_world_to_camera",
+};
+
+/// What each matrix a transform node can name stands for, in those globals.
+///
+/// The first four are MaterialX's own: the stock nodes multiply by
+/// `u_worldMatrix` and its relatives, a rasteriser's per-draw uniforms. Left
+/// alone they are private uniforms with no value, which this generator emits
+/// as the identity, and every object-to-world transform returned its input.
+///
+/// The rest are the camera space MaterialX does not define: USD's, right
+/// handed and looking down -Z, which is the frame `cameraToWorld` describes.
+/// A normal is carried by the inverse transpose of the matrix that carries a
+/// point, which is the transpose of the one going the other way.
+const std::map<string, string>& SpaceMatrices()
+{
+    static const std::map<string, string> matrices = {
+        {HW::T_WORLD_MATRIX, "hdclaude_object_to_world"},
+        {HW::T_WORLD_INVERSE_MATRIX, "hdclaude_world_to_object"},
+        {HW::T_WORLD_TRANSPOSE_MATRIX, "transpose(hdclaude_object_to_world)"},
+        {HW::T_WORLD_INVERSE_TRANSPOSE_MATRIX, "transpose(hdclaude_world_to_object)"},
+        {"u_hdclaude_world_to_camera", "hdclaude_world_to_camera"},
+        {"u_hdclaude_camera_to_world", "hdclaude_camera_to_world"},
+        {"u_hdclaude_object_to_camera",
+         "(hdclaude_world_to_camera * hdclaude_object_to_world)"},
+        {"u_hdclaude_camera_to_object",
+         "(hdclaude_world_to_object * hdclaude_camera_to_world)"},
+        {"u_hdclaude_world_to_camera_normal", "transpose(hdclaude_camera_to_world)"},
+        {"u_hdclaude_camera_to_world_normal", "transpose(hdclaude_world_to_camera)"},
+        {"u_hdclaude_object_to_camera_normal",
+         "transpose(hdclaude_world_to_object * hdclaude_camera_to_world)"},
+        {"u_hdclaude_camera_to_object_normal",
+         "transpose(hdclaude_world_to_camera * hdclaude_object_to_world)"},
+    };
+    return matrices;
+}
+
+/// `model` and `object` are one space to MaterialX; spelled once here.
+string CanonicalSpace(const string& space)
+{
+    return space == "model" ? string("object") : space;
+}
+
+/// A MaterialX transform node with a camera space as well as object and world.
+///
+/// Only the matrix changes. The stock node already multiplies by whatever
+/// matrix it is given and normalises a normal, and with no matrix -- between a
+/// space and itself, or with a name nothing knows -- passes its input through,
+/// which UnknownTransformSpaces reports.
+template <class Base, bool kNormal>
+class PathTracerTransformNode : public Base {
+  public:
+    static ShaderNodeImplPtr create()
+    {
+        return std::make_shared<PathTracerTransformNode>();
+    }
+
+  protected:
+    const string& getMatrix(const string& fromSpace,
+                            const string& toSpace) const override
+    {
+        const string from = CanonicalSpace(fromSpace);
+        const string to = CanonicalSpace(toSpace);
+        if (from != "camera" && to != "camera") {
+            return Base::getMatrix(fromSpace, toSpace);
+        }
+        static const std::map<string, string> names = [] {
+            std::map<string, string> table;
+            for (const char* a : {"object", "world", "camera"}) {
+                for (const char* b : {"object", "world", "camera"}) {
+                    if (string(a) == b) {
+                        continue;
+                    }
+                    const string key = string(a) + ">" + b;
+                    table[key] = "u_hdclaude_" + string(a) + "_to_" + b;
+                }
+            }
+            return table;
+        }();
+        const auto found = names.find(from + ">" + to);
+        if (found == names.end()) {
+            return EMPTY_STRING;
+        }
+        static const std::map<string, string> normals = [] {
+            std::map<string, string> table;
+            for (const auto& [key, name] : names) {
+                table[key] = name + "_normal";
+            }
+            return table;
+        }();
+        return kNormal ? normals.at(found->first) : found->second;
+    }
+};
+
+using PathTracerTransformPointNode =
+    PathTracerTransformNode<HwTransformPointNode, false>;
+using PathTracerTransformVectorNode =
+    PathTracerTransformNode<HwTransformVectorNode, false>;
+using PathTracerTransformNormalNode =
+    PathTracerTransformNode<HwTransformNormalNode, true>;
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
 // PathTracerShaderGenerator
 // ---------------------------------------------------------------------------
 
@@ -417,6 +536,17 @@ PathTracerShaderGenerator::PathTracerShaderGenerator(TypeSystemPtr typeSystem)
         registerImplementation("IM_image_" + type + "_" + TARGET,
                                mx::HwImageNode::create);
     }
+
+    // The space transforms gain a camera space; see PathTracerTransformNode.
+    // Registered under the stock genglsl names, which are the ones the
+    // libraries declare and target inheritance resolves this target to, so
+    // these replace the implementations VkShaderGenerator registered there.
+    registerImplementation("IM_transformpoint_vector3_genglsl",
+                           PathTracerTransformPointNode::create);
+    registerImplementation("IM_transformvector_vector3_genglsl",
+                           PathTracerTransformVectorNode::create);
+    registerImplementation("IM_transformnormal_vector3_genglsl",
+                           PathTracerTransformNormalNode::create);
 
     // ClosureData is deliberately left byte-compatible with upstream. MaterialX
     // 1.39.3 constructs it inline with a fixed six-argument list and offers no
@@ -475,6 +605,7 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
 {
     _textureOrder.clear();
     _readsTime = false;
+    _readsSpaces = false;
 
     // The array is declared here, in the material itself, rather than in
     // path_state.glsl. The shade kernel is *appended* to the generated
@@ -662,6 +793,26 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
                 }
                 emitLine("#define " + variable + " " +
                              (isFrame ? "hdclaude_frame" : "hdclaude_time"),
+                         stage, false);
+                continue;
+            }
+
+            // A matrix a space transform multiplies by: one of four globals,
+            // or an expression in them, which the kernel sets for each hit
+            // (HDCLAUDE_READS_SPACES). See SpaceMatrices.
+            const auto spaceMatrix = SpaceMatrices().find(variable);
+            if (spaceMatrix != SpaceMatrices().end())
+            {
+                if (!_readsSpaces)
+                {
+                    emitLine("#define HDCLAUDE_READS_SPACES 1", stage, false);
+                    for (const char* global : kSpaceGlobals)
+                    {
+                        emitLine("mat4 " + string(global) + " = mat4(1.0)", stage);
+                    }
+                    _readsSpaces = true;
+                }
+                emitLine("#define " + variable + " " + spaceMatrix->second,
                          stage, false);
                 continue;
             }
@@ -1711,6 +1862,44 @@ bool AuthoredThinWalled(const mx::DocumentPtr& document,
         thin = authored;
     }
     return thin;
+}
+
+std::vector<std::string> UnknownTransformSpaces(const mx::DocumentPtr& document)
+{
+    std::vector<std::string> diagnostics;
+    if (!document) {
+        return diagnostics;
+    }
+    static const std::set<std::string> known = {"", "model", "object", "world",
+                                                "camera"};
+    std::set<std::string> reported;
+    const auto check = [&](const std::vector<mx::NodePtr>& nodes) {
+        for (const mx::NodePtr& node : nodes) {
+            const std::string& category = node->getCategory();
+            if (category != "transformpoint" && category != "transformvector" &&
+                category != "transformnormal") {
+                continue;
+            }
+            for (const char* port : {"fromspace", "tospace"}) {
+                const mx::InputPtr input = node->getInput(port);
+                const std::string space = input ? input->getValueString() : "";
+                if (known.count(space) == 0 && reported.insert(space).second) {
+                    diagnostics.push_back(
+                        "transform space '" + space + "' (first on " +
+                        node->getNamePath() +
+                        ") is not object, model, world or camera; the node "
+                        "returns its input unchanged");
+                }
+            }
+        }
+    };
+    check(document->getNodes());
+    for (const mx::NodeGraphPtr& graph : document->getNodeGraphs()) {
+        if (graph->getNodeDefString().empty()) {
+            check(graph->getNodes());
+        }
+    }
+    return diagnostics;
 }
 
 float AuthoredDispersion(const mx::DocumentPtr& document,

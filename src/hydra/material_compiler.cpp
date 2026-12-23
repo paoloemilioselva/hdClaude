@@ -1450,6 +1450,9 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
     for (const std::string& diagnostic : dispersionDiagnostics) {
         TF_WARN("hdClaude: material %s: %s", name.c_str(), diagnostic.c_str());
     }
+    for (const std::string& diagnostic : hdclaude::UnknownTransformSpaces(document)) {
+        TF_WARN("hdClaude: material %s: %s", name.c_str(), diagnostic.c_str());
+    }
 
     try {
         mx::ShaderGeneratorPtr generator =

@@ -177,6 +177,9 @@ HdclaudeMedium hdclaude_fog_medium(uint fog, vec3 position)
     FogVolume volume = fogVolumes.values[fog];
     InstanceGeometry geometry = hdclaude_instance(int(volume.instance));
     vec3 objectPosition = vec4(position, 1.0) * geometry.worldToObject;
+#ifdef HDCLAUDE_READS_SPACES
+    hdclaude_set_spaces(geometry);
+#endif
     // A point in a medium has a position and nothing else; the frame is any
     // orthonormal one, so a graph that reads a normal gets a unit vector
     // rather than an undefined one.

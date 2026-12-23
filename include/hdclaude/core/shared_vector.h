@@ -69,6 +69,13 @@ class SharedVector {
         *this = SharedVector(std::move(values));
         return *this;
     }
+    // A braced list converts to a vector and to a SharedVector alike, so
+    // without its own overload `v = {1, 2}` is ambiguous (GCC rejects it).
+    SharedVector& operator=(std::initializer_list<T> values)
+    {
+        *this = SharedVector(values);
+        return *this;
+    }
 
     // --- Reading ---------------------------------------------------------------
 
@@ -154,6 +161,14 @@ class SharedVector {
         const auto offset = position - Get().begin();
         std::vector<T>& own = Mutable();
         return own.insert(own.begin() + offset, std::forward<Arguments>(arguments)...);
+    }
+    // A braced list cannot be deduced into the pack above.
+    typename std::vector<T>::iterator insert(const_iterator position,
+                                             std::initializer_list<T> values)
+    {
+        const auto offset = position - Get().begin();
+        std::vector<T>& own = Mutable();
+        return own.insert(own.begin() + offset, values);
     }
     void shrink_to_fit()
     {
