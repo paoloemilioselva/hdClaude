@@ -4739,6 +4739,52 @@ int main()
             // White at the fourth corner: no channel dominates.
             CHECK_NEAR(topRight.r / std::max(topRight.g, 1.0e-6f), 1.0, 0.2);
 
+            // An upload that fails takes nothing else with it. The image that
+            // was already on the device is there for the scene after, where it
+            // had been lost and the record of it kept, so that every later
+            // scene drew the placeholder.
+            {
+                Scene broken = scene;
+                TextureImage unreadable;
+                unreadable.debugName = "a decoder that stops the upload";
+                unreadable.width = 1;
+                unreadable.height = 1;
+                unreadable.decode = [](TextureImage*, std::string*) -> bool {
+                    throw 1;
+                };
+                broken.textures.push_back(
+                    std::make_shared<const TextureImage>(std::move(unreadable)));
+                bool stopped = false;
+                try {
+                    tracer.SetScene(broken, {imageMaterial});
+                } catch (int) {
+                    stopped = true;
+                }
+                CHECK(stopped);
+                tracer.SetScene(scene, {imageMaterial});
+                const std::vector<float> after =
+                    tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+                const Pixel corner = Window(after, 0.375f, 0.375f, 8);
+                std::printf("  after a failed upload: bl %.2f %.2f %.2f\n",
+                            corner.r, corner.g, corner.b);
+                CHECK(after == image);
+            }
+
+            // A frame no device here can hold is refused, and the next one is
+            // rendered as if it had not been asked for.
+            {
+                bool refused = false;
+                try {
+                    tracer.Render(65536, 65536, LookDownZ(4.0f), settings);
+                } catch (const std::runtime_error& error) {
+                    refused = true;
+                    std::printf("  %s\n", error.what());
+                }
+                CHECK(refused);
+                CHECK(tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings) ==
+                      image);
+            }
+
             // The same texels stored top row first and flagged so, as a DDS
             // file's own blocks are uploaded (TextureImage::topDown). The
             // image function reads them upside down, so every corner lands
@@ -8144,6 +8190,25 @@ int main()
                         }
                     }
                 }
+            }
+        }
+
+        // --- The kernel profile holds a deeper render than its first ---------
+        //
+        // Its timestamps are twelve to a bounce, in a pool made by the first
+        // call to be profiled. A later one with more bounces wrote past the end
+        // of it, which the count of validation errors below sees.
+        {
+#ifdef _WIN32
+            _putenv_s("HDCLAUDE_PROFILE_KERNELS", "1");
+#else
+            setenv("HDCLAUDE_PROFILE_KERNELS", "1", 1);
+#endif
+            RenderSettings profiled;
+            for (const std::uint32_t bounces : {2u, 12u, 3u}) {
+                profiled.maxBounces = bounces;
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), profiled);
+                CHECK(tracer.LastKernelProfile().valid);
             }
         }
 

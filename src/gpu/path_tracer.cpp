@@ -5,6 +5,7 @@
 #include "hdclaude/gpu/vertex_frames.h"
 
 #include "hdclaude/gpu/environment_distribution.h"
+#include "hdclaude/gpu/frame_limits.h"
 #include "hdclaude/core/environment.h"
 #include "hdclaude/core/progress.h"
 #include "hdclaude/core/spectrum.h"
@@ -1605,6 +1606,27 @@ void PathTracer::UploadTextures(
     _textureFlags.resize(_texturePool.size(), 0);
     _textureUnplaced.resize(textures.size());
 
+    // An upload that throws -- the device out of memory after all -- leaves the
+    // images that were kept where they were. They were moved out of the pool as
+    // they were counted, and it would go on recording them as uploaded while
+    // every material drew the placeholder.
+    struct KeepOnFailure {
+        std::vector<VulkanImage>& from;
+        std::vector<VulkanImage>& to;
+        const std::vector<std::shared_ptr<const TextureImage>>& uploaded;
+        bool done = false;
+        ~KeepOnFailure()
+        {
+            for (std::size_t slot = 0; !done && slot < from.size() &&
+                                       slot < to.size() && slot < uploaded.size();
+                 ++slot) {
+                if (uploaded[slot] && from[slot].Valid()) {
+                    to[slot] = std::move(from[slot]);
+                }
+            }
+        }
+    } keep{pool, _texturePool, _uploadedTextures};
+
     // What the pool may hold. A device allocation that cannot be met does not
     // fail cleanly everywhere -- NVIDIA's Windows driver, with the device full,
     // waited inside vkAllocateMemory for over an hour -- so a texture is
@@ -1857,6 +1879,7 @@ void PathTracer::UploadTextures(
             progress.Advance(bytes);
         });
 
+    keep.done = true;
     _texturePool = std::move(pool);
     _textureSlotBytes = std::move(poolBytes);
     _textureFlags = std::move(poolFlags);
@@ -3101,14 +3124,26 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         return;
     }
 
-    const std::uint32_t paths = width * height;
+    const std::string tooLarge =
+        FrameTooLarge(width, height, _context.Capabilities().maxStorageBufferRange,
+                      _context.Capabilities().maxComputeWorkGroupCount);
+    if (!tooLarge.empty()) {
+        throw std::runtime_error(tooLarge);
+    }
+    const VkDeviceSize paths = VkDeviceSize(width) * height;
+
+    // No resolution until all of it is built. A slot's buffers replace the old
+    // ones as they are made, so that a resize never needs three sets at once;
+    // should one not fit, the next frame builds them all, at whatever size it
+    // is, rather than finding a size it has half of.
+    _width = 0;
+    _height = 0;
+    ++_resourceGeneration;
 
     // The film first, and once: every slot accumulates into the same one.
     VulkanBuffer accumulation = MakeStorage(_allocator, paths * 16, "film");
 
-    // Each slot's own path state. Built into locals and published together, so
-    // a failure part-way leaves the previous resolution's buffers intact rather
-    // than a half-resized set (docs/architecture.md 6 rule 1).
+    // Each slot's own path state.
     for (FrameSlot& slot : _slots) {
         VulkanBuffer origin = MakeStorage(_allocator, paths * 12, "path.origin");
         VulkanBuffer direction = MakeStorage(_allocator, paths * 12, "path.direction");
@@ -3579,10 +3614,24 @@ PathTracer::ReconstructionPlan PathTracer::PlanReconstruction(
         return plan;
     }
 
+    ReconstructionResolution wanted = plan.resolution;
+    wanted.renderWidth = sizing.renderWidth;
+    wanted.renderHeight = sizing.renderHeight;
+    if (_reconstructionFailed &&
+        wanted.renderWidth == _reconstructionFailedAt.renderWidth &&
+        wanted.renderHeight == _reconstructionFailedAt.renderHeight &&
+        wanted.outputWidth == _reconstructionFailedAt.outputWidth &&
+        wanted.outputHeight == _reconstructionFailedAt.outputHeight &&
+        wanted.quality == _reconstructionFailedAt.quality &&
+        wanted.preset == _reconstructionFailedAt.preset &&
+        wanted.model == _reconstructionFailedAt.model) {
+        _reconstructionUnavailable = _reconstructionFailure;
+        return plan;
+    }
+
     _reconstructionUnavailable.clear();
     plan.active = true;
-    plan.resolution.renderWidth = sizing.renderWidth;
-    plan.resolution.renderHeight = sizing.renderHeight;
+    plan.resolution = wanted;
     return plan;
 }
 
@@ -4122,20 +4171,31 @@ FrameHandle PathTracer::BeginFrame(const FrameDescription& description)
     if (plan.active) {
         // The traced image is what the backend is *given*, by way of the film
         // it came out of; what it produces replaces it. A backend that fails
-        // here leaves the frame exactly as it was traced rather than failing
-        // the frame: at the render extent, with `reconstructed` false and
-        // `ReconstructionUnavailable` saying why, which is a preview at the
-        // wrong size and never a black image.
-        std::vector<float> reconstructed =
-            Reconstruct(_slots[_lastSlot], plan.resolution, settings,
-                        _pendingFrame.historyReset, description.camera);
+        // here has left a frame of a size nobody asked for, which a caller can
+        // only drop. So it is traced again whole, without the backend, with
+        // `reconstructed` false and `ReconstructionUnavailable` saying why; and
+        // so is every later frame of these extents.
+        std::vector<float> reconstructed;
+        try {
+            reconstructed =
+                Reconstruct(_slots[_lastSlot], plan.resolution, settings,
+                            _pendingFrame.historyReset, description.camera);
+        } catch (const std::exception& error) {
+            // Its images did not fit, most likely. A lost device throws again
+            // from the frame below.
+            _reconstructionUnavailable = error.what();
+        }
         if (!reconstructed.empty()) {
             _pendingFrame.image = std::move(reconstructed);
             _pendingFrame.reconstructed = true;
             _pendingFrame.reconstructionBackend = _reconstruction->Name();
         } else {
-            _pendingFrame.width = traced.width;
-            _pendingFrame.height = traced.height;
+            _reconstructionFailed = true;
+            _reconstructionFailedAt = plan.resolution;
+            _reconstructionFailure = _reconstructionUnavailable.empty()
+                                         ? "the backend produced no image"
+                                         : _reconstructionUnavailable;
+            return BeginFrame(description);
         }
     }
 
@@ -4558,6 +4618,12 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // runs once per sample rather than once per bounce.
     constexpr std::uint32_t kStampsPerBounce = 12;
     const std::uint32_t stampCount = settings.maxBounces * kStampsPerBounce + 2;
+    if (_profileKernels && _timestampPool != VK_NULL_HANDLE &&
+        _timestampCount < stampCount) {
+        // Every submission is waited for, so nothing still writes to it.
+        vkDestroyQueryPool(_context.Device(), _timestampPool, nullptr);
+        _timestampPool = VK_NULL_HANDLE;
+    }
     if (_profileKernels && _timestampPool == VK_NULL_HANDLE) {
         VkQueryPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         poolInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -4567,6 +4633,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             _timestampPool = VK_NULL_HANDLE;
             _profileKernels = false;
         }
+        _timestampCount = stampCount;
     }
     // Only the first sample is measured; every other one records nothing.
     const bool profileThisCall = _profileKernels && _timestampPool != VK_NULL_HANDLE;

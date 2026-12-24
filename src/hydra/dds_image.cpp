@@ -751,8 +751,13 @@ bool ParseDds(const void* bytes, std::size_t size, DdsInfo* info,
     // Checked before anything is allocated, so a header claiming a vast image
     // cannot make us allocate one: every supported layout takes at least half
     // a byte a pixel, which bounds the decoded size by the file's.
-    const std::uint64_t needed = TopLevelBytes(layout, width, height);
-    if (needed > size - offset) {
+    //
+    // By that half a byte first. The byte count itself can pass 2^64 and come
+    // round to one the file has; the pixel count cannot, and once the file is
+    // long enough for it, neither can the bytes.
+    const std::uint64_t available = size - offset;
+    if (std::uint64_t(width) * height / 2u > available ||
+        TopLevelBytes(layout, width, height) > available) {
         if (error) {
             *error = "the file is shorter than its " + std::to_string(width) +
                      "x" + std::to_string(height) + " image";

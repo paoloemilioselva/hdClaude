@@ -141,6 +141,11 @@ struct VulkanCapabilities {
     /// 16,777,215 on current NVIDIA and Intel drivers. A build over more is
     /// invalid usage rather than a slow one, so the accelerator refuses it.
     std::uint64_t maxInstanceCount = 0;
+    /// The longest storage buffer a kernel may be bound, in bytes, and the most
+    /// workgroups one dispatch may have along x. Between them they say how large
+    /// a frame can be (frame_limits.h). The defaults are Vulkan's least.
+    std::uint64_t maxStorageBufferRange = 1ull << 27;
+    std::uint32_t maxComputeWorkGroupCount = 65535;
     std::uint64_t deviceLocalMemory = 0;
     std::string deviceName;
     std::string driverVersion;

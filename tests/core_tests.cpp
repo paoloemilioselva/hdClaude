@@ -15,6 +15,7 @@
 #include "hdclaude/core/sphere_mesh.h"
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/tessellation.h"
+#include "hdclaude/gpu/frame_limits.h"
 
 #include <chrono>
 #include <algorithm>
@@ -3783,9 +3784,32 @@ void TestKarmaRenderVisibilityPatterns()
           bogus.reports[0].find("'bogus'") != std::string::npos);
 }
 
+void TestAFrameTooLargeIsSaidBeforeItIsMade()
+{
+    // What an NVIDIA device answers: four gigabytes less a byte, and dispatches
+    // of any width.
+    constexpr std::uint64_t kRange = 0xffffffffull;
+    constexpr std::uint64_t kGroups = 0x7fffffffull;
+    CHECK(FrameTooLarge(3840, 2160, kRange, kGroups).empty());
+    CHECK(FrameTooLarge(7680, 4320, kRange, kGroups).empty());
+    CHECK(FrameTooLarge(8191, 8192, kRange, kGroups).empty());
+    // 64 bytes for each of these is 2^32, and none at all in 32 bits.
+    CHECK(!FrameTooLarge(8192, 8192, kRange, kGroups).empty());
+    CHECK(!FrameTooLarge(65536, 65536, kRange, kGroups).empty());
+    CHECK(!FrameTooLarge(0xffffffffull, 0xffffffffull, kRange, kGroups).empty());
+
+    // Vulkan's least: 65535 workgroups, of 64 paths each, whatever the range.
+    CHECK(FrameTooLarge(1920, 1080, kRange, 65535).empty());
+    CHECK(!FrameTooLarge(3840, 2160, kRange, 65535).empty());
+    CHECK(FrameTooLarge(1920, 1080, 1ull << 27, 65535).empty());
+    CHECK(!FrameTooLarge(1920, 1200, 1ull << 27, 65535).empty());
+    CHECK(FrameTooLarge(0, 0, kRange, kGroups).empty());
+}
+
 int main()
 {
     TestEnvironmentFlagReadsOneWay();
+    TestAFrameTooLargeIsSaidBeforeItIsMade();
     TestKarmaRenderVisibilityPatterns();
     TestEdgeRateIsAPowerOfTwo();
     TestQuadTessellationCoversItsDomain();

@@ -602,9 +602,15 @@ bool DecodePoolImage(const std::string& assetPath,
         image->debugName = "image node with no file";
         return true;
     }
-    if (HdClaudeLoadTexture(assetPath, image, error, colorSpace, maxEdge,
-                            keepBlocks)) {
-        return true;
+    try {
+        if (HdClaudeLoadTexture(assetPath, image, error, colorSpace, maxEdge,
+                                keepBlocks)) {
+            return true;
+        }
+    } catch (const std::exception& failure) {
+        // An image too large for the host's memory costs its own texture and
+        // not the session: this runs on a worker thread.
+        *error = std::string("could not be decoded: ") + failure.what();
     }
     // The slot still exists and holds an invalid image, so the renderer binds
     // its placeholder and the material's other indices are undisturbed. A

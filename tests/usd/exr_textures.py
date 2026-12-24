@@ -60,10 +60,10 @@ def pixel(x, y):
     return RED if y < SIZE // 2 else BLUE
 
 
-def header(tiled, interop):
+def header(tiled, interop, width=SIZE):
     channels = b"".join(name + b"\0" + struct.pack("<iB3xii", 1, 0, 1, 1)
                         for name in (b"B", b"G", b"R")) + b"\0"
-    box = struct.pack("<4i", 0, 0, SIZE - 1, SIZE - 1)
+    box = struct.pack("<4i", 0, 0, width - 1, SIZE - 1)
     parts = [
         attribute("channels", "chlist", channels),
         attribute("compression", "compression", b"\x00"),
@@ -328,26 +328,33 @@ def main():
             print(f"FAIL: {name} does not light the floor by what it holds")
             failures += 1
 
-    # A `.tex` that is not OpenEXR: still reported.
+    # A `.tex` that is not OpenEXR: still reported. And a data window no texture
+    # has, which is refused for its size before room is made for it.
     junk = os.path.join(out, "native.tex")
     with open(junk, "wb") as handle:
         handle.write(b"\xce\xfa\x03\x00" + bytes(256))
-    stage = os.path.join(out, "native.usda")
-    build_stage(stage, junk)
+    vast = os.path.join(out, "vast.tex")
+    with open(vast, "wb") as handle:
+        handle.write(header(False, None, width=100000) + bytes(4096))
     # A texture that fails reaches the render stats a host shows rather than
     # usdrecord's console, so the reason is read from the trace, which names
     # each failed image.
     environment = dict(os.environ)
     environment["HDCLAUDE_TRACE"] = "1"
     environment["HDCLAUDE_SAMPLES_PER_PIXEL"] = "4"
-    result = subprocess.run([*RENDER, "--camera", "/camera", "--imageWidth", "32", stage,
-                             os.path.join(out, "native.exr")],
-                            capture_output=True, text=True, env=environment)
-    log = result.stdout + result.stderr
-    if "not OpenEXR" not in log:
-        print(log[-1500:])
-        print("FAIL: a .tex that is not OpenEXR was not reported as such")
-        failures += 1
+    for name, texture, reason in (("native", junk, "not OpenEXR"),
+                                  ("vast", vast, "larger than any texture")):
+        stage = os.path.join(out, f"{name}.usda")
+        build_stage(stage, texture)
+        result = subprocess.run([*RENDER, "--camera", "/camera", "--imageWidth", "32",
+                                 stage, os.path.join(out, f"{name}_render.exr")],
+                                capture_output=True, text=True, env=environment)
+        log = result.stdout + result.stderr
+        if reason not in log:
+            print(log[-1500:])
+            print(f"FAIL: {os.path.basename(texture)} was not reported as "
+                  f"{reason}")
+            failures += 1
 
     if failures:
         raise SystemExit(f"exr textures: {failures} failed")

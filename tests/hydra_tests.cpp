@@ -536,6 +536,21 @@ void TestDdsDecodesBc1Blocks()
 }
 
 /// BC4 is one channel of data: grey, and linear even under Auto.
+void TestDdsRefusesAnImageItsBytesWrapRoundTo()
+{
+    // 2^31 squared texels of sixteen bytes is 2^66, which is zero in 64 bits:
+    // any file is long enough for that.
+    for (const std::uint32_t format : {2u, 28u, 98u}) {   // RGBA32F, RGBA8, BC7
+        for (const std::uint32_t edge : {0x80000000u, 0xfffffffcu}) {
+            const std::vector<std::uint8_t> bytes = Dx10Dds(edge, edge, format);
+            hdclaude::TextureImage image;
+            std::string error;
+            CHECK(!DecodeDds(bytes, &image, HdClaudeTextureColorSpace::Auto, &error));
+            CHECK(error.find("shorter") != std::string::npos);
+        }
+    }
+}
+
 void TestDdsDecodesBc4AsLinearGrey()
 {
     std::vector<std::uint8_t> bytes =
@@ -1090,6 +1105,7 @@ int main()
     TestDdsReadsLuminanceAsGrey();
     TestDdsEightBitColourIsSrgbUnlessDeclared();
     TestDdsDecodesBc1Blocks();
+    TestDdsRefusesAnImageItsBytesWrapRoundTo();
     TestDdsDecodesBc4AsLinearGrey();
     TestDdsKeepsFloatRange();
     TestDdsBlocksAreKeptAsAuthored();

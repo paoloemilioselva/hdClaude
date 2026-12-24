@@ -317,7 +317,10 @@ VulkanSupport VulkanContext::Probe(const VulkanContextOptions& options)
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(candidate, &properties);
         const auto extensions = DeviceExtensionProperties(candidate);
+        // What SelectPhysicalDevice asks of a device, or the probe would offer
+        // a renderer whose creation then fails.
         const bool traces =
+            properties.apiVersion >= VK_API_VERSION_1_3 &&
             HasExtension(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
             HasExtension(extensions,
                          VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
@@ -344,8 +347,8 @@ VulkanSupport VulkanContext::Probe(const VulkanContextOptions& options)
         support.reason =
             devices.empty()
                 ? "no Vulkan physical device is present"
-                : "no Vulkan device supports VK_KHR_ray_query with hardware "
-                  "acceleration structures (found: " +
+                : "no Vulkan 1.3 device supports VK_KHR_ray_query with "
+                  "hardware acceleration structures (found: " +
                       rejected + ")";
     }
 
@@ -668,6 +671,9 @@ void VulkanContext::SelectPhysicalDevice(const VulkanContextOptions& options)
         vkGetPhysicalDeviceProperties2(candidate, &properties2);
         capabilities.subgroupSize = subgroup.subgroupSize;
         capabilities.timestampPeriod = properties.limits.timestampPeriod;
+        capabilities.maxStorageBufferRange = properties.limits.maxStorageBufferRange;
+        capabilities.maxComputeWorkGroupCount =
+            properties.limits.maxComputeWorkGroupCount[0];
 
         if (properties.limits.minUniformBufferOffsetAlignment > 0) {
             capabilities.uniformBufferOffsetAlignment =

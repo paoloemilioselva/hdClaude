@@ -155,12 +155,24 @@ bool HdClaudeDecodeExr(const std::string& resolvedPath, hdclaude::TextureImage* 
     exr_attr_box2i_t window{};
     result = exr_get_data_window(context, 0, &window);
     if (result != EXR_ERR_SUCCESS) return fail("could not read the data window", result);
-    const int width = window.max.x - window.min.x + 1;
-    const int height = window.max.y - window.min.y + 1;
-    if (width <= 0 || height <= 0) {
+    const std::int64_t across64 = std::int64_t(window.max.x) - window.min.x + 1;
+    const std::int64_t down64 = std::int64_t(window.max.y) - window.min.y + 1;
+    if (across64 <= 0 || down64 <= 0) {
         if (error) *error = "an empty data window";
         return false;
     }
+    // Twice what any device samples, and small enough that nothing below, which
+    // multiplies the two by the bytes of a texel, can pass what it is held in.
+    constexpr std::int64_t kLargestEdge = 65536;
+    if (across64 > kLargestEdge || down64 > kLargestEdge) {
+        if (error) {
+            *error = "a data window of " + std::to_string(across64) + " by " +
+                     std::to_string(down64) + " pixels, larger than any texture";
+        }
+        return false;
+    }
+    const int width = static_cast<int>(across64);
+    const int height = static_cast<int>(down64);
 
     // Which of the file's channels go where: R, G, B, A, or Y for grey.
     const exr_attr_chlist_t* channels = nullptr;

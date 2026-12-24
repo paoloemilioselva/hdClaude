@@ -1397,6 +1397,11 @@ class PathTracer {
     /// cannot run it.
     bool _reconstructionAttempted = false;
     std::string _reconstructionUnavailable;
+    /// The extents and model a backend accepted and then could not run, and
+    /// why. Not planned again: the frame is traced whole instead.
+    bool _reconstructionFailed = false;
+    ReconstructionResolution _reconstructionFailedAt;
+    std::string _reconstructionFailure;
 
     /// The images the packing kernel writes and the backend reads, and the one
     /// it writes.
@@ -1456,6 +1461,8 @@ class PathTracer {
     /// records no timestamps at all.
     KernelProfile _kernelProfile;
     VkQueryPool _timestampPool = VK_NULL_HANDLE;
+    /// How many stamps it holds: a call with more bounces needs a larger one.
+    std::uint32_t _timestampCount = 0;
     bool _profileKernels = false;
 
     /// The depth guide the last `Trace` produced. A second return value, kept

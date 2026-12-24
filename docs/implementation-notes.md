@@ -9746,3 +9746,24 @@ putting a rim on opaque shells, which it does not: that branch is only reached b
 a lobe that transmits. A thin-walled surface whose transmission is
 `generalized_schlick_bsdf` still bends as a solid would. In the MaterialX library
 only `LamaGeneralizedSchlick` transmits with it.
+
+**A frame too large for the device was found out by writing past the end.** Path
+state was sized in 32 bits: at 8192 squared the shadow queue came to no bytes, and
+at 9000 by 8000 to a fifteenth of what the kernels write. The sizes are 64-bit, and
+a frame past the device's buffer or dispatch limit is refused by name before
+anything is made (`frame_limits.h`). A resize that fails part-way no longer leaves
+a size it has only half the buffers for.
+
+**A failed upload lost the textures that had not failed.** Images kept from the
+last scene are moved out of the pool as they are counted, and an exception dropped
+them with the record saying they were there, so the placeholder was drawn from
+then on. They go back (`UploadTextures`).
+
+**Smaller ones, found by reading.** The kernel profile's timestamp pool grows with
+`maxBounces`. A DDS header of 2^31 squared passed the check on the file's length,
+its byte count being zero in 64 bits, and the decoder then crashed. An OpenEXR
+data window wider than 65,536 is refused, and an image the host has no memory for
+costs its own texture and not the process. The device probe asks for Vulkan 1.3,
+as the renderer does. When DLSS accepts a size and then cannot run at it, the
+frame is traced again whole, where it had come back at the smaller size and been
+dropped. That last one was only tried with a failure put in by hand.
