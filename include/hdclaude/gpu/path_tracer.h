@@ -303,9 +303,10 @@ struct RenderSettings {
     /// camera wholly under water reads 1 / n^2 of what it does with this off
     /// (docs/camera-medium.md).
     ///
-    /// Ignored for a camera with no projection. An orthographic camera always
-    /// starts at its near plane, and keeps one medium for the whole frame.
-    bool cameraNearClip = false;
+    /// On by default, as a rasteriser clips. Ignored for a camera with no
+    /// projection. An orthographic camera always starts at its near plane, and
+    /// keeps one medium for the whole frame.
+    bool cameraNearClip = true;
 
     /// How a Gaussian splat cloud is transported.
     ///

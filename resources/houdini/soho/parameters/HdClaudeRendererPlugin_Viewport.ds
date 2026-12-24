@@ -316,7 +316,7 @@
         label   "Camera near clip"
         type    toggle
         size    1
-        default { 0 }
+        default { 1 }
         parmtag { "spare_category" "Geometry" }
         parmtag { "uiscope" "viewport" }
         parmtag { "usdvaluetype" "bool" }

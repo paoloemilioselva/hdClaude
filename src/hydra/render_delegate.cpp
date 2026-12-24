@@ -1219,12 +1219,12 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         {"Dome light camera visibility",
          HdRenderSettingsTokens->domeLightCameraVisibility,
          VtValue(TfGetenvBool("HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY", true))},
-        // Off by default: it hides whatever is nearer than the near plane, and
-        // a viewport's free camera places that plane where it likes. On, a
-        // water surface that crosses the plane splits the picture
-        // (docs/camera-medium.md).
+        // On by default: the near plane is part of the camera, and Storm clips
+        // at it. A water surface that crosses the plane splits the picture
+        // (docs/camera-medium.md). Off starts every ray at the eye, so nothing
+        // near the camera is hidden.
         {"Camera near clip", _tokens->cameraNearClip,
-         VtValue(TfGetenvBool("HDCLAUDE_CAMERA_NEAR_CLIP", false))},
+         VtValue(TfGetenvBool("HDCLAUDE_CAMERA_NEAR_CLIP", true))},
         // On by default: a cull volume in the stage is authored intent. Off
         // ignores every one of them, for comparing a render with and without
         // them without editing the stage (docs/cull-volumes.md 4).

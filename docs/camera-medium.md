@@ -166,10 +166,9 @@ The depths are metres, so a stage in other units has to scale them. The
 scattering anisotropy, 0.92, is a stand-in for the forward peak of sea water and
 is not from the paper.
 
-The underwater camera is exposed four tenths of a stop above the one in the
-air, for the light the water absorbs. The water loses more than that, and the
-index of refraction gives 0.82 of a stop back ("Brightness under
-water", below).
+The underwater camera is exposed one and a quarter stops above the one in the
+air, for the light the water absorbs. With `cameraNearClip` off it would need
+0.82 of a stop less ("Brightness under water", below).
 
 The sky is overcast on purpose. There is no light sampling inside a medium, so
 a path under water finds the sky only by scattering or refracting into it. That
@@ -186,10 +185,10 @@ less what the water absorbs and reflects. A lamp in the water, seen from in the
 water, reads the radiance it was authored with; seen from the air it reads 1/1.77
 of it, less the reflection.
 
-The camera reads the radiance of the medium it is in, unless `cameraNearClip` is
-on (next section). A housed camera has air
-behind its port and would see 1/1.77 of that everywhere, which is one exposure
-for the whole picture and not a balance between things in it.
+That is the radiance in the water. A housed camera has air behind its port and
+sees 1/1.77 of it everywhere, which is one exposure for the whole picture and not
+a balance between things in it. hdClaude's camera is a housed one by default (next
+section). With `cameraNearClip` off it reads the radiance of the medium it is in.
 
 A path carries radiance divided by `n^2`, which refraction does not change, and
 the kernels multiply it in at the camera and divide it out where light is emitted
@@ -198,9 +197,9 @@ air renders as it did.
 
 ### Half in, half out
 
-With the `cameraNearClip` render setting on (`HDCLAUDE_CAMERA_NEAR_CLIP`, off by
-default) a perspective camera's rays start on its near clipping plane, and each
-starts in the medium its own point of that plane is in. The plane is then the
+With the `cameraNearClip` render setting on, which is the default
+(`HDCLAUDE_CAMERA_NEAR_CLIP`), a perspective camera's rays start on its near
+clipping plane, and each starts in the medium its own point of that plane is in. The plane is then the
 glass at the front of an underwater housing, and a water surface that crosses it
 is a line across the picture. The `split` camera in `gallery/underwater.usda` is
 set up for it.
@@ -210,7 +209,9 @@ set up for it.
   focal length of 18 mm. The camera has to be within half its height of the
   water, and a wider one shows more of the wave.
 - **Nothing nearer than the plane is seen**, water included: the light absorbed
-  is what the water beyond the glass absorbs.
+  is what the water beyond the glass absorbs. That holds for every scene, as it
+  does in Storm. A camera that authors no `clippingRange` has USD's near of 1
+  unit, which is a metre in a stage in metres.
 - **Both halves are read in air**, the air behind the glass. A camera wholly
   under water therefore reads 1/1.77 of what it does with the setting off, and
   crossing the surface does not change the exposure of either half.
@@ -232,7 +233,7 @@ hdClaude says when it happens:
 
 ## 4. Limits
 
-- **One medium per camera, unless `cameraNearClip` is on.** Without it, all
+- **One medium per camera with `cameraNearClip` off.** Without it, all
   camera rays start in the same medium: whatever the camera's position, not its
   lens, is inside. A wave crest passing through the camera flips the whole
   frame. With it, one medium's surface can cross the frame, not two. An

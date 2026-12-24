@@ -107,10 +107,11 @@ IF "%~1"=="" (
   ECHO                                  reflections and through glass. The
   ECHO                                  image stays opaque. Hydra's own
   ECHO                                  domeLightCameraVisibility setting
-  ECHO   HDCLAUDE_CAMERA_NEAR_CLIP      default off. On, nothing nearer than the
+  ECHO   HDCLAUDE_CAMERA_NEAR_CLIP      default on. Nothing nearer than the
   ECHO                                  camera's near plane is seen, and a water
   ECHO                                  surface that crosses the plane splits
-  ECHO                                  the picture into air and water
+  ECHO                                  the picture into air and water. Off
+  ECHO                                  starts every ray at the camera itself
   ECHO   HDCLAUDE_CULL_VOLUMES          default on. Off ignores every cull
   ECHO                                  volume in the stage, to compare a render
   ECHO                                  with and without them
