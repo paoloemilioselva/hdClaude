@@ -53,6 +53,15 @@ struct RenderCamera {
     /// the hit by the matrices it was handed and so does this.
     float worldToClip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
+    /// View to clip, column-major: the host's projection by itself, which
+    /// camera rays are made from.
+    ///
+    /// Left at the identity it is taken back out of `worldToClip` through
+    /// `cameraToWorld`. Those are both rounded, and the error grows with the
+    /// camera's distance from the origin, so a host that has the projection
+    /// supplies it.
+    float viewToClip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
     /// Exact equality, deliberately.
     ///
     /// This decides whether an accumulated film is still an average of the
@@ -66,7 +75,8 @@ struct RenderCamera {
     {
         for (int i = 0; i < 16; ++i) {
             if (cameraToWorld[i] != other.cameraToWorld[i] ||
-                worldToClip[i] != other.worldToClip[i]) {
+                worldToClip[i] != other.worldToClip[i] ||
+                viewToClip[i] != other.viewToClip[i]) {
                 return false;
             }
         }

@@ -10,10 +10,14 @@ other than Storm takes the primId and depth AOVs of the last frame and
 unprojects the pixel nearest the pick through the render's camera; the point
 it returns is the depth AOV, decoded. Each probe compares that with the
 analytic scene -- a tilted panel, a ground plane, a far wall, all flat, so
-hdClaude draws them exactly -- for two cameras:
+hdClaude draws them exactly -- for three cameras:
 
   perspective    off-centre, with a near plane of 0.05 and a far one of 500,
                  so the depth is far from linear
+  far            off-centre too, 900 units from the origin and turned about
+                 two axes, where a projection taken back out of rounded
+                 matrices is no longer exactly one; a card in front of its
+                 near plane must not be seen
   orthographic   which has no eye: rays start on the near plane and are
                  parallel, and depth is linear in distance
 
@@ -58,6 +62,7 @@ PANEL_CENTRE = Gf.Vec3d(0.0, 0.5, 0.0)
 PANEL_HALF = 1.5
 PANEL_ROTATION = Gf.Matrix4d().SetRotate(
     Gf.Rotation(Gf.Vec3d(1, 0, 0), 20.0) * Gf.Rotation(Gf.Vec3d(0, 1, 0), 35.0))
+FAR_EYE = Gf.Vec3d(520.0, 420.0, 650.0)
 MINIMUM_PROBES = 100  # per camera, so the test cannot pass by checking nothing
 # Window depth is a float32 AOV; a few units in its last place near 1.
 TOLERANCE = 1e-6
@@ -82,6 +87,21 @@ def make_stage(path):
     persp.CreateVerticalApertureOffsetAttr(2.0)
     persp.CreateClippingRangeAttr(Gf.Vec2f(0.05, 500.0))
 
+    # A view 14 units wide from far away. The card is a twentieth of the way
+    # to the scene, well inside the near plane, and covers the whole frame.
+    far = UsdGeom.Camera.Define(stage, "/far")
+    placement = Gf.Matrix4d().SetLookAt(
+        FAR_EYE, PANEL_CENTRE, Gf.Vec3d(0, 1, 0)).GetInverse()
+    far.AddTransformOp().Set(placement)
+    far.CreateFocalLengthAttr(2400.0)
+    far.CreateHorizontalApertureAttr(36.0)
+    far.CreateVerticalApertureAttr(22.5)
+    far.CreateHorizontalApertureOffsetAttr(-4.0)
+    far.CreateVerticalApertureOffsetAttr(2.0)
+    far.CreateClippingRangeAttr(Gf.Vec2f(800.0, 1200.0))
+    card = [placement.Transform(Gf.Vec3d(x, y, -45.0))
+            for x, y in ((-5, -5), (5, -5), (5, 5), (-5, 5))]
+
     ortho = UsdGeom.Camera.Define(stage, "/ortho")
     ortho.AddTranslateOp().Set(Gf.Vec3d(0.5, 1.0, 20.0))
     ortho.AddRotateXOp().Set(-15.0)
@@ -98,7 +118,8 @@ def make_stage(path):
     quads = (("Panel", panel),("Ground", [(-40, -1, 40), (40, -1, 40), (40, -1, -40),
                          (-40, -1, -40)]),
              ("Wall", [(-60, -5, -30), (60, -5, -30), (60, 40, -30),
-                       (-60, 40, -30)]))
+                       (-60, 40, -30)]),
+             ("Card", card))
     for name, points in quads:
         mesh = UsdGeom.Mesh.Define(stage, "/" + name)
         mesh.CreatePointsAttr([Gf.Vec3f(*p) for p in points])
@@ -268,7 +289,7 @@ def check_camera(stage, camera_path):
         engine.Render(root, params)
         engine.SetRendererAov("color")
         failures += probe("/persp, buffers replaced")
-    else:
+    elif camera_path == "/ortho":
         # An orthographic zoom changes only the projection. The frame has to
         # start again, or the depth goes on describing the old view.
         camera = UsdGeom.Camera(stage.GetPrimAtPath(camera_path))
@@ -284,7 +305,8 @@ def main():
     os.makedirs(out, exist_ok=True)
     stage = make_stage(os.path.join(out, "depth.usda"))
     context = gl_context()
-    failures = sum(check_camera(stage, path) for path in ("/persp", "/ortho"))
+    failures = sum(check_camera(stage, path)
+                   for path in ("/persp", "/far", "/ortho"))
     del context
     print("depth: %s" % ("%d failed" % failures if failures else "all passed"))
     return 1 if failures else 0

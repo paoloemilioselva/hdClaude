@@ -31,6 +31,8 @@ HdClaudeCameraResult HdClaudeMakeRenderCamera(const GfMatrix4d& worldToView,
         for (int row = 0; row < 4; ++row) {
             result.camera.worldToClip[column * 4 + row] =
                 static_cast<float>(worldToClip[column][row]);
+            result.camera.viewToClip[column * 4 + row] =
+                static_cast<float>(projection[column][row]);
         }
     }
 

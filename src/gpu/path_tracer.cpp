@@ -900,6 +900,19 @@ void MultiplyMatrix4(const float a[16], const float b[16], float out[16])
     std::memcpy(out, result, sizeof(result));
 }
 
+/// The camera's projection, column-major: the one the host supplied, or for a
+/// caller that gave only `worldToClip`, that taken back through the camera's
+/// placement (RenderCamera::viewToClip).
+void ViewToClip(const RenderCamera& camera, float out[16])
+{
+    if (std::memcmp(camera.viewToClip, RenderCamera{}.viewToClip,
+                    sizeof(camera.viewToClip)) != 0) {
+        std::memcpy(out, camera.viewToClip, sizeof(camera.viewToClip));
+        return;
+    }
+    MultiplyMatrix4(camera.worldToClip, camera.cameraToWorld, out);
+}
+
 /// General 4x4 inverse by cofactors, in double. A camera's placement is not
 /// assumed rigid: a host may hand one with scale in it, and the inverse has to
 /// be the inverse of what was handed.
@@ -3644,10 +3657,10 @@ std::vector<float> PathTracer::Reconstruct(
     frame.specularAlbedo = describe(_reconstructSpecularAlbedo);
     frame.specularHitDistance = describe(_reconstructSpecularHitDistance);
     // World to view is the inverse of the camera's placement, and view to clip
-    // is the host's world-to-clip taken back through that placement, so the
-    // two compose to exactly the projection the depth guide was written with.
+    // is the host's own projection, so the two compose to the world-to-clip the
+    // depth guide was written with.
     InvertMatrix4(camera.cameraToWorld, frame.worldToView);
-    MultiplyMatrix4(camera.worldToClip, camera.cameraToWorld, frame.viewToClip);
+    ViewToClip(camera, frame.viewToClip);
     if (resolution.exposure == ReconstructionExposure::Measured) {
         frame.exposure = describe(_reconstructExposureImage);
     }
@@ -4144,17 +4157,18 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                 sizeof(block.domeLightToWorld));
     std::memcpy(block.worldToClip, camera.worldToClip, sizeof(block.worldToClip));
     {
-        // View to clip is the host's world-to-clip taken back through the
-        // camera's placement, as the reconstruction guides compute it.
         float viewToClip[16];
-        MultiplyMatrix4(camera.worldToClip, camera.cameraToWorld, viewToClip);
+        ViewToClip(camera, viewToClip);
         InvertMatrix4(viewToClip, block.clipToView);
-        // Column-major [3][3] is zero for a perspective projection. It is one
-        // for an orthographic one, and for the identity a caller with no
-        // projection leaves, so the camera says which of those it is.
+        // Only a perspective projection puts view z into clip w: column-major
+        // [2][3] is zero, exactly, for an orthographic one and for the identity
+        // a caller with no projection leaves. The camera says which of those
+        // two it is. Not [3][3], which is zero for a perspective projection
+        // only up to rounding when it is taken back out of `worldToClip`: a
+        // camera 700 units from the origin leaves 6e-5 there.
         block.cameraRays = camera.orthographicHalfHeight > 0.0f     ? 2u
-                           : std::abs(viewToClip[15]) < 1e-6f ? 1u
-                                                              : 0u;
+                           : viewToClip[11] != 0.0f ? 1u
+                                                    : 0u;
         block.cameraNearClip =
             settings.cameraNearClip && block.cameraRays == 1u ? 1u : 0u;
     }

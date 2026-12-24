@@ -9624,3 +9624,28 @@ Turning that option off could not help, because here the rewrite is in the file.
 `LoadMaterialXLibraries` removes those graphs from the loaded document, and the
 scene then matches 1.39.3 to 1e-6 per pixel. `materialx` checks which graph each
 model resolves to.
+
+## 2026-12-24 -- A camera far from the origin lost its projection
+
+Found when `cameraNearClip` became the default and Intel Sponza, Pixar's Kitchen
+Set and the OpenPBR playground rendered bit for bit as they had with it off. Rays
+that start somewhere else cannot do that, so the setting was not reaching them.
+
+`FrameBlock::cameraRays` told a perspective projection by `|viewToClip[3][3]| <
+1e-6`. That matrix was taken back out of `worldToClip` through `cameraToWorld`,
+both already rounded to float, and the element is a sum of terms the size of the
+camera's distance from the origin that should cancel. At 740 units it was 6e-5.
+The camera then counted as one with no projection, and its rays came from the
+field of view alone: the near plane was ignored, and so was an off-centre
+aperture, which is the fault of 2026-10-22 again for every camera far enough away.
+
+- `RenderCamera::viewToClip` carries the host's projection as it was handed over.
+  Without it the old product is still used.
+- A perspective projection is told by the element that takes view z to clip w,
+  which is exactly zero for every other kind.
+
+`usd_depth` has a third camera, 900 units away and off-centre, with a card in
+front of its near plane. All 273 of its probes failed before.
+
+**A setting that changes nothing at all is a finding.** An rms of exactly zero
+between two renders that must differ in their last bits says the code did not run.
