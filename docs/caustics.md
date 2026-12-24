@@ -1,0 +1,113 @@
+# Caustics
+
+Sunlight that water, glass or a mirror focuses onto something else: the net of
+light on the floor of a pool, the bright pattern a sea throws on a ceiling.
+`gallery/caustics_pool.usda` is the example, and
+`gallery/pixar_kitchen_flooded.usda` a larger one.
+
+## 1. The problem
+
+A path starts at the camera, and it has two ways to find a light. Neither works
+for a sun seen through water:
+
+- **Next-event estimation** aims a ray at the sun from each surface. The water is
+  in the way, and a ray that is bent there does not reach what it was aimed at.
+- **Chance**: a scattered ray refracts through the surface and happens to leave
+  towards the sun. The real one covers half a degree, one direction of a hemisphere in
+  90,000. With `lightGeometry` off, the default, a distant light is not there
+  to be hit at all.
+
+So a sun lit nothing behind a smooth surface, and with `lightGeometry` on it left
+a few white dots.
+
+## 2. What the renderer does
+
+It traces that light from the light. Each sample goes in this order:
+
+1. **Send photons.** `causticPhotons` rays leave the distant lights and go through
+   the same `extend` and `shade` kernels as the camera's paths, so they meet the
+   same geometry, cut-outs, media and MaterialX closures.
+2. **Store them.** Once a photon has crossed or bounced off at least one smooth
+   surface, it is stored where it meets one that is not smooth, or where it
+   collides in a scattering medium. The first is light on the pool's floor, the
+   second a shaft of light in the water.
+3. **Collect them.** The camera's paths then run as usual. At each surface that is
+   not smooth, and at each collision in a medium, they add the photons around
+   them.
+
+What photons deliver is one class of path: from the light, one or more smooth
+scatterings, then a lobe that is not smooth. The camera's paths leave that class
+alone, both where a ray reaches the light and where a smooth lobe is sampled
+towards it, so nothing is counted twice. Every other kind of light is found as
+before, and a scene with nothing smooth in it renders the same to the last bit.
+
+### Settings
+
+| setting | variable | meaning |
+|---|---|---|
+| `caustics` | `HDCLAUDE_CAUSTICS` | on by default |
+| `causticPhotons` | `HDCLAUDE_CAUSTIC_PHOTONS` | photons a sample, 262,144 by default. More settle sooner and cost more |
+| `causticRadius` | `HDCLAUDE_CAUSTIC_RADIUS` | how far around a point they are collected, in **pixels**, 3 by default. Smaller is sharper and noisier |
+
+All 52 bytes a photon are on the device, with room for a quarter more than are
+sent: 17 MB by default.
+
+## 3. How
+
+- **Smooth, lobe by lobe.** `isDelta` describes a closure as a whole, and water
+  made of a reflecting lobe over a transmitting one is not a delta closure as a
+  whole. So the sampled lobe says whether a scattering was smooth, and
+  `hdclaude_rough_only` asks a material for the response of its other lobes alone.
+- **Wavelengths.** A photon has four of its own, spread evenly over the range, and
+  carries what happened to the light on the way, not the light's spectrum. That is
+  put in when it is collected, at the path's own wavelengths. A path takes photons
+  whose wavelengths are within 29 nm of its own, so only the colour of the way is
+  blurred across the spectrum, and by no more than that.
+- **Where to send them.** A light has a grid across the scene, seen along the
+  light. The camera's paths ask for the cells they are in, and for the cells the
+  photons they collect came from, in proportion to what those carried. The last
+  262,144 requests decide where the next sample's photons go: 60% to the cells
+  asked for and those next to them, 25% within six cells, and 15% anywhere. The
+  first sample is preceded by one that only asks.
+- **Finding them.** Photons are filed in a hash grid whose cell follows the
+  collecting radius, which grows with the distance from the camera. In a medium
+  the radius is four times as large, because the light there is smoother and far
+  fewer photons are stored for each unit of volume.
+
+## 4. Limits
+
+- **Distant lights only.** Not a dome: a sun painted into a sky picture is still
+  only found by chance. Use an overcast or sunless picture and a `DistantLight`.
+  Not lamps either.
+- **At most four of them**, the first four that cast shadows and have no shadow
+  link.
+- **Smooth surfaces only**, meaning a roughness of 0. Slightly rough water or glass
+  is left to the camera's paths, which find a small sun through it slowly.
+- **Not in fog volumes.** Fog neither stores nor collects photons, so a photon that
+  collides in it is lost and there are no shafts of focused light in it.
+- **Collecting blurs.** A caustic is no sharper than the radius, and it fades within
+  a radius of an edge, a corner, or the surface of a scattering medium. The picture
+  in the tests is 128 pixels high, where that is at its worst: murky water read 9%
+  low at 3 pixels and 3% low at 0.7.
+- **Dispersion is softened** by the 29 nm above: a prism's spectrum is a little less
+  pure.
+- **A photon ends after eight surfaces.**
+- **The grid that aims photons spans the whole scene**, 256 cells across. Next to a
+  ground plane many kilometres wide, a pool is less than one cell, most photons miss
+  it, and its caustics take longer to settle.
+- **When none are stored** in a call, photons are not sent for the next fifteen, so
+  that a scene with a sun and nothing smooth does not pay for them.
+
+## 5. Tests
+
+`render_tests.cpp`, "Caustics". A sun over a pool, a grey floor one unit down:
+
+- **Clear and absorbing water, the sun overhead and 40 degrees off:** the floor's
+  brightness against the closed form (Fresnel at both crossings, Beer-Lambert, and
+  `1 / n^2`), within 1% in all four.
+- **A sun 40 degrees wide**, which chance can find: photons against ordinary paths
+  with the light's disc in the scene. Within 1% in clear water, and 4% in murky
+  water, where the collecting radius accounts for it.
+- **The same with the disc hidden:** no different, since photons do not need it.
+- **Nothing smooth in the scene:** the same image, bit for bit, with caustics on and
+  off.

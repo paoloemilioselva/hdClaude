@@ -118,6 +118,12 @@ IF "%~1"=="" (
   ECHO   HDCLAUDE_MENISCUS_CONTACT_ANGLE  default 0, clean glass. Up to 80
   ECHO                                  degrees for dirty or coated glass: a
   ECHO                                  wider, shallower rim
+  ECHO   HDCLAUDE_CAUSTICS              default on. Distant lights through and off
+  ECHO                                  mirror-smooth water, glass and metal. Off
+  ECHO                                  leaves a sun nothing to do behind them
+  ECHO   HDCLAUDE_CAUSTIC_PHOTONS       default 262144 a sample
+  ECHO   HDCLAUDE_CAUSTIC_RADIUS        default 3 pixels. Smaller is sharper and
+  ECHO                                  noisier
   ECHO   HDCLAUDE_CULL_VOLUMES          default on. Off ignores every cull
   ECHO                                  volume in the stage, to compare a render
   ECHO                                  with and without them

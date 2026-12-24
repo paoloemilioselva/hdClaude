@@ -99,6 +99,14 @@ vec3 hdclaude_geometric_normal = vec3(0.0);
 // path's own history separates them.
 float hdclaude_inside_medium = 0.0;
 
+// Set while a material is evaluated for what it scatters other than as a mirror
+// or a clean refraction: the smooth lobes then answer nothing. `isDelta` cannot
+// say it for them. It describes a closure as a whole, and a smooth lobe layered
+// with one that has no part in the direction asked about, or no weight, is not
+// a delta one as a whole. Caustic photons are stored and collected by this
+// (docs/caustics.md).
+bool hdclaude_rough_only = false;
+
 /// Which side of an interface `V` is on, from the geometric normal when there is
 /// one and the shading normal otherwise.
 bool hdclaude_entering(vec3 shadingNormal, vec3 V)
@@ -199,6 +207,18 @@ void hdclaude_publish_subsurface(inout BSDF bsdf, vec3 extinction,
 void hdclaude_publish_index(inout BSDF bsdf, float ior)
 {
     bsdf.mediumIndex = ior > 0.0 ? ior : 1.0;
+}
+
+/// What an evaluated specular lobe ends with: whether it is a delta one, and
+/// nothing at all if it is and only the others were asked.
+void hdclaude_finish_specular(inout BSDF bsdf, bool smoothSurface)
+{
+    bsdf.isDelta = smoothSurface ? 1.0 : 0.0;
+    if (smoothSurface && hdclaude_rough_only)
+    {
+        bsdf.response = vec3(0.0);
+        bsdf.pdf = 0.0;
+    }
 }
 
 /// Copy an interior medium from the lobe a combinator selected.

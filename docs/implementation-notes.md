@@ -9649,3 +9649,32 @@ front of its near plane. All 273 of its probes failed before.
 
 **A setting that changes nothing at all is a finding.** An rms of exactly zero
 between two renders that must differ in their last bits says the code did not run.
+
+## 2026-12-24 -- What the caustic photons got wrong first
+
+Four things, each of which looked like something else.
+
+- **No photon got through the water.** `isDelta` was read from the evaluation of
+  the whole closure. A reflecting lobe layered over a transmitting one answers "not
+  a delta" for the lobe that has no part in that direction, and the combinators take
+  the minimum. The flag of the *sampled* lobe is the one that says what happened.
+  The rest of the renderer does not mind, because a smooth lobe's density is so
+  large that it wins every weighting.
+- **A grey floor came out green.** All paths and photons of a sample shared one set
+  of wavelengths, so that a photon's lanes were the path's lanes. The error of a
+  spectral estimate is then the same in every pixel and does not average out over
+  the image: 3 to 9% after 64 samples, and 40% in the first few. Every path keeps
+  its own wavelengths, and photons are matched to them.
+- **Bright dots on the ceiling**, from photons thousands of times heavier than the
+  usual one. Remembering requests for longer did nothing, and neither did sending
+  15% of photons anywhere. The cause was that a photon's cell was asked for once for
+  each pixel it covered, whatever it carried. Distant water lit a good part of the
+  ceiling through few, heavy photons, and few is what they stayed. Requests are now
+  in proportion to what was delivered.
+- **Murky water read 9% dark**, which looked like a missing kind of path. It was the
+  collecting sphere, half a unit across in water one unit deep, most of it outside.
+  Shrinking the radius and seeing the error follow took one render.
+
+**Measure before blaming the likely cause.** The dots were put down to the emission
+density three times. Recording the largest value of each factor in turn, in a spare
+word of a buffer, took two renders and ruled out all but one.

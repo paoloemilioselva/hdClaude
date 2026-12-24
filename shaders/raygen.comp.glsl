@@ -113,7 +113,7 @@ void main()
     // full rather than a weighted share of it.
     pathScatterPdf.values[index] = 0.0;
     // The full packet, until a dispersive surface forces a choice of one.
-    pathHeroOnly.values[index] = 0u;
+    pathFlags.values[index] = 0u;
     // No surface yet, so no light link to answer to.
     pathLastInstance.values[index] = -1;
     // A camera ray starts in the medium the camera is in: vacuum, unless the

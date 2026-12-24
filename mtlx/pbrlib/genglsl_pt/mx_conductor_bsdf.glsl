@@ -139,7 +139,7 @@ void hdclaude_conductor_bsdf(ClosureData closureData, float weight, vec3 ior_n, 
         bsdf.pdf = dot(N, L) > 0.0
                        ? mx_pt_ggx_VNDF_reflection_PDF(Ht, safeAlpha, G1V, NdotV)
                        : 0.0;
-        bsdf.isDelta = min(roughness.x, roughness.y) <= M_FLOAT_EPS ? 1.0 : 0.0;
+        hdclaude_finish_specular(bsdf, min(roughness.x, roughness.y) <= M_FLOAT_EPS);
 
         // The closure reports its own albedo. No surface-model name is
         // consulted, which is what lets reconstruction guides work for an

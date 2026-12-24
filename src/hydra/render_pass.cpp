@@ -69,6 +69,9 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (cameraNearClip)
                          (meniscusHeight)
                          (meniscusContactAngle)
+                         (caustics)
+                         (causticPhotons)
+                         (causticRadius)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -475,6 +478,43 @@ void HdClaudeRenderPass::ResolveMeniscus(hdclaude::RenderSettings& settings)
     }
     if (report != _reportedMeniscus) {
         _reportedMeniscus = report;
+        if (!report.empty()) {
+            TF_WARN("hdClaude: %s.", report.c_str());
+        }
+    }
+}
+
+void HdClaudeRenderPass::ResolveCaustics(hdclaude::RenderSettings& settings)
+{
+    const hdclaude::RenderSettings defaults;
+    settings.caustics =
+        _renderDelegate->GetRenderSetting<bool>(_tokens->caustics, defaults.caustics);
+    const int photons = _renderDelegate->GetRenderSetting<int>(
+        _tokens->causticPhotons, static_cast<int>(defaults.causticPhotons));
+    const float radius = _renderDelegate->GetRenderSetting<float>(
+        _tokens->causticRadius, defaults.causticRadius);
+    // Fifty-two bytes each, and a quarter more of them: a gigabyte.
+    constexpr int kMostPhotons = 1 << 24;
+
+    std::string report;
+    if (photons > 0 && photons <= kMostPhotons) {
+        settings.causticPhotons = static_cast<std::uint32_t>(photons);
+    } else {
+        settings.causticPhotons = defaults.causticPhotons;
+        report = TfStringPrintf("%d caustic photons a sample is not between 1 and "
+                                "%d, so %u are used",
+                                photons, kMostPhotons, settings.causticPhotons);
+    }
+    if (radius > 0.0f && std::isfinite(radius)) {
+        settings.causticRadius = radius;
+    } else {
+        settings.causticRadius = defaults.causticRadius;
+        report += std::string(report.empty() ? "" : "; ") +
+                  TfStringPrintf("a caustic radius of %g pixels is not a radius, "
+                                 "so %g is used", radius, settings.causticRadius);
+    }
+    if (report != _reportedCaustics) {
+        _reportedCaustics = report;
         if (!report.empty()) {
             TF_WARN("hdClaude: %s.", report.c_str());
         }
@@ -1577,6 +1617,7 @@ void HdClaudeRenderPass::_Execute(
     settings.cameraNearClip = _renderDelegate->GetRenderSetting<bool>(
         _tokens->cameraNearClip, true);
     ResolveMeniscus(settings);
+    ResolveCaustics(settings);
     // Named rather than numbered, and matched exactly: anything that is not
     // "volume" is coverage, so a typo renders the schema's own model rather
     // than silently selecting the one that needs an invented length scale.

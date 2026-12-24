@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -7405,6 +7406,182 @@ int main()
                 CHECK_NEAR(rows(furnace, top, -0.03f, 1.0f), 1.0, 0.03);
                 CHECK_NEAR(rows(furnace, top, -0.03f, 0.05f), 1.0, 0.08);
                 CHECK_NEAR(rows(furnace, top, -1.0f, -0.1f), 1.0, 0.03);
+            }
+        }
+
+        // --- Caustics --------------------------------------------------------
+        //
+        // A sun over a pool: a grey floor half way down a box of water with an
+        // index of 1.33, seen from straight above. No camera path finds that sun
+        // through the surface, so all of this light is photons
+        // (docs/caustics.md).
+        {
+            const CompiledMaterial grey = MakeDiffuseMaterial(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Color3(0.5f, 0.5f, 0.5f), "caustic floor");
+            const auto water = [&](float absorption, float scattering,
+                                   const char* name) {
+                return MakeScatteringMedium(
+                    libraries, compiler, tracer.ShadeKernelSource(),
+                    mx::Vector3(absorption, absorption, absorption),
+                    mx::Vector3(scattering, scattering, scattering), 0.6f, name,
+                    1.33f);
+            };
+            const CompiledMaterial clear = water(0.0f, 0.0f, "caustic clear");
+            const CompiledMaterial absorbing = water(0.4f, 0.0f, "caustic absorbing");
+            const CompiledMaterial murky = water(0.1f, 0.6f, "caustic murky");
+            CHECK(!grey.spirv.empty() && !clear.spirv.empty() &&
+                  !absorbing.spirv.empty() && !murky.spirv.empty());
+
+            constexpr double kPi = 3.14159265358979;
+            RenderSettings settings;
+            settings.samplesPerPixel = 64;
+            for (int i = 0; i < 3; ++i) {
+                settings.environmentColor[i] = 0.0f;
+                settings.sunRadiance[i] = 0.0f;
+            }
+            // The floor at z = 0, the water from -1 to 1, the sun `tilt` off
+            // the vertical and delivering `pi` across its own beam.
+            const auto pool = [&](const CompiledMaterial& medium, double tilt,
+                                  float angularRadius) {
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.prototypes.push_back(MakeBoxFaces(0x3Fu, "pool"));
+                scene.instances.push_back(
+                    {0, Transform(5.0f, 5.0f, 1.0f, 0.0f, 0.0f, 0.0f), 0, true});
+                scene.instances.push_back(
+                    {1, Transform(6.0f, 6.0f, 1.0f, 0.0f, 0.0f, 0.0f), 1, true});
+                Light sun;
+                sun.type = static_cast<std::uint32_t>(LightType::Distant);
+                sun.direction[0] = static_cast<float>(-std::sin(tilt));
+                sun.direction[1] = 0.0f;
+                sun.direction[2] = static_cast<float>(-std::cos(tilt));
+                sun.angularRadius = angularRadius;
+                const double solidAngle = 2.0 * kPi * (1.0 - std::cos(angularRadius));
+                for (float& channel : sun.radiance) {
+                    channel = static_cast<float>(kPi / solidAngle);
+                }
+                sun.visibleGeometry = 1;
+                scene.lights.push_back(sun);
+                tracer.SetScene(scene, {grey, medium});
+            };
+            // Windows on the side away from the sun, whose reflection in the
+            // surface is no caustic.
+            const std::vector<float> across = {0.15f, 0.3f};
+            const std::vector<float> down = {0.2f, 0.35f, 0.5f, 0.65f, 0.8f};
+            const auto render = [&](const char* name) {
+                std::vector<float> image =
+                    tracer.Render(kWidth, kHeight, LookDownZ(6.0f), settings);
+                SavePpm(image, name);
+                return image;
+            };
+            // The mean over the windows of what is seen, or of its ratio to a
+            // value given for each one's line of sight.
+            const auto mean = [&](const std::vector<float>& image,
+                                  const std::function<double(double)>& expected) {
+                double sum = 0.0;
+                for (const float x : across) {
+                    for (const float y : down) {
+                        const double tangent =
+                            0.5 * std::hypot(2.0 * x - 1.0, 2.0 * y - 1.0);
+                        sum += Luminance(Window(image, x, y, 5)) /
+                               expected(std::sin(std::atan(tangent)));
+                    }
+                }
+                return sum / static_cast<double>(across.size() * down.size());
+            };
+            const auto one = [](double) { return 1.0; };
+            const auto refracted = [](double sine) {
+                return std::sqrt(1.0 - sine * sine / (1.33 * 1.33));
+            };
+            const auto through = [&](double sine) {
+                // One minus Fresnel's reflectance, from air into the water.
+                const double c = std::sqrt(1.0 - sine * sine);
+                const double t = refracted(sine);
+                const double s = (c - 1.33 * t) / (c + 1.33 * t);
+                const double p = (1.33 * c - t) / (1.33 * c + t);
+                return 1.0 - 0.5 * (s * s + p * p);
+            };
+
+            // Two bounces: the surface and the floor, and nothing the floor
+            // sends back up. The beam carries pi cos(tilt) T to it, over an area
+            // the surface does not change, and the camera reads rho / pi of
+            // that, over n^2 and less its own crossing.
+            settings.maxBounces = 2;
+            for (const double tilt : {0.0, 0.7}) {
+                const double sine = std::sin(tilt);
+                for (const bool absorbs : {false, true}) {
+                    const auto expected = [&](double view) {
+                        const double way =
+                            1.0 / refracted(sine) + 1.0 / refracted(view);
+                        return 0.5 * std::cos(tilt) * through(sine) *
+                               through(view) / (1.33 * 1.33) *
+                               (absorbs ? std::exp(-0.4 * way) : 1.0);
+                    };
+                    pool(absorbs ? absorbing : clear, tilt, 0.005f);
+                    const double ratio = mean(
+                        render(absorbs ? "caustic-absorbing" : "caustic-clear"),
+                        expected);
+                    std::printf("  caustics in %s water, the sun %.1f off vertical: "
+                                "%.4f of expected (%u photons)\n",
+                                absorbs ? "absorbing" : "clear", tilt, ratio,
+                                tracer.CausticPhotonsStored());
+                    CHECK(tracer.CausticPhotonsStored() > 0u);
+                    CHECK_NEAR(ratio, 1.0, 0.02);
+                }
+            }
+
+            // Everything else has no closed form, but a wide enough sun can be
+            // found by chance. With its disc in the scene the camera's paths
+            // find it, slowly, and with photons the same paths leave it to
+            // them: the two must agree, scattering in the water included.
+            // Collected close by, because this picture is small and the reach
+            // is in pixels: a sphere of them that leaves the water finds less.
+            settings.maxBounces = 8;
+            settings.causticRadius = 0.7f;
+            for (const bool scatters : {false, true}) {
+                pool(scatters ? murky : clear, 0.5, 0.35f);
+                settings.lightGeometry = true;
+                settings.caustics = false;
+                settings.samplesPerPixel = 512;
+                const double found = mean(
+                    render(scatters ? "caustic-murky-paths" : "caustic-wide-paths"),
+                    one);
+                CHECK(tracer.CausticPhotonsStored() == 0u);
+                settings.caustics = true;
+                settings.samplesPerPixel = 48;
+                const double sent = mean(render(scatters ? "caustic-murky-photons"
+                                                         : "caustic-wide-photons"),
+                                         one);
+                settings.lightGeometry = false;
+                const double hidden = mean(render("caustic-hidden"), one);
+                std::printf("  a wide sun over %s water: %.4f by chance, %.4f by "
+                            "photons, %.4f with its disc hidden\n",
+                            scatters ? "murky" : "clear", found, sent, hidden);
+                CHECK_NEAR(sent, found, (scatters ? 0.05 : 0.03) * found);
+                CHECK_NEAR(hidden, sent, 0.02 * sent);
+            }
+
+            // With nothing smooth in the scene there is nothing for photons to
+            // do, and they change nothing: not one bit.
+            {
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.instances.push_back(
+                    {0, Transform(5.0f, 5.0f, 1.0f, 0.0f, 0.0f, 0.0f), 0, true});
+                Light sun;
+                sun.type = static_cast<std::uint32_t>(LightType::Distant);
+                sun.direction[0] = -0.6f;
+                sun.direction[1] = 0.0f;
+                sun.direction[2] = -0.8f;
+                sun.angularRadius = 0.005f;
+                scene.lights.push_back(sun);
+                tracer.SetScene(scene, {grey, clear});
+                settings.samplesPerPixel = 4;
+                const std::vector<float> with = render("caustic-none");
+                CHECK(tracer.CausticPhotonsStored() == 0u);
+                settings.caustics = false;
+                CHECK(with == render("caustic-none"));
             }
         }
 

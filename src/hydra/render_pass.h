@@ -201,6 +201,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// `settings`: the height from millimetres to the stage's units, and a
     /// value that cannot be used reported once.
     void ResolveMeniscus(hdclaude::RenderSettings& settings);
+    /// The caustics settings, into `settings`, and the last thing said about
+    /// them.
+    void ResolveCaustics(hdclaude::RenderSettings& settings);
+    std::string _reportedCaustics;
     std::string _reportedTextureBudget;
     bool _reportedMetersPerUnit = false;
     std::string _reportedUnavailable;

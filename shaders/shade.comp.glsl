@@ -12,6 +12,7 @@
 
 #include "path_state.glsl"
 #include "surface_point.glsl"
+#include "caustics.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -54,7 +55,9 @@ layout(push_constant) uniform ShadeParams {
 
     /// 0 shades the material's group of the sorted queue. 1 answers, in one
     /// invocation, which interior the camera is in, for the hit the camera
-    /// medium probe found on this material (shade_camera_medium).
+    /// medium probe found on this material (shade_camera_medium). 2 shades a
+    /// caustic photon: it is stored here, or scattered on by a delta surface,
+    /// and never lit (caustics.glsl).
     uint mode;
 } shadeParams;
 
@@ -201,6 +204,8 @@ void main()
         return;
     }
 
+    const bool photon = shadeParams.mode == 2u;
+
     // This material's group of the sorted queue. The sort has already
     // established that every path in it hit geometry and that this material
     // shades it, so neither test is repeated here. The bound is still needed:
@@ -291,13 +296,13 @@ void main()
     // Not in a facing-ratio frame, whose paths end at this surface: there is no
     // direction to carry, and collapsing would only make its colour noisy.
     if (frame.facingRatio == 0u && shadeParams.dispersionAbbe > 0.0 &&
-        pathHeroOnly.values[path] == 0u)
+        (pathFlags.values[path] & HDCLAUDE_PATH_HERO) == 0u)
     {
         throughput.x *= float(HDCLAUDE_SPECTRAL_LANES);
         throughput.y = 0.0;
         throughput.z = 0.0;
         throughput.w = 0.0;
-        pathHeroOnly.values[path] = 1u;
+        pathFlags.values[path] |= HDCLAUDE_PATH_HERO;
     }
 
     // --- Reconstruction guides ----------------------------------------------
@@ -312,7 +317,7 @@ void main()
     // differ from the kernel before the block existed, which is the driver
     // compiling a different program -- the floating-point bits of unrelated
     // expressions move when the code around them does -- and not this pass.
-    if (shadeParams.bounce == 0u)
+    if (shadeParams.bounce == 0u && !photon)
     {
         hdclaude_sample_u = vec3(0.5);
         ClosureData guideData = ClosureData(CLOSURE_TYPE_PT_SAMPLE, vec3(0.0), V,
@@ -370,7 +375,7 @@ void main()
     // a normal map still shows. Carried as RGB, not as a spectrum, so every
     // sample is the exact colour (hdclaude_film_emission). The path ends here:
     // no shadow ray, no scattered ray.
-    if (frame.facingRatio != 0u)
+    if (frame.facingRatio != 0u && !photon)
     {
         hdclaude_sample_u = vec3(0.5);
         ClosureData albedoData = ClosureData(CLOSURE_TYPE_PT_SAMPLE, vec3(0.0), V,
@@ -400,6 +405,8 @@ void main()
     }
 
     // --- Emission -----------------------------------------------------------
+    if (!photon)
+    {
     ClosureData emissionData = ClosureData(CLOSURE_TYPE_EMISSION, vec3(0.0), V,
                                            point.shadingNormal, point.position, 1.0);
     hdclaude_material_shade(emissionData);
@@ -407,6 +414,7 @@ void main()
     pathRadiance.values[path] +=
         throughput * hdclaude_emitted_in(pathIndex.values[path]) *
         hdclaude_upsample_emission(hdclaude_emission, lambda);
+    }
 
     // --- Next-event estimation ----------------------------------------------
     //
@@ -424,6 +432,7 @@ void main()
     // exception: it is a delta emitter with no solid angle to hit, added as a
     // disc on the camera ray alone, and weighing it would discard the half of
     // its contribution that has no second strategy to recover it.
+    if (!photon)
     {
         // One emitter per bounce, chosen uniformly among the analytic lights
         // and the environment. The environment is an emitter here rather than
@@ -531,7 +540,15 @@ void main()
                 lightSample.direction, V, point.shadingNormal, point.position,
                 1.0);
             vec3 lightOffset = hdclaude_spectral_offset(lightData);
+            // Beyond a rough vertex, what a smooth lobe takes from a light that
+            // sends photons is a caustic, and theirs (caustics.glsl).
+            hdclaude_rough_only =
+                (pathFlags.values[path] &
+                 (HDCLAUDE_PATH_ROUGH | HDCLAUDE_PATH_CAUSTIC)) != 0u &&
+                !environmentSample && !sunSample &&
+                hdclaude_sends_photons(emitter);
             hdclaude_material_shade(lightData);
+            hdclaude_rough_only = false;
 
             // A delta closure has no finite response at any single direction,
             // so next-event estimation contributes nothing to it and the
@@ -724,8 +741,129 @@ void main()
             }
         }
     }
+    // --- Caustics ------------------------------------------------------------
+    //
+    // A photon that has come through a smooth surface is stored if this one has
+    // a lobe that is not smooth; a camera path collects the photons stored
+    // around it, by those lobes. Both ask the material the same question, so it
+    // is asked in one place: every call of it is a copy of the material's whole
+    // graph.
+    if (photon ? (pathFlags.values[path] & HDCLAUDE_PATH_CAUSTIC) != 0u
+               : frame.causticPhotons > 0u)
+    {
+        vec3 incoming = vec3(0.0);   // towards the light
+        vec4 flux = vec4(0.0);
+        float radius = 1.0;
+        uint chosenCell = HDCLAUDE_CAUSTIC_NONE;
+        bool asks = false;
+        if (!photon)
+        {
+            // One photon of those found stands for all of them, chosen by what
+            // it carries: next to a caustic they arrive from almost the same
+            // direction, and the material is then evaluated once.
+            asks = hdclaude_caustic_votes(path, rng);
+            radius = hdclaude_caustic_radius(point.position, false);
+            vec4 spectra[HDCLAUDE_CAUSTIC_LIGHTS];
+            hdclaude_caustic_spectra(lambda, spectra);
+            uint gatherRng = rng ^ 0x7f4a7c15u;
+            float total = 0.0;
+            float chosenWeight = 0.0;
+            HDCLAUDE_CAUSTIC_FOR_EACH(point.position, radius, false,
+            {
+                vec3 offset = photon.position - point.position;
+                float height = dot(offset, point.geometricNormal);
+                float inside = 1.0 - (dot(offset, offset) - height * height) /
+                                         (radius * radius);
+                // On this surface, not on another that passes within reach.
+                if (inside > 0.0 && abs(height) < 0.25 * radius &&
+                    hdclaude_linked(record.x,
+                                    lights.values[hdclaude_caustic_light(photon)]
+                                        .lightLink))
+                {
+                    vec4 carried =
+                        hdclaude_caustic_flux(photon, lambda, spectra) * inside;
+                    float weight = dot(abs(carried), vec4(1.0));
+                    total += weight;
+                    if (hdclaude_random(gatherRng) * total < weight)
+                    {
+                        chosenWeight = weight;
+                        chosenCell = photon.tag & (HDCLAUDE_CAUSTIC_CELLS - 1u);
+                        incoming = -photon.direction;
+                        flux = carried;
+                    }
+                }
+            })
+            if (chosenWeight > 0.0)
+            {
+                flux *= total / chosenWeight;
+            }
+        }
+        bool lit = dot(flux, flux) > 0.0;
+        if (photon || asks || lit)
+        {
+            // Towards the photon's light, or with none to ask about, whether
+            // the surface scatters light from either of its sides at all.
+            vec4 response = vec4(0.0);
+            hdclaude_rough_only = true;
+            hdclaude_sample_u = vec3(0.5);
+            for (int side = 0; side < (lit ? 1 : 2); ++side)
+            {
+                vec3 L = lit ? incoming
+                             : (side == 0 ? point.frontGeometricNormal
+                                          : -point.frontGeometricNormal);
+                ClosureData causticData = ClosureData(
+                    dot(L, point.frontGeometricNormal) > 0.0
+                        ? CLOSURE_TYPE_REFLECTION
+                        : CLOSURE_TYPE_TRANSMISSION,
+                    L, V, point.shadingNormal, point.position, 1.0);
+                vec3 causticOffset = hdclaude_spectral_offset(causticData);
+                hdclaude_material_shade(causticData);
+                response = hdclaude_response_spectrum(causticOffset, lambda);
+                if (dot(response, response) > 0.0)
+                {
+                    break;
+                }
+            }
+            hdclaude_rough_only = false;
+
+            if (dot(response, response) > 0.0)
+            {
+                if (photon)
+                {
+                    hdclaude_caustic_store(point.position, rayDirection,
+                                           throughput, path, false);
+                }
+                else if (lit)
+                {
+                    // The photons' power over the area is the light with its
+                    // cosine already in it, and so is the response. A path
+                    // carries L / n^2, the photons plain power.
+                    //
+                    // The two cosines are of two normals, and where light only
+                    // grazes the true surface their ratio has no bound. It is
+                    // given one, which nothing flat ever reaches.
+                    float cosine =
+                        max(max(abs(dot(incoming, point.geometricNormal)),
+                                0.25 * abs(dot(incoming, point.shadingNormal))),
+                            1.0e-3);
+                    float index = pathIndex.values[path];
+                    // Epanechnikov's kernel in the plane.
+                    pathRadiance.values[path] +=
+                        throughput * flux * response *
+                        (2.0 / (3.14159265359 * radius * radius * cosine * index *
+                                index));
+                    hdclaude_caustic_want_photon(chosenCell, path, rng);
+                }
+                if (asks)
+                {
+                    hdclaude_caustic_want(point.position, path, rng);
+                }
+            }
+        }
+    }
+
     // --- Scatter -------------------------------------------------------------
-    if (shadeParams.bounce + 1u >= frame.maxBounces)
+    if (!photon && shadeParams.bounce + 1u >= frame.maxBounces)
     {
         pathThroughput.values[path] = vec4(0.0);
         pathRng.values[path] = rng;
@@ -740,6 +878,9 @@ void main()
                                          point.shadingNormal, point.position, 1.0);
     hdclaude_material_shade(sampleData);
     vec3 L = hdclaude_bsdf.sampledL;
+    // Of the lobe that was sampled, where the evaluation below answers for the
+    // closure as a whole.
+    bool sampledSmooth = hdclaude_bsdf.isDelta > 0.5;
 
     // The interior the selected lobe encloses, read here and not later.
     //
@@ -846,13 +987,28 @@ void main()
     // so it stores zero and takes the environment in full.
     pathScatterPdf.values[path] =
         hdclaude_bsdf.isDelta < 0.5 ? pdf : 0.0;
+    if (photon && !sampledSmooth)
+    {
+        // Stored above, if it was to be.
+        pathThroughput.values[path] = vec4(0.0);
+        return;
+    }
+    if (frame.causticPhotons > 0u)
+    {
+        uint flags = pathFlags.values[path];
+        pathFlags.values[path] =
+            !sampledSmooth ? (flags & HDCLAUDE_PATH_HERO) | HDCLAUDE_PATH_ROUGH
+            : photon || (flags & HDCLAUDE_PATH_ROUGH) != 0u
+                ? flags | HDCLAUDE_PATH_CAUSTIC
+                : flags;
+    }
     // And the surface the ray leaves, whose light links decide what an emitter
     // it reaches contributes.
     pathLastInstance.values[path] = record.x;
 
     // Russian roulette after a few bounces, so a long dim path is terminated
     // with a compensating weight rather than traced to the depth limit.
-    if (shadeParams.bounce >= 2u)
+    if (shadeParams.bounce >= 2u && !photon)
     {
         // The path's *magnitude*, not its largest signed lane.
         //

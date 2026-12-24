@@ -293,7 +293,7 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
                        ? mx_pt_ggx_VNDF_reflection_PDF(Ht, safeAlpha, G1V, NdotV) *
                              reflectProbability
                        : 0.0;
-        bsdf.isDelta = smoothSurface ? 1.0 : 0.0;
+        hdclaude_finish_specular(bsdf, smoothSurface);
     }
     else if (closureData.closureType == CLOSURE_TYPE_TRANSMISSION)
     {
@@ -356,7 +356,7 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
                 : 1.0 - clamp(mx_pt_luminance_weight(F), 0.0, 1.0);
         bsdf.pdf = pdfH * jacobian * refractProbability;
 
-        bsdf.isDelta = smoothSurface ? 1.0 : 0.0;
+        hdclaude_finish_specular(bsdf, smoothSurface);
     }
 }
 

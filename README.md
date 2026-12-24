@@ -66,6 +66,7 @@ The architecture is written down before it is built, and updated as it is.
 | [MaterialX code generation](docs/materialx-codegen.md) | the `genglsl_pt` target, closures, combinators |
 | [Spectral rendering](docs/spectral-rendering.md) | wavelengths, upsampling, illuminants, the sensor |
 | [Wavefront integrator](docs/wavefront-integrator.md) | path state, queues, kernels, scheduling |
+| [Caustics](docs/caustics.md) | sunlight through and off water, glass and mirrors |
 | [DLSS integration](docs/dlss-integration.md) | backends, guides, frame metadata, boundaries |
 | [Render stats](docs/render-stats.md) | what a render cost, live in Houdini and usdview, at no cost to it |
 | [Lessons from hdCodex](docs/lessons-from-hdcodex.md) | defects inherited from the predecessor as rules |

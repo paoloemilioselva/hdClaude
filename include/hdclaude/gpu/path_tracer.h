@@ -323,6 +323,23 @@ struct RenderSettings {
     float meniscusContactAngle = 0.0f;
     static constexpr float kMaxMeniscusContactAngle = 80.0f;
 
+    /// Whether distant lights shine through and off mirror-smooth surfaces onto
+    /// everything else: the bright net on the floor of a pool, the light a
+    /// water surface throws on a ceiling, the shafts under it.
+    ///
+    /// Those are paths no camera path finds (docs/caustics.md), so without this
+    /// a distant light puts nothing at all behind water or glass. Photons are
+    /// traced from the light for each sample and gathered where camera paths
+    /// land. Costs nothing in a scene with no distant light.
+    bool caustics = true;
+
+    /// Photons traced for each sample.
+    std::uint32_t causticPhotons = 262144;
+
+    /// How far around a point its photons are gathered, in pixels of the image.
+    /// Smaller is sharper and takes more samples to settle.
+    float causticRadius = 3.0f;
+
     /// How a Gaussian splat cloud is transported.
     ///
     /// The two readings of the schema are genuinely different pictures, not a
@@ -812,6 +829,10 @@ class PathTracer {
     /// interior, which `CameraInMedium` answers.
     int CameraMediumMaterial() const { return _cameraMediumMaterial; }
 
+    /// The caustic photons the last call stored, over all its samples; zero
+    /// when it traced none. See RenderSettings::caustics.
+    std::uint32_t CausticPhotonsStored() const { return _lastCausticPhotons; }
+
     /// Whether the last call's camera rays started inside a medium.
     bool CameraInMedium() const { return _cameraInMedium; }
 
@@ -1151,6 +1172,24 @@ class PathTracer {
     VulkanBuffer _lightTable;
     std::uint32_t _lightCount = 0;
 
+    // --- Caustics (shaders/caustics.glsl) ----------------------------------
+    /// The photons of the sample being traced, their hash grid, and where the
+    /// lights should send them. Placeholders until a frame traces any.
+    VulkanBuffer _causticPhotons;
+    VulkanBuffer _causticHeads;
+    VulkanBuffer _causticGuide;
+    std::uint32_t _causticCapacity = 0;
+    /// The distant lights that send photons, at most four.
+    std::vector<std::uint32_t> _causticLights;
+    /// A sphere around everything in the scene.
+    float _causticScene[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    /// Whether the guide holds requests from this scene.
+    bool _causticGuided = false;
+    /// Calls still to go without photons, after one in which none was stored.
+    std::uint32_t _causticIdleCalls = 0;
+    std::uint32_t _lastCausticPhotons = 0;
+    void EnsureCaustics(std::uint32_t photons);
+
     /// Which light-linking categories each instance belongs to: `_linkWords`
     /// 32-bit words an instance, one bit a category, indexed by the custom
     /// index a ray query reports. Always a real buffer, so a descriptor can
@@ -1299,6 +1338,7 @@ class PathTracer {
     ComputePipeline _film;
     ComputePipeline _guides;
     ComputePipeline _specularHit;
+    ComputePipeline _caustics;
     std::vector<ComputePipeline> _shade;
     /// What each of `_shade` was built from (SpirvKey). A publication keeps
     /// the pipeline of every material whose program did not change -- moving
@@ -1540,6 +1580,7 @@ class PathTracer {
         VkDescriptorSet filmSet = VK_NULL_HANDLE;
         VkDescriptorSet guidesSet = VK_NULL_HANDLE;
         VkDescriptorSet specularHitSet = VK_NULL_HANDLE;
+        VkDescriptorSet causticsSet = VK_NULL_HANDLE;
         std::vector<VkDescriptorSet> shadeSets;
 
         /// The resource generation these sets were written against. Zero means

@@ -5,6 +5,7 @@
 #include "cutout.glsl"
 #include "fog.glsl"
 #include "meniscus.glsl"
+#include "caustics.glsl"
 
 // Closest-hit traversal for the active queue, and the volumetric walk that
 // happens on the way.
@@ -1023,6 +1024,8 @@ void main()
         extend_camera_medium();
         return;
     }
+    // A caustic photon rather than a camera path (caustics.glsl).
+    const bool photon = extendParams.mode == 4u;
     if (extendParams.mode == 3u)
     {
         if (gl_GlobalInvocationID.x < frame.pathCount)
@@ -1052,7 +1055,9 @@ void main()
 
     // The ray, folded into the call's hash before anything is traced with it.
     // Every bit of both vectors, because the question is whether two processes
-    // build the same ray and not whether they build a similar one.
+    // build the same ray and not whether they build a similar one. Not a
+    // photon's: where those are sent depends on the order paths asked for them.
+    if (!photon)
     {
         uint raySeed = path * 2654435761u;
         raySeed ^= floatBitsToUint(origin.x) * 2246822519u;
@@ -1214,7 +1219,60 @@ void main()
     // throughput is not updated until the walk finishes.
     float rouletteWeight = 1.0;
 
-    for (int step = 0; step <= kMaxWalkSteps; ++step)
+    // A photon in a medium flies to its first collision and stops there. What it
+    // leaves is an estimate of the light passing that point, so the distance is
+    // proposed from the whole extinction and the scattering is not in the
+    // weight: the camera path that gathers it brings its own.
+    if (photon && inMedium)
+    {
+        extend_closest(origin, direction, false, path, rng, hitGeometry,
+                       tGeometry, barycentrics, instance, primitive);
+        light = hdclaude_nearest_light(origin, direction, tGeometry, tLight,
+                                       lightNormal);
+        float tBoundary = (light >= 0) ? tLight : tGeometry;
+        float flight = 1.0e30;
+        // Not in a subsurface interior (kind 3): only a rough boundary leads
+        // into one, and photons end at those.
+        if (scatters && !reflectance)
+        {
+            uint lane = min(uint(hdclaude_random(rng) *
+                                 float(HDCLAUDE_SPECTRAL_LANES)),
+                            uint(HDCLAUDE_SPECTRAL_LANES - 1));
+            flight = -log(max(1.0e-8, 1.0 - hdclaude_random(rng))) /
+                     max(sigmaT[lane], 1.0e-30);
+        }
+        if (flight < tBoundary)
+        {
+            vec4 left = exp(-sigmaT * flight);
+            float density = 0.25 * dot(sigmaT, left);
+            if ((pathFlags.values[path] & HDCLAUDE_PATH_CAUSTIC) != 0u &&
+                density > 0.0)
+            {
+                hdclaude_caustic_store(origin + direction * flight, direction,
+                                       throughput * left / density, path, true);
+            }
+            throughput = vec4(0.0);
+        }
+        else if (tBoundary > 1.0e29)
+        {
+            throughput = vec4(0.0);
+        }
+        else
+        {
+            vec4 left = exp(-sigmaT * tBoundary);
+            float density = scatters && !reflectance
+                                ? 0.25 * dot(left, vec4(1.0))
+                                : 1.0;
+            throughput = density > 0.0 ? throughput * left / density : vec4(0.0);
+        }
+        if (!(dot(throughput, throughput) > 0.0))
+        {
+            hitGeometry = false;
+            light = -1;
+        }
+    }
+
+    for (int step = 0; step <= kMaxWalkSteps && !(photon && inMedium); ++step)
     {
         // Primary while it is still the camera's ray: the first bounce, and
         // no collision in a medium yet (README semantics rule 3).
@@ -1299,6 +1357,24 @@ void main()
         ++collisions;
 
         origin = origin + direction * flight;
+
+        // Sunlight focused by the medium's own surface, scattered here towards
+        // the camera. The walk so far weighs what it does at a boundary: the
+        // density of this sequence over the mean of the four lanes'.
+        if (frame.causticPhotons > 0u && !reflectance)
+        {
+            vec4 logDensity = float(collisions) * log(max(sigmaS, vec4(1.0e-30)))
+                              - sigmaS * distance;
+            float peak = max(max(logDensity.x, logDensity.y),
+                             max(logDensity.z, logDensity.w));
+            vec4 density = exp(logDensity - peak);
+            pathRadiance.values[path] +=
+                throughput * density / (0.25 * dot(density, vec4(1.0))) *
+                exp(-sigmaA * distance) * rouletteWeight *
+                hdclaude_caustic_in_scatter(origin, direction,
+                                            mediumExtinction.w, path, rng);
+        }
+
         direction = hdclaude_sample_phase(
             direction, mediumExtinction.w,
             vec2(hdclaude_random(rng), hdclaude_random(rng)));
@@ -1437,6 +1513,13 @@ void main()
             hitGeometry = false;
             light = -1;
         }
+        else if (event == 1 && photon)
+        {
+            // Fog gathers no caustics, so one that collides in it is lost.
+            throughput = vec4(0.0);
+            hitGeometry = false;
+            light = -1;
+        }
         else if (event == 1)
         {
             fogScattered = true;
@@ -1461,6 +1544,9 @@ void main()
                 pathScatterPdf.values[path] = hdclaude_fog_phase(
                     lobeAnisotropy, lobeWeight, direction, scattered);
                 pathLastInstance.values[path] = fogInstance;
+                // No photons are collected in fog, so what lights it through a
+                // smooth surface is still this path's to find.
+                pathFlags.values[path] &= HDCLAUDE_PATH_HERO;
 
                 // Roulette as a surface vertex has it, from the same bounce.
                 if (extendParams.bounce >= 2u)
@@ -1507,6 +1593,12 @@ void main()
     if (collisions > 0)
     {
         pathScatterPdf.values[path] = 0.0;
+        // Photons are collected at a collision (caustics.glsl).
+        if (frame.causticPhotons > 0u)
+        {
+            pathFlags.values[path] =
+                (pathFlags.values[path] & HDCLAUDE_PATH_HERO) | HDCLAUDE_PATH_ROUGH;
+        }
     }
 
     ivec4 record = ivec4(-1, -1, 0, 0);
@@ -1548,7 +1640,7 @@ void main()
     // The hit, folded into the call's hash. Keyed on the path as well as the
     // geometry, so two rays swapping which triangle they found is a change and
     // not a cancellation.
-    if (hitGeometry)
+    if (hitGeometry && !photon)
     {
         // Through a local, because `hdclaude_pcg` advances the state it is
         // given and so takes it `inout`.

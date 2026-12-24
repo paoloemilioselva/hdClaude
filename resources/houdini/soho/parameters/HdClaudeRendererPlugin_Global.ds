@@ -714,6 +714,72 @@
         disablewhen "{ meniscusContactAngle_control == block } { meniscusContactAngle_control == none }"
     }
     parm {
+        name    "caustics_control"
+        label   "Caustics"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "caustics"
+        label   "Caustics"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ caustics_control == block } { caustics_control == none }"
+    }
+    parm {
+        name    "causticPhotons_control"
+        label   "Caustic photons per sample"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "causticPhotons"
+        label   "Caustic photons per sample"
+        type    int
+        size    1
+        default { 262144 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ causticPhotons_control == block } { causticPhotons_control == none }"
+    }
+    parm {
+        name    "causticRadius_control"
+        label   "Caustic radius (pixels)"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'float')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "causticRadius"
+        label   "Caustic radius (pixels)"
+        type    float
+        size    1
+        default { 3.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "float" }
+        disablewhen "{ causticRadius_control == block } { causticRadius_control == none }"
+    }
+    parm {
         name    "textureQuality_control"
         label   "Texture quality"
         type    string

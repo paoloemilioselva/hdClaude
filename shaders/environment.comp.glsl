@@ -1,5 +1,6 @@
 #version 460
 #include "path_state.glsl"
+#include "caustics.glsl"
 
 // Paths that missed geometry: add the environment and retire them.
 //
@@ -233,6 +234,12 @@ void main()
         // and a sun of half a degree too little to see.
         if (distant.type != HDCLAUDE_LIGHT_DISTANT ||
             !hdclaude_light_geometry_visible(distant))
+        {
+            continue;
+        }
+        // A caustic of a light that sends photons, which have delivered it.
+        if ((pathFlags.values[path] & HDCLAUDE_PATH_CAUSTIC) != 0u &&
+            hdclaude_sends_photons(i))
         {
             continue;
         }

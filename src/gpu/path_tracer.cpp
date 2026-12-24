@@ -496,7 +496,7 @@ std::vector<BindingDescription> KernelBindings()
     bindings.push_back(storage(20, "dispatchArgs"));
     bindings.push_back(storage(21, "pathScatterPdf"));
     bindings.push_back(storage(25, "pathMedium"));
-    bindings.push_back(storage(26, "pathHeroOnly"));
+    bindings.push_back(storage(26, "pathFlags"));
     bindings.push_back(storage(27, "guideDepth"));
     bindings.push_back(storage(28, "guideMotion"));
     bindings.push_back(storage(29, "guideSurface"));
@@ -519,6 +519,9 @@ std::vector<BindingDescription> KernelBindings()
     bindings.push_back(storage(41, "hdclaude_texture_flags"));
     bindings.push_back(storage(42, "cameraMedium"));
     bindings.push_back(storage(43, "pathIndex"));
+    bindings.push_back(storage(44, "causticPhotons"));
+    bindings.push_back(storage(45, "causticHeads"));
+    bindings.push_back(storage(46, "causticGuide"));
 
     return bindings;
 }
@@ -537,7 +540,8 @@ struct ShadePush {
     std::uint32_t bounce = 0;
     /// One when the material is a thin-walled sheet. See shade.comp.glsl.
     std::uint32_t thinWalled = 0;
-    /// 0 shades the sorted queue; 1 answers the camera-medium probe.
+    /// 0 shades the sorted queue; 1 answers the camera-medium probe; 2 stores
+    /// or scatters caustic photons.
     std::uint32_t mode = 0;
 };
 
@@ -552,9 +556,31 @@ struct ExtendPush {
     std::uint32_t bounce = 0;
     /// 0 traces; 1 builds the fog majorants (shaders/fog.glsl); 2 finds the
     /// material enclosing the camera (docs/camera-medium.md); 3 puts each ray
-    /// that starts on the near plane in the medium its starting point is in.
+    /// that starts on the near plane in the medium its starting point is in;
+    /// 4 traces caustic photons (shaders/caustics.glsl).
     std::uint32_t mode = 0;
 };
+
+/// Mirrors CausticParams in caustics.comp.glsl.
+struct CausticPush {
+    std::uint32_t mode = 0;
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+};
+
+/// The sizes in shaders/caustics.glsl.
+constexpr std::uint32_t kCausticLights = 4;
+constexpr std::uint32_t kCausticCells = kCausticLights * 256 * 256;
+constexpr std::uint32_t kCausticHeads = 1u << 20;
+constexpr std::uint32_t kCausticRing = 262144;
+constexpr VkDeviceSize kCausticPhotonBytes = 52;
+constexpr VkDeviceSize kCausticGuideHeader = 16;
+/// Surfaces a photon meets, at most. Its light has crossed several smooth ones
+/// by then and is a small part of what the first ones carry.
+constexpr std::uint32_t kCausticBounces = 8;
+/// Calls that go without photons after one in which none was stored: a scene
+/// with a sun and nothing smooth in view should not pay for them.
+constexpr std::uint32_t kCausticIdleCalls = 15;
 
 /// Mirrors CameraMediumSlot in path_state.glsl.
 struct CameraMediumSlot {
@@ -701,6 +727,14 @@ struct FrameBlock {
     /// contact angle in radians. See RenderSettings::meniscusHeight.
     float meniscusScale;
     float meniscusContactAngle;
+    /// See RenderSettings::caustics. Photons a sample, zero for none; the
+    /// lights that send them; the gather radius per unit of distance from the
+    /// eye, and a constant added to it; and a sphere around the scene.
+    std::uint32_t causticPhotons;
+    std::uint32_t causticLightCount;
+    float causticRadius[2];
+    std::uint32_t causticLights[kCausticLights];
+    float causticScene[4];
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -878,6 +912,68 @@ VulkanBuffer MakeStorage(VulkanAllocator& allocator, VkDeviceSize size,
     description.domain = BufferDomain::DeviceLocal;
     description.debugName = name;
     return VulkanBuffer(allocator, description);
+}
+
+/// A sphere around everything in `scene` a ray can meet: centre and radius,
+/// the radius zero for a scene with nothing in it.
+void SceneSphere(const Scene& scene, float out[4])
+{
+    constexpr float kFar = std::numeric_limits<float>::max();
+    struct Box {
+        float lo[3] = {kFar, kFar, kFar};
+        float hi[3] = {-kFar, -kFar, -kFar};
+        void Add(const float* p, float margin)
+        {
+            for (int axis = 0; axis < 3; ++axis) {
+                lo[axis] = std::min(lo[axis], p[axis] - margin);
+                hi[axis] = std::max(hi[axis], p[axis] + margin);
+            }
+        }
+    };
+    std::vector<Box> boxes(scene.prototypes.size());
+    for (std::size_t p = 0; p < boxes.size(); ++p) {
+        const MeshPrototype& prototype = scene.prototypes[p];
+        for (std::size_t i = 0; i + 2 < prototype.positions.size(); i += 3) {
+            boxes[p].Add(prototype.positions.data() + i, 0.0f);
+        }
+        // A segment is two points, each with a radius, then two more words.
+        for (std::size_t i = 0; i + 9 < prototype.segments.size(); i += 10) {
+            const float* segment = prototype.segments.data() + i;
+            boxes[p].Add(segment, segment[3]);
+            boxes[p].Add(segment + 5, segment[8]);
+        }
+    }
+    Box world;
+    for (const MeshInstance& instance : scene.instances) {
+        if (!instance.visible || instance.prototype >= boxes.size()) {
+            continue;
+        }
+        const Box& box = boxes[instance.prototype];
+        if (box.lo[0] > box.hi[0]) {
+            continue;
+        }
+        const float* m = instance.transform.m;
+        for (int corner = 0; corner < 8; ++corner) {
+            const float x = (corner & 1) != 0 ? box.hi[0] : box.lo[0];
+            const float y = (corner & 2) != 0 ? box.hi[1] : box.lo[1];
+            const float z = (corner & 4) != 0 ? box.hi[2] : box.lo[2];
+            const float p[3] = {m[0] * x + m[1] * y + m[2] * z + m[3],
+                                m[4] * x + m[5] * y + m[6] * z + m[7],
+                                m[8] * x + m[9] * y + m[10] * z + m[11]};
+            world.Add(p, 0.0f);
+        }
+    }
+    out[0] = out[1] = out[2] = out[3] = 0.0f;
+    if (world.lo[0] > world.hi[0]) {
+        return;
+    }
+    float squared = 0.0f;
+    for (int axis = 0; axis < 3; ++axis) {
+        out[axis] = 0.5f * (world.lo[axis] + world.hi[axis]);
+        const float half = 0.5f * (world.hi[axis] - world.lo[axis]);
+        squared += half * half;
+    }
+    out[3] = 1.001f * std::sqrt(squared);
 }
 
 /// Words in one plane of a flags table: one bit for each slot of a texture
@@ -1183,6 +1279,14 @@ PathTracer::PathTracer(const VulkanContext& context, VulkanAllocator& allocator,
     _film = build("film.comp.glsl", 0);
     _guides = build("guides.comp.glsl", 0);
     _specularHit = build("specular_hit.comp.glsl", 0);
+    _caustics = build("caustics.comp.glsl", sizeof(CausticPush));
+    // Placeholders: every descriptor set names these, and most scenes never
+    // trace a photon.
+    _causticPhotons = MakeStorage(_allocator, kCausticPhotonBytes,
+                                  "caustic.photons.placeholder");
+    _causticHeads = MakeStorage(_allocator, 16, "caustic.heads.placeholder");
+    _causticGuide = MakeStorage(_allocator, kCausticGuideHeader,
+                                "caustic.guide.placeholder");
 
     _accelerator = std::make_unique<SceneAccelerator>(context, allocator);
 
@@ -2682,6 +2786,30 @@ void PathTracer::SetScene(const Scene& publishedScene,
         _lightCount = static_cast<std::uint32_t>(scene.lights.size());
     }
 
+    // --- Lights that send caustic photons ------------------------------------
+    // The distant ones that cast shadows. One that does not already passes
+    // through every surface, and one with a shadow link is blocked by some of
+    // them and not others, which only its shadow rays can ask.
+    _causticLights.clear();
+    _causticGuided = false;
+    _causticIdleCalls = 0;
+    for (std::size_t i = 0;
+         i < scene.lights.size() && _causticLights.size() < kCausticLights; ++i) {
+        const Light& light = scene.lights[i];
+        if (light.type == static_cast<std::uint32_t>(LightType::Distant) &&
+            light.castsShadows != 0 && light.shadowLink < 0 &&
+            std::max({light.radiance[0], light.radiance[1], light.radiance[2]}) >
+                0.0f) {
+            _causticLights.push_back(static_cast<std::uint32_t>(i));
+        }
+    }
+    if (!_causticLights.empty()) {
+        SceneSphere(scene, _causticScene);
+        if (!(_causticScene[3] > 0.0f)) {
+            _causticLights.clear();
+        }
+    }
+
     // --- Tabulated emission spectra -------------------------------------------
     // The measured spectra lights refer to through a negative colour
     // temperature (Scene::emitterSpectra). Allocated even when empty, for the
@@ -3012,9 +3140,10 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         // the rest of the resolution-dependent state so it is created once rather
         // than per frame, though it does not depend on the resolution at all.
         BufferDescription rayReadbackDescription;
-        // The four per-call counters, then the camera-medium probe's answers.
+        // The four per-call counters, then the camera-medium probe's answers,
+        // then the caustic guide's header.
         rayReadbackDescription.size =
-            16 + kCameraMedia * sizeof(CameraMediumSlot);
+            16 + kCameraMedia * sizeof(CameraMediumSlot) + kCausticGuideHeader;
         rayReadbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         rayReadbackDescription.domain = BufferDomain::HostReadback;
         rayReadbackDescription.debugName = "counters.rayReadback";
@@ -3116,6 +3245,30 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
     ++_resourceGeneration;
 }
 
+void PathTracer::EnsureCaustics(std::uint32_t photons)
+{
+    // A photon can be stored on every surface it passes through on its way that
+    // is not all delta, a coated one for one, so there is room for more than
+    // one each. Those past the end are dropped.
+    const std::uint32_t capacity = photons + photons / 4;
+    if (capacity == _causticCapacity) {
+        return;
+    }
+    _causticPhotons = MakeStorage(_allocator, capacity * kCausticPhotonBytes,
+                                  "caustic.photons");
+    if (_causticCapacity == 0) {
+        _causticHeads =
+            MakeStorage(_allocator, VkDeviceSize(kCausticHeads) * 4, "caustic.heads");
+        _causticGuide = MakeStorage(
+            _allocator,
+            kCausticGuideHeader + VkDeviceSize(kCausticRing + 2 * kCausticCells) * 4,
+            "caustic.guide");
+        _causticGuided = false;
+    }
+    _causticCapacity = capacity;
+    ++_resourceGeneration;
+}
+
 void PathTracer::WriteDescriptors(VkDescriptorSet set,
                                   const ComputePipeline& pipeline,
                                   const FrameSlot& slot, int material)
@@ -3184,6 +3337,9 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 38, slot.fogMajorants);
     pipeline.WriteBuffer(set, 42, slot.cameraMedium);
     pipeline.WriteBuffer(set, 43, slot.mediumIndex);
+    pipeline.WriteBuffer(set, 44, _causticPhotons);
+    pipeline.WriteBuffer(set, 45, _causticHeads);
+    pipeline.WriteBuffer(set, 46, _causticGuide);
     pipeline.WriteBuffer(set, 39, _emitterSpectra);
     pipeline.WriteBuffer(set, 40, _denoiseGuides);
 }
@@ -4021,6 +4177,18 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         _denoiseGuidesPixels = paths;
         ++_resourceGeneration;
     }
+    // Caustic photons, where a distant light can send any and the last call
+    // that tried stored some.
+    std::uint32_t causticPhotons = 0;
+    if (settings.caustics && settings.causticPhotons > 0 &&
+        settings.causticRadius > 0.0f && !_causticLights.empty()) {
+        if (_causticIdleCalls > 0) {
+            --_causticIdleCalls;
+        } else {
+            causticPhotons = settings.causticPhotons;
+            EnsureCaustics(causticPhotons);
+        }
+    }
     _lastSlot = static_cast<std::size_t>(_frameIndex % kFrameSlots);
     FrameSlot& slot = _slots[_lastSlot];
 
@@ -4045,6 +4213,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         _film.ResetSets();
         _guides.ResetSets();
         _specularHit.ResetSets();
+        _caustics.ResetSets();
         for (ComputePipeline& pipeline : _shade) {
             pipeline.ResetSets();
         }
@@ -4065,6 +4234,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             other.filmSet = _film.AllocateSet();
             other.guidesSet = _guides.AllocateSet();
             other.specularHitSet = _specularHit.AllocateSet();
+            other.causticsSet = _caustics.AllocateSet();
             other.shadeSets.reserve(_shade.size());
             for (ComputePipeline& pipeline : _shade) {
                 other.shadeSets.push_back(pipeline.AllocateSet());
@@ -4079,6 +4249,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             WriteDescriptors(other.filmSet, _film, other);
             WriteDescriptors(other.guidesSet, _guides, other);
             WriteDescriptors(other.specularHitSet, _specularHit, other);
+            WriteDescriptors(other.causticsSet, _caustics, other);
             for (std::size_t i = 0; i < _shade.size(); ++i) {
                 // Each material's set carries its own textures, which is what
                 // lets the generator number a material's samplers from zero.
@@ -4098,6 +4269,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     const VkDescriptorSet filmSet = slot.filmSet;
     const VkDescriptorSet guidesSet = slot.guidesSet;
     const VkDescriptorSet specularHitSet = slot.specularHitSet;
+    const VkDescriptorSet causticsSet = slot.causticsSet;
     const std::vector<VkDescriptorSet>& shadeSets = slot.shadeSets;
 
     // Clear the film once; samples accumulate into it. A progressive caller
@@ -4205,6 +4377,22 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             settings.meniscusHeight / (2.0 * std::sin(45.0 * kRadians - 0.5 * contact)));
         block.meniscusContactAngle = static_cast<float>(contact);
     }
+    if (causticPhotons > 0) {
+        block.causticPhotons = causticPhotons;
+        block.causticLightCount = static_cast<std::uint32_t>(_causticLights.size());
+        std::copy(_causticLights.begin(), _causticLights.end(), block.causticLights);
+        std::memcpy(block.causticScene, _causticScene, sizeof(block.causticScene));
+        // A pixel's size: per unit of distance for a perspective camera, and
+        // the same everywhere for an orthographic one.
+        const float pixels = settings.causticRadius * 2.0f / float(height);
+        block.causticRadius[0] =
+            block.cameraRays == 2u ? 0.0f
+            : block.cameraRays == 1u
+                ? pixels * std::abs(block.clipToView[5] / block.clipToView[14])
+                : pixels * camera.tanHalfFov;
+        block.causticRadius[1] =
+            block.cameraRays == 2u ? pixels * camera.orthographicHalfHeight : 0.0f;
+    }
     block.splatTransport = static_cast<std::uint32_t>(settings.splatTransport);
     block.splatInstanceBegin = _splatInstanceBegin;
     block.splatInstanceCount = _splatInstanceCount;
@@ -4237,6 +4425,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         for (float& channel : block.sunRadiance) {
             channel = 0.0f;
         }
+        block.causticPhotons = 0;
+        causticPhotons = 0;
     }
 
     const std::uint32_t pathGroups = (paths + 63) / 64;
@@ -4324,8 +4514,91 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // Only the first sample is measured; every other one records nothing.
     const bool profileThisCall = _profileKernels && _timestampPool != VK_NULL_HANDLE;
 
-    for (std::uint32_t sample = 0; sample < settings.samplesPerPixel; ++sample) {
-        const bool stamping = profileThisCall && sample == 0;
+    // The first sample of a scene has nothing to say where its photons should
+    // go, so it is traced once more, beforehand, for the asking alone: without
+    // photons, and without the film.
+    const std::uint32_t pilots = causticPhotons > 0 && !_causticGuided ? 1u : 0u;
+    _causticGuided = _causticGuided || causticPhotons > 0;
+
+    // One sample's photons, from the light to where they are stored, in batches
+    // no larger than the path state they borrow.
+    const auto tracePhotons = [&](VkCommandBuffer command) {
+        vkCmdFillBuffer(command, _causticHeads.Handle(), 0, VK_WHOLE_SIZE, 0xFFFFFFFFu);
+        vkCmdFillBuffer(command, _causticGuide.Handle(), 0, 4, 0);
+        CausticPush push;
+        _caustics.Dispatch(command, causticsSet, kCausticCells / 64, 1, 1, &push,
+                           sizeof(push));
+        Barrier(command);
+        push.mode = 1;
+        for (; push.first < causticPhotons; push.first += push.count) {
+            push.count = std::min(paths, causticPhotons - push.first);
+            vkCmdFillBuffer(command, slot.counters.Handle(), 0, 16, 0);
+            Barrier(command);
+            _caustics.Dispatch(command, causticsSet, (push.count + 63) / 64, 1, 1,
+                               &push, sizeof(push));
+            Barrier(command);
+            for (std::uint32_t bounce = 0; bounce < kCausticBounces; ++bounce) {
+                if (bounce > 0) {
+                    VkBufferCopy queue{};
+                    queue.size = static_cast<VkDeviceSize>(push.count) * 4;
+                    vkCmdCopyBuffer(command, slot.nextActiveQueue.Handle(),
+                                    slot.activeQueue.Handle(), 1, &queue);
+                    VkBufferCopy count{};
+                    count.srcOffset = 4;
+                    count.size = 4;
+                    vkCmdCopyBuffer(command, slot.counters.Handle(),
+                                    slot.counters.Handle(), 1, &count);
+                    Barrier(command);
+                    vkCmdFillBuffer(command, slot.counters.Handle(), 4, 12, 0);
+                    Barrier(command);
+                }
+                _prepareDispatch.Dispatch(command, prepareSet, 1, 1, 1,
+                                          &kPrepareActive, sizeof(kPrepareActive));
+                Barrier(command);
+                // Never bounce zero, which is a camera's ray.
+                ExtendPush extendPush;
+                extendPush.bounce = bounce + 1;
+                extendPush.mode = 4;
+                _extend.DispatchIndirect(command, extendSet, slot.dispatchArgs,
+                                         kDispatchSlotActive * kDispatchArgStride,
+                                         &extendPush, sizeof(extendPush));
+                Barrier(command);
+                _materialSort.DispatchIndirect(
+                    command, sortSet, slot.dispatchArgs,
+                    kDispatchSlotActive * kDispatchArgStride, &kSortCount,
+                    sizeof(kSortCount));
+                Barrier(command);
+                _prepareDispatch.Dispatch(command, prepareSet, 1, 1, 1,
+                                          &kPrepareMaterials,
+                                          sizeof(kPrepareMaterials));
+                Barrier(command);
+                _materialSort.DispatchIndirect(
+                    command, sortSet, slot.dispatchArgs,
+                    kDispatchSlotActive * kDispatchArgStride, &kSortScatter,
+                    sizeof(kSortScatter));
+                Barrier(command);
+                for (std::size_t i = 0; i < _shade.size(); ++i) {
+                    ShadePush shadePush;
+                    shadePush.materialId = static_cast<std::uint32_t>(i);
+                    shadePush.dispersionAbbe = _materialDispersion[i];
+                    shadePush.thinWalled = _materialThinWalled[i];
+                    shadePush.bounce = bounce + 1;
+                    shadePush.mode = 2;
+                    _shade[i].DispatchIndirect(
+                        command, shadeSets[i], slot.dispatchArgs,
+                        (kDispatchSlotFirstMaterial + shadePush.materialId) *
+                            kDispatchArgStride,
+                        &shadePush, sizeof(shadePush));
+                    Barrier(command);
+                }
+            }
+        }
+    };
+
+    for (std::uint32_t pass = 0; pass < settings.samplesPerPixel + pilots; ++pass) {
+        const bool pilot = pass < pilots;
+        const std::uint32_t sample = pilot ? 0 : pass - pilots;
+        const bool stamping = profileThisCall && sample == 0 && !pilot;
         block.sampleIndex = settings.firstSample + sample;
         slot.frameUniforms.Write(&block, sizeof(block));
 
@@ -4348,7 +4621,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                  ++bounce) {
                 const std::uint32_t base = bounce * kStampsPerBounce;
                 if (bounce == 0) {
-                    if (sample == 0) {
+                    if (pass == 0) {
                         // The accumulators measure this call, so they start it
                         // at zero. Cleared here rather than by raygen because
                         // raygen runs once per *sample* and this must not.
@@ -4396,6 +4669,28 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                                 (kDispatchSlotFirstMaterial + push.materialId) *
                                     kDispatchArgStride,
                                 &push, sizeof(push));
+                            Barrier(command);
+                        }
+                    }
+                    if (causticPhotons > 0) {
+                        if (pass == 0) {
+                            // What is stored is counted over the call, and the
+                            // requests are kept from one to the next.
+                            vkCmdFillBuffer(command, _causticGuide.Handle(), 0, 8, 0);
+                        }
+                        Barrier(command);
+                        if (!pilot) {
+                            tracePhotons(command);
+                        } else {
+                            vkCmdFillBuffer(command, _causticHeads.Handle(), 0,
+                                            VK_WHOLE_SIZE, 0xFFFFFFFFu);
+                            vkCmdFillBuffer(command, _causticGuide.Handle(), 8, 4, 0);
+                            vkCmdFillBuffer(command, _causticGuide.Handle(),
+                                            kCausticGuideHeader, kCausticRing * 4,
+                                            0xFFFFFFFFu);
+                            vkCmdFillBuffer(command, _causticGuide.Handle(),
+                                            kCausticGuideHeader + kCausticRing * 4,
+                                            VkDeviceSize(kCausticCells) * 4, 0);
                             Barrier(command);
                         }
                     }
@@ -4545,8 +4840,10 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             // what orders it; it used to be a submit boundary, which was a
             // full barrier obtained by stalling the device.
             stamp(settings.maxBounces * kStampsPerBounce + 0);
-            _film.Dispatch(command, filmSet, pathGroups);
-            Barrier(command);
+            if (!pilot) {
+                _film.Dispatch(command, filmSet, pathGroups);
+                Barrier(command);
+            }
             stamp(settings.maxBounces * kStampsPerBounce + 1);
         });
 
@@ -4647,6 +4944,13 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         probe.size = kCameraMedia * sizeof(CameraMediumSlot);
         vkCmdCopyBuffer(command, slot.cameraMedium.Handle(),
                         slot.rayReadback.Handle(), 1, &probe);
+        if (causticPhotons > 0) {
+            VkBufferCopy caustic{};
+            caustic.dstOffset = 16 + probe.size;
+            caustic.size = kCausticGuideHeader;
+            vkCmdCopyBuffer(command, _causticGuide.Handle(),
+                            slot.rayReadback.Handle(), 1, &caustic);
+        }
     });
 
     std::uint32_t rayCounts[4] = {0, 0, 0, 0};
@@ -4663,6 +4967,15 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             static_cast<const unsigned char*>(slot.rayReadback.MappedData());
         CameraMediumSlot media[kCameraMedia];
         std::memcpy(media, bytes + 16, sizeof(media));
+        _lastCausticPhotons = 0;
+        if (causticPhotons > 0) {
+            std::uint32_t guide[4];
+            std::memcpy(guide, bytes + 16 + sizeof(media), sizeof(guide));
+            _lastCausticPhotons = guide[1];
+            if (guide[1] == 0) {
+                _causticIdleCalls = kCausticIdleCalls;
+            }
+        }
         // The first with an interior, which is the one the kernels use, or
         // the first asked when none has.
         const CameraMediumSlot* found = &media[0];

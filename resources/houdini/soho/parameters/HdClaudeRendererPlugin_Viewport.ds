@@ -342,6 +342,36 @@
         parmtag { "usdvaluetype" "float" }
     }
     parm {
+        name    "caustics"
+        label   "Caustics"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+    parm {
+        name    "causticPhotons"
+        label   "Caustic photons per sample"
+        type    int
+        size    1
+        default { 262144 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+    }
+    parm {
+        name    "causticRadius"
+        label   "Caustic radius (pixels)"
+        type    float
+        size    1
+        default { 3.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+    parm {
         name    "textureQuality"
         label   "Texture quality"
         type    string

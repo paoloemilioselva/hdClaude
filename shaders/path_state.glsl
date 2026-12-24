@@ -147,6 +147,15 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // (meniscus.glsl, RenderSettings::meniscusHeight).
     float meniscusScale;
     float meniscusContactAngle;
+    // Caustics (caustics.glsl, RenderSettings::caustics). Photons a sample, zero
+    // for none; the distant lights that send them; the gather radius as a share
+    // of the distance from the eye and a constant added to it; and a sphere
+    // around the scene.
+    uint  causticPhotons;
+    uint  causticLightCount;
+    vec2  causticRadius;
+    uint  causticLights[4];
+    vec4  causticScene;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;
@@ -290,7 +299,15 @@ vec3 hdclaude_near_point(vec2 ndc)
 //
 //   0  the packet is intact, all four lanes live
 //   1  hero only, and already compensated
-layout(set = 0, binding = 26, scalar) buffer PathHeroOnly { uint values[]; } pathHeroOnly;
+//
+// The word has room for two more facts, kept only while a light sends caustic
+// photons (caustics.glsl): that the path has scattered off something that is not
+// mirror-smooth where photons can be collected, and that everything since has
+// been. What it reaches then, the photons have already delivered.
+const uint HDCLAUDE_PATH_HERO = 1u;
+const uint HDCLAUDE_PATH_ROUGH = 2u;
+const uint HDCLAUDE_PATH_CAUSTIC = 4u;
+layout(set = 0, binding = 26, scalar) buffer PathFlags { uint values[]; } pathFlags;
 
 // Normalised device depth of the primary hit, one float per pixel.
 //

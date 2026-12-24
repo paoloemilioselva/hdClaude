@@ -178,11 +178,13 @@ The underwater camera is exposed one and a quarter stops above the one in the
 air, for the light the water absorbs. With `cameraNearClip` off it would need
 0.82 of a stop less ("Brightness under water", below).
 
-The sky is overcast on purpose. There is no light sampling inside a medium, so
-a path under water finds the sky only by scattering or refracting into it. That
-works for a sky that is bright everywhere. In a clear one, a few texels of sun
-hold most of the light (77% of it in the brightest 0.01% of one map measured),
-and at 4,096 samples the water was still blotchy and still getting brighter.
+The sky is overcast on purpose. A path under water finds the sky only by
+scattering or refracting into it, and that works for a sky that is bright
+everywhere. In a clear one, a few texels of sun hold most of the light (77% of it
+in the brightest 0.01% of one map measured), and at 4,096 samples the water was
+still blotchy and still getting brighter. For a sun, add a `DistantLight`: its
+light is traced through the water from the light itself
+([caustics.md](caustics.md)).
 
 ### Brightness under water
 
