@@ -1,0 +1,266 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Caustics: a sun over a pool a metre deep, with two white walls that stand high
+# out of it. The surface focuses the sun into a net of light on the floor and the ball,
+# and throws another, by reflection, up the walls.
+#
+# Everything the sun does here it does through or off the water, which no path
+# from the camera can find by chance; photons sent from it do
+# (docs/caustics.md). With HDCLAUDE_CAUSTICS=0 only the sky is left in the pool.
+#
+# It is the scene of the caustics test in tests/render_tests.cpp, with waves. Two
+# variants:
+#   surface  on /World/Water: `rippled`, or `flat` as in the test, whose floor is
+#            lit evenly
+#   medium   on /World/Water/Look: `clear`, `absorbing` or `murky`, the test's
+#            three, or `pool`, a clear water with a pool's colour
+#
+# The rippled water's mesh is written by scripts/generate_caustics_pool.py.
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        float2 clippingRange = (0.05, 1000)
+        float focalLength = 28
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        double3 xformOp:translate = (3.1, 3.1, 3.9)
+        float3 xformOp:rotateXYZ = (-34, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def DistantLight "sun"
+    {
+        # The sun's own size. `normalize` makes the intensity the light that
+        # reaches a surface facing it, whatever that size.
+        float inputs:angle = 0.53
+        bool inputs:normalize = 1
+        float inputs:intensity = 4
+        color3f inputs:color = (1, 0.94, 0.85)
+        # From the front right, 50 degrees up: onto both walls and the floor.
+        float3 xformOp:rotateXYZ = (-50, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def DomeLight "sky"
+    {
+        float inputs:intensity = 0.25
+        color3f inputs:color = (0.55, 0.75, 1)
+    }
+
+    def Xform "Pool"
+    {
+        def Mesh "Floor" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3, 0, 3), (3, 0, 3), (3, 0, -3), (-3, 0, -3)]
+            normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+                interpolation = "vertex"
+            )
+            rel material:binding = </World/Looks/grey>
+        }
+
+        def Mesh "Back" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3, 0, -3), (3, 0, -3), (3, 2.4, -3), (-3, 2.4, -3)]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+                interpolation = "vertex"
+            )
+            rel material:binding = </World/Looks/white>
+        }
+
+        def Mesh "Left" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3, 0, 3), (-3, 0, -3), (-3, 2.4, -3), (-3, 2.4, 3)]
+            normal3f[] normals = [(1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0)] (
+                interpolation = "vertex"
+            )
+            rel material:binding = </World/Looks/white>
+        }
+
+        def Cube "Front" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1
+            rel material:binding = </World/Looks/white>
+            double3 xformOp:translate = (0, 0.6, 3.05)
+            float3 xformOp:scale = (6.2, 1.2, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "Right" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1
+            rel material:binding = </World/Looks/white>
+            double3 xformOp:translate = (3.05, 0.6, 0)
+            float3 xformOp:scale = (0.1, 1.2, 6)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 0.4
+        rel material:binding = </World/Looks/red>
+        double3 xformOp:translate = (0.5, 0.4, -0.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Water" (
+        variants = {
+            string surface = "rippled"
+        }
+        prepend variantSets = "surface"
+    )
+    {
+        # Closed, and a little into the floor and the walls, so that no gap of air
+        # is left along them.
+        variantSet "surface" = {
+            "rippled" {
+                def "Body" (
+                    prepend references = @./caustics_pool_water.usdc@
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    rel material:binding = </World/Water/Look>
+                }
+            }
+            "flat" {
+                def Mesh "Body" (
+                    prepend apiSchemas = ["MaterialBindingAPI"]
+                )
+                {
+                    uniform token subdivisionScheme = "none"
+                    int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                    int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 4, 7, 3, 1, 2, 6, 5, 3, 7, 6, 2, 0, 1, 5, 4]
+                    normal3f[] normals = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0), (0, 1, 0), (0, -1, 0)] (
+                        interpolation = "uniform"
+                    )
+                    point3f[] points = [(-3.05, -0.05, -3.05), (3.05, -0.05, -3.05), (3.05, 1, -3.05), (-3.05, 1, -3.05), (-3.05, -0.05, 3.05), (3.05, -0.05, 3.05), (3.05, 1, 3.05), (-3.05, 1, 3.05)]
+                    rel material:binding = </World/Water/Look>
+                }
+            }
+        }
+
+        def Material "Look" (
+            variants = {
+                string medium = "pool"
+            }
+            prepend variantSets = "medium"
+        )
+        {
+            token outputs:mtlx:surface.connect = </World/Water/Look/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_ior = 1.33
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                # What is left of the light after one metre, and the share of the
+                # loss that is scattered.
+                float inputs:transmission_depth = 1
+                float inputs:transmission_scatter_anisotropy = 0.6
+                token outputs:out
+            }
+
+            variantSet "medium" = {
+                "pool" {
+                    over "surface"
+                    {
+                        color3f inputs:transmission_color = (0.72, 0.93, 0.95)
+                        color3f inputs:transmission_scatter = (0.01, 0.015, 0.02)
+                    }
+                }
+                "clear" {
+                    over "surface"
+                    {
+                        color3f inputs:transmission_color = (1.0, 1.0, 1.0)
+                        color3f inputs:transmission_scatter = (0, 0, 0)
+                    }
+                }
+                "absorbing" {
+                    over "surface"
+                    {
+                        color3f inputs:transmission_color = (0.67032, 0.67032, 0.67032)
+                        color3f inputs:transmission_scatter = (0, 0, 0)
+                    }
+                }
+                "murky" {
+                    over "surface"
+                    {
+                        color3f inputs:transmission_color = (0.496585, 0.496585, 0.496585)
+                        color3f inputs:transmission_scatter = (0.6, 0.6, 0.6)
+                    }
+                }
+            }
+        }
+    }
+
+    def Scope "Looks"
+    {
+        def Material "grey"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/grey/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.5, 0.5, 0.5)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "white"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/white/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.75, 0.75, 0.75)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "red"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/red/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.6, 0.06, 0.04)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+}
