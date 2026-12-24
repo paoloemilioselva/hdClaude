@@ -7562,9 +7562,74 @@ int main()
                 CHECK_NEAR(hidden, sent, 0.02 * sent);
             }
 
+            // A view with no caustic in it says nothing about the next one. A
+            // camera that looks at the sky asks for no photons and gets none,
+            // and what that call decided is not to be carried to a camera that
+            // sees the pool: not for its first call, in one or in many, and not
+            // for a viewport's first frame of it.
+            {
+                // The scene is published again each time, so that the sky is
+                // the first thing it is seen from: photons a camera has once
+                // asked for go on being sent when it turns away.
+                pool(clear, 0.0, 0.005f);
+                settings.maxBounces = 2;
+                settings.causticRadius = 3.0f;
+                settings.samplesPerPixel = 16;
+                const double fresh = mean(render("caustic-fresh"), one);
+                CHECK(fresh > 0.0);
+
+                // Above the pool with its back to it.
+                RenderCamera sky = LookDownZ(6.0f);
+                sky.cameraToWorld[5] = -1.0f;
+                sky.cameraToWorld[10] = -1.0f;
+                const auto lookAway = [&]() {
+                    pool(clear, 0.0, 0.005f);
+
+                    tracer.Render(kWidth, kHeight, sky, settings);
+                    CHECK(tracer.CausticPhotonsStored() == 0u);
+                };
+
+                lookAway();
+                const double turned = mean(render("caustic-turned"), one);
+                CHECK(tracer.CausticPhotonsStored() > 0u);
+
+                lookAway();
+                settings.samplesPerPixel = 1;
+                std::vector<float> image;
+                for (std::uint32_t call = 0; call < 16; ++call) {
+                    settings.firstSample = call;
+                    settings.resetAccumulation = call == 0;
+                    image = tracer.Render(kWidth, kHeight, LookDownZ(6.0f), settings);
+                }
+                settings.firstSample = 0;
+                settings.resetAccumulation = true;
+                const double inCalls = mean(image, one);
+
+                lookAway();
+                hdclaude::FrameDescription frame;
+                frame.width = kWidth;
+                frame.height = kHeight;
+                frame.camera = sky;
+                frame.mode = hdclaude::RenderMode::Interactive;
+                frame.settings = settings;
+                tracer.EndFrame(tracer.BeginFrame(frame));
+                frame.camera = LookDownZ(6.0f);
+                tracer.EndFrame(tracer.BeginFrame(frame));
+                CHECK(tracer.CausticPhotonsStored() > 0u);
+
+                std::printf("  caustics after a view of the sky: %.4f, %.4f in "
+                            "sixteen calls, against %.4f\n",
+                            turned, inCalls, fresh);
+                CHECK_NEAR(turned, fresh, 0.03 * fresh);
+                CHECK_NEAR(inCalls, fresh, 0.03 * fresh);
+                settings.maxBounces = 8;
+                settings.causticRadius = 0.7f;
+            }
+
             // With nothing smooth in the scene there is nothing for photons to
             // do, and they change nothing: not one bit.
             {
+
                 Scene scene;
                 scene.prototypes.push_back(MakeQuad());
                 scene.instances.push_back(

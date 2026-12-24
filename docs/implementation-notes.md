@@ -9689,3 +9689,10 @@ non-finite samples in the candidate only. One in the baseline made the sum of
 squares NaN, a NaN is over no limit, and the tool exited 0 whatever the candidate
 held. It rejects them in either image now, and says which and where.
 `usd_image_diff` tests the tool itself, which every comparing test trusts.
+
+**Caustics stayed off after a look at the sky.** A call that stores no photon
+stops sending them for fifteen, and the camera's paths decide where they are sent,
+so a camera on the sky asks for none and gets none. That answer outlived the view.
+A pool turned to next converged at 17.7 where a fresh engine read 87, the same as
+with caustics off, and a render of more than fifteen calls averaged the dark ones
+in. A film no longer starts on another film's answer (`InvalidateFor`).

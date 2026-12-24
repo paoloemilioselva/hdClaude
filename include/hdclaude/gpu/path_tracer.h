@@ -1187,6 +1187,13 @@ class PathTracer {
     bool _causticGuided = false;
     /// Calls still to go without photons, after one in which none was stored.
     std::uint32_t _causticIdleCalls = 0;
+    /// Whether the last call that sent photons stored none, and whether its
+    /// camera paths had asked for any. Both are about the view it was traced
+    /// for: a camera on the sky asks for nothing, which says nothing about the
+    /// water it turns to next (InvalidateFor).
+    bool _causticFoundNone = false;
+    bool _causticAsked = false;
+
     std::uint32_t _lastCausticPhotons = 0;
     void EnsureCaustics(std::uint32_t photons);
 

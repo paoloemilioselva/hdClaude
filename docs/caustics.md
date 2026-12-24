@@ -96,7 +96,13 @@ sent: 17 MB by default.
   ground plane many kilometres wide, a pool is less than one cell, most photons miss
   it, and its caustics take longer to settle.
 - **When none are stored** in a call, photons are not sent for the next fifteen, so
-  that a scene with a sun and nothing smooth does not pay for them.
+  that a scene with a sun and nothing smooth does not pay for them. The answer is
+  good for the picture it was given in: a reference render asks again whenever its
+  film restarts, which cost 4 ms of a 40 ms frame while a camera moved over such a
+  scene at 1280 by 720. An interactive one asks again when the camera moves off a
+  view that wanted no photons, such as the sky, and otherwise waits the fifteen
+  frames out.
+
 
 ## 5. Tests
 
@@ -111,3 +117,10 @@ sent: 17 MB by default.
 - **The same with the disc hidden:** no different, since photons do not need it.
 - **Nothing smooth in the scene:** the same image, bit for bit, with caustics on and
   off.
+- **The pool after the sky:** a scene first seen from a camera on the sky, which
+  asks for no photons, and then on the pool: the same floor as when the pool is seen
+  first, in one call or sixteen, and photons in a viewport's first frame of it.
+
+`usd_caustics_view` does the last through `UsdImagingGL.Engine` on
+`gallery/caustics_pool.usda`, moving the camera as a viewport does. It takes a few
+seconds, so it is the test to run first after a change to water.

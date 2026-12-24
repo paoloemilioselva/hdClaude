@@ -221,7 +221,8 @@ if(HDCLAUDE_ENABLE_MATERIALX)
             "usd_uv_texture_remap|uv_texture_remap"
             "usd_working_color_space|working_color_space"
             "usd_exr_textures|exr_textures"
-            "usd_image_diff|image_diff")
+            "usd_image_diff|image_diff"
+            "usd_caustics_view|caustics_view")
       string(REPLACE "|" ";" _usd_test "${_usd_test}")
       list(GET _usd_test 0 _name)
       list(GET _usd_test 1 _script)

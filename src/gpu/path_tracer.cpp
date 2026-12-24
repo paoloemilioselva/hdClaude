@@ -2793,6 +2793,7 @@ void PathTracer::SetScene(const Scene& publishedScene,
     _causticLights.clear();
     _causticGuided = false;
     _causticIdleCalls = 0;
+    _causticFoundNone = false;
     for (std::size_t i = 0;
          i < scene.lights.size() && _causticLights.size() < kCausticLights; ++i) {
         const Light& light = scene.lights[i];
@@ -3471,8 +3472,34 @@ bool PathTracer::InvalidateFor(const FrameDescription& description,
                     modeChanged || sceneChanged || reconstructionChanged ||
                     (!interactive && description.settings.resetAccumulation);
 
-    return _historyReset || cameraMoved || interactive ||
-           description.settings.resetAccumulation;
+    const bool restarted = _historyReset || cameraMoved || interactive ||
+                           description.settings.resetAccumulation;
+
+    // A call that stored no caustic photon stops sending them for a while, and
+    // that answer was about one view. Carried into the next it leaves a pool
+    // dark for as long as the wait lasts, which in a reference render can be
+    // the whole of it.
+    //
+    // So a film never starts on another film's answer. A viewport's film starts
+    // every frame, and searching again at each of them is the cost the wait is
+    // there to avoid: there only a camera that has moved ends it, and only if
+    // the paths of the empty view had asked for nothing, which is no answer at
+    // all. Otherwise it runs out within `kCausticIdleCalls` frames.
+    //
+    // Either way the next search asks this view first. A search that found
+    // something is left alone: its requests are a good start for a camera that
+    // moved a little, and photons sent by an old request are noisier, not wrong.
+    if (_causticFoundNone) {
+        const bool viewChanged = cameraMoved || resized;
+        if (interactive ? viewChanged : restarted) {
+            _causticGuided = false;
+        }
+        if (interactive ? viewChanged && !_causticAsked : restarted) {
+            _causticIdleCalls = 0;
+        }
+    }
+
+    return restarted;
 }
 
 // --- Reconstruction ---------------------------------------------------------
@@ -4972,9 +4999,12 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             std::uint32_t guide[4];
             std::memcpy(guide, bytes + 16 + sizeof(media), sizeof(guide));
             _lastCausticPhotons = guide[1];
-            if (guide[1] == 0) {
+            _causticAsked = guide[2] != 0;
+            _causticFoundNone = guide[1] == 0;
+            if (_causticFoundNone) {
                 _causticIdleCalls = kCausticIdleCalls;
             }
+
         }
         // The first with an interior, which is the one the kernels use, or
         // the first asked when none has.
