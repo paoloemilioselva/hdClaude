@@ -89,7 +89,6 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// Whether a displacement in it does, and the time it was published at.
     bool _displacementReadsTime = false;
     double _uploadedFrame = 0.0;
-
     double _tracedFrame = -1.0e300;
     /// The last frame written, its image exposed, for a buffer the host
     /// binds after it finished (HdClaudeRenderBuffer::HoldsNoFrame).
@@ -193,6 +192,7 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// last shortfall reported against it.
     std::uint64_t _textureMemoryLimit = 0;
     bool _textureCompression = false;
+    int _reloadTextures = 0;
     bool _reportedNoCompression = false;
     /// The enclosing material last reported as the camera's medium, or -1,
     /// and the published materials' names to report it by.

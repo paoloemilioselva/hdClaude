@@ -9708,3 +9708,14 @@ quality was raised. A material that displaces by the time says so apart from one
 that only shades by it (`displaceReadsTime`), so only the first is published at
 every frame. `usd_material_time` scrubs 1, 3, 1 and 3, 1, 3 and measures the
 card's width against the projection.
+
+**A texture painted over kept its first picture.** The pool holds an image by its
+path and colour space for as long as the session, so a file written again at the
+same path was never read again, and one that was missing stayed missing. Each
+image now remembers which writing of its file it came from, noted before the file
+is opened. An edit to a material asks after that material's images, and the new
+`reloadTextures` setting asks after all of them: nothing tells a renderer that a
+file has changed. The date is the file system's own where there is a file, because
+the resolver's is in whole seconds on Windows and two saves fit in one. An image
+goes back into the slot it had, so no program is compiled and the others stay on
+the device. The traversal's request, made at every publication, does not ask.

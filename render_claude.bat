@@ -63,6 +63,8 @@ IF "%~1"=="" (
   ECHO                                  ^(BC4/BC5/BC6H/BC7^) at upload: a quarter
   ECHO                                  to an eighth of the memory, and lossy.
   ECHO                                  0 uploads the authored texels exactly
+  ECHO   HDCLAUDE_RELOAD_TEXTURES       bump it to read again the textures whose
+  ECHO                                  files have changed; a viewport's setting
   ECHO   HDCLAUDE_CURVE_GEOMETRY        implicit ^(default^) or swept. Implicit
   ECHO                                  intersects each segment as a round cone,
   ECHO                                  exactly, and is far cheaper

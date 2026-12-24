@@ -92,6 +92,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (textureQuality)
                          (textureMemoryLimit)
                          (textureCompression)
+                         (reloadTextures)
                          (workingColorSpace)
                          (denoiser)
                          (denoiserQuality)
@@ -847,6 +848,16 @@ void HdClaudeRenderPass::_Execute(
             if (pool->SetMaxEdge(HdClaudeTextureEdgeCap(textureQuality))) {
                 _hasUploaded = false;
             }
+            // Bumped to have textures written since they were read read again.
+            // Any change is the request; the value itself means nothing.
+            const int reloadTextures =
+                _renderDelegate->GetRenderSetting<int>(_tokens->reloadTextures, 0);
+            if (reloadTextures != _reloadTextures) {
+                _reloadTextures = reloadTextures;
+                if (pool->ReloadChanged() != 0) {
+                    _hasUploaded = false;
+                }
+            }
         }
         // A changed limit republishes, so textures it now admits -- or no
         // longer admits -- are uploaded or dropped at once.
@@ -1312,7 +1323,9 @@ void HdClaudeRenderPass::_Execute(
                 for (const auto& texture : compiled.textures) {
                     requests.push_back({texture.path, texture.colorSpace});
                 }
-                traversal.textureSlots = pool->AcquireAll(requests);
+                traversal.textureSlots = pool->AcquireAll(
+                    requests, nullptr, HdClaudeTextureResidency::Deferred,
+                    HdClaudeTextureFreshness::AsHeld);
             }
         }
 
@@ -1488,7 +1501,6 @@ void HdClaudeRenderPass::_Execute(
             _uploadedRevision = framing.sceneRevision;
             _uploadedSelection = framing.selection;
             _uploadedFrame = _currentFrame;
-
             _hasUploaded = true;
             // A published scene renumbers the volumes with it, so they are
             // uploaded again below whatever their own revision says.

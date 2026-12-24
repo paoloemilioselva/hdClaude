@@ -95,6 +95,9 @@ many did not fit. Lower Texture quality, or free GPU memory, to bring them
 back. Turn Texture compression off, in the Display Options or on a Render
 Settings LOP, to render the authored texels exactly.
 
+After painting over a texture's file, raise Reload textures by one to see it.
+Only the files that changed are read again.
+
 
 Uninstall
 ---------

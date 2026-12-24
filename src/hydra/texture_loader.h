@@ -33,6 +33,14 @@ enum class HdClaudeTextureColorSpace {
     Raw,
 };
 
+/// Whether to ask if a held image's file has been written since it was read.
+enum class HdClaudeTextureFreshness {
+    Check,
+    /// No: for a caller at every publication, where a question to the file
+    /// system for each texture would be paid at every frame of an animation.
+    AsHeld,
+};
+
 /// When a pool slot's image is decoded.
 enum class HdClaudeTextureResidency {
     /// When the renderer uploads it, which then lets the decoded copy go: what
@@ -114,9 +122,20 @@ class HdClaudeTexturePool {
     /// it, so the decode -- seconds for a 4096-square TIFF -- runs on every
     /// core rather than one image at a time. The pool must not be read until
     /// this returns: the reserved slots hold nothing until then.
+    ///
+    /// An image already held is read again if its file is not the one that was
+    /// read, which is what an edit to a material asks after: a texture painted
+    /// over, or one that was missing and has been written. `freshness` spares
+    /// a caller that runs at every publication from asking.
     std::vector<std::uint32_t> AcquireAll(
         const std::vector<Request>& requests, AcquireReport* report = nullptr,
-        HdClaudeTextureResidency residency = HdClaudeTextureResidency::Deferred);
+        HdClaudeTextureResidency residency = HdClaudeTextureResidency::Deferred,
+        HdClaudeTextureFreshness freshness = HdClaudeTextureFreshness::Check);
+
+    /// Read again, each into the slot it has, every image whose file is not
+    /// the one that was read, and return how many there were. The Reload
+    /// textures setting: nothing tells a renderer that a file was written.
+    std::size_t ReloadChanged();
 
     /// Every loaded image, indexed by the slot Acquire returned.
     ///
@@ -149,6 +168,9 @@ class HdClaudeTexturePool {
     /// Whether any request for each slot reads its alpha.
     std::vector<bool> _alphaRead;
   public:
+    /// What each slot's image was read from, shared with its decoder as the
+    /// failures are.
+    struct ReadRecord;
     /// Failures, shared with every deferred image's decoder: those run on the
     /// renderer's threads, after AcquireAll has returned, and possibly after a
     /// snapshot holding them has outlived a Clear.
@@ -158,6 +180,11 @@ class HdClaudeTexturePool {
     ~HdClaudeTexturePool();
 
   private:
+    /// Replace one slot's image by reading its file again. Under the lock, and
+    /// for different slots at once.
+    void ReadAgain(std::size_t slot);
+
+    std::vector<std::shared_ptr<ReadRecord>> _records;
     std::shared_ptr<FailureLog> _failures;
     std::uint32_t _maxEdge = 0;
 };

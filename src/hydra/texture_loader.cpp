@@ -13,13 +13,18 @@
 #include "pxr/usd/ar/asset.h"
 #include "pxr/usd/ar/resolvedPath.h"
 #include "pxr/usd/ar/resolver.h"
+#include "pxr/usd/ar/timestamp.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
+#include <filesystem>
 #include <iterator>
+#include <system_error>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -652,10 +657,110 @@ struct HdClaudeTexturePool::FailureLog {
         std::lock_guard<std::mutex> lock(mutex);
         return entries;
     }
+    /// Forget what was said about one file, which is about to be read again.
+    void Forget(const std::string& assetPath)
+    {
+        const std::string prefix = assetPath + ": ";
+        std::lock_guard<std::mutex> lock(mutex);
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                     [&prefix](const std::string& entry) {
+                                         return entry.compare(0, prefix.size(),
+                                                              prefix) == 0;
+                                     }),
+                      entries.end());
+    }
     void Clear()
     {
         std::lock_guard<std::mutex> lock(mutex);
         entries.clear();
+    }
+};
+
+namespace {
+
+/// Which writing of a file an image was read from.
+///
+/// A file on disk answers for itself, to the 100 ns NTFS keeps: the resolver's
+/// own timestamp for one is in whole seconds on Windows, and a texture painted
+/// and saved twice is well within that. Anything else -- a file inside a
+/// package, an asset a studio's resolver serves -- is the resolver's to date,
+/// and one it cannot date is unknown, as a missing file is.
+struct FileVersion {
+    bool known = false;
+    std::int64_t written = 0;
+    std::uintmax_t size = 0;
+    double resolver = 0.0;
+
+    bool operator==(const FileVersion& other) const
+    {
+        return known == other.known && written == other.written &&
+               size == other.size && resolver == other.resolver;
+    }
+};
+
+FileVersion VersionOf(const std::string& assetPath)
+{
+    FileVersion version;
+    std::error_code code;
+    std::filesystem::path path;
+    try {
+        path = std::filesystem::path(
+            std::u8string(assetPath.begin(), assetPath.end()));
+    } catch (const std::exception&) {
+        // Not UTF-8, so not a name this can ask the file system about; an
+        // empty path has no date, and the resolver is asked instead.
+        path.clear();
+    }
+    const auto written = std::filesystem::last_write_time(path, code);
+    if (!code) {
+        version.size = std::filesystem::file_size(path, code);
+        if (!code) {
+            version.known = true;
+            version.written = static_cast<std::int64_t>(
+                written.time_since_epoch().count());
+            return version;
+        }
+        version.size = 0;
+    }
+    const ArTimestamp stamp = ArGetResolver().GetModificationTimestamp(
+        assetPath, ArResolvedPath(assetPath));
+    if (stamp.IsValid()) {
+        version.known = true;
+        version.resolver = stamp.GetTime();
+    }
+    return version;
+}
+
+}  // namespace
+
+/// What a slot's image was read from, written by whichever thread read it.
+struct HdClaudeTexturePool::ReadRecord {
+    std::mutex mutex;
+    bool read = false;
+    FileVersion version;
+
+    /// Before the file is opened, so one written while it is read counts as
+    /// changed.
+    void Note(const std::string& assetPath)
+    {
+        const FileVersion now = VersionOf(assetPath);
+        std::lock_guard<std::mutex> lock(mutex);
+        version = now;
+        read = true;
+    }
+    /// Whether the file is no longer the one that was read. Not for an image
+    /// nobody has read yet: it will be read as it is then.
+    bool Stale(const std::string& assetPath)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!read) {
+                return false;
+            }
+        }
+        const FileVersion now = VersionOf(assetPath);
+        std::lock_guard<std::mutex> lock(mutex);
+        return !(now == version);
     }
 };
 
@@ -667,13 +772,15 @@ namespace {
 std::shared_ptr<const hdclaude::TextureImage> DeferredImage(
     std::uint32_t slot, const std::string& assetPath,
     HdClaudeTextureColorSpace colorSpace, std::uint32_t maxEdge, bool alphaRead,
-    const std::shared_ptr<HdClaudeTexturePool::FailureLog>& failures)
+    const std::shared_ptr<HdClaudeTexturePool::FailureLog>& failures,
+    const std::shared_ptr<HdClaudeTexturePool::ReadRecord>& record)
 {
     auto image = std::make_shared<hdclaude::TextureImage>();
     image->debugName = assetPath;
     image->alphaRead = alphaRead;
-    image->decode = [slot, assetPath, colorSpace, maxEdge, alphaRead, failures](
-                        hdclaude::TextureImage* decoded, std::string* error) {
+    image->decode = [slot, assetPath, colorSpace, maxEdge, alphaRead, failures,
+                     record](hdclaude::TextureImage* decoded, std::string* error) {
+        record->Note(assetPath);
         std::string message;
         // Only uploaded, so a DDS file's blocks can go up as they are.
         const bool ok = DecodePoolImage(assetPath, colorSpace, maxEdge, decoded,
@@ -715,11 +822,12 @@ std::uint32_t HdClaudeTexturePool::Acquire(const std::string& assetPath,
 
 std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
     const std::vector<Request>& requests, AcquireReport* report,
-    HdClaudeTextureResidency residency)
+    HdClaudeTextureResidency residency, HdClaudeTextureFreshness freshness)
 {
     struct Decode {
         std::uint32_t slot;
         Key key;
+        std::shared_ptr<ReadRecord> record;
         hdclaude::TextureImage image;
         std::string error;
         bool ok = false;
@@ -737,6 +845,13 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
     {
         std::lock_guard<std::mutex> lock(_mutex);
         maxEdge = _maxEdge;
+        const auto decoding = [&decodes](std::uint32_t slot) {
+            return std::any_of(decodes.begin(), decodes.end(),
+                               [slot](const Decode& d) { return d.slot == slot; });
+        };
+        // Each file is asked about once a batch, however many materials in it
+        // name the same one.
+        std::vector<bool> asked(_images.size(), false);
         for (const Request& request : requests) {
             Key key = std::make_pair(request.assetPath, request.colorSpace);
             const auto found = _slots.find(key);
@@ -749,17 +864,39 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
                 if (request.readsAlpha && !_alphaRead[slot]) {
                     _alphaRead[slot] = true;
                     if (!_decoded[slot]) {
-                        _images[slot] = DeferredImage(slot, key.first, key.second,
-                                                      maxEdge, true, _failures);
+                        _images[slot] =
+                            DeferredImage(slot, key.first, key.second, maxEdge,
+                                          true, _failures, _records[slot]);
+                    }
+                }
+                // A file written since it was read, or one that was missing
+                // and is not now, is read again into the slot it has.
+                if (freshness == HdClaudeTextureFreshness::Check &&
+                    slot < asked.size() && !asked[slot]) {
+                    asked[slot] = true;
+                    if (!key.first.empty() && _records[slot]->Stale(key.first)) {
+                        HdClaudeTrace("texture %u: %s has changed; read again",
+                                      slot, key.first.c_str());
+                        _failures->Forget(key.first);
+                        _records[slot] = std::make_shared<ReadRecord>();
+                        if (_decoded[slot]) {
+                            if (!decoding(slot)) {
+                                decodes.push_back(
+                                    {slot, key, _records[slot], {}, {}, false});
+                            }
+                        } else {
+                            _images[slot] = DeferredImage(
+                                slot, key.first, key.second, maxEdge,
+                                _alphaRead[slot], _failures, _records[slot]);
+                        }
                     }
                 }
                 // Deferred until now, and now wanted on the host: decoded into
                 // the same slot. Its deferred image stands until this returns.
-                if (decodeNow && !_decoded[slot] &&
-                    std::none_of(decodes.begin(), decodes.end(),
-                                 [slot](const Decode& d) { return d.slot == slot; })) {
+                if (decodeNow && !_decoded[slot] && !decoding(slot)) {
                     _decoded[slot] = true;
-                    decodes.push_back({slot, std::move(key), {}, {}, false});
+                    decodes.push_back(
+                        {slot, std::move(key), _records[slot], {}, {}, false});
                 }
                 continue;
             }
@@ -767,17 +904,19 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
             _slots[key] = slot;
             _sources.push_back(key);
             _alphaRead.push_back(request.readsAlpha);
+            _records.push_back(std::make_shared<ReadRecord>());
             slots.push_back(slot);
             // An image node with no file has nothing to defer: its one texel
             // is made at once.
             if (decodeNow || key.first.empty()) {
                 _images.push_back(std::make_shared<const hdclaude::TextureImage>());
                 _decoded.push_back(true);
-                decodes.push_back({slot, std::move(key), {}, {}, false});
+                decodes.push_back(
+                    {slot, std::move(key), _records[slot], {}, {}, false});
             } else {
                 _images.push_back(DeferredImage(slot, key.first, key.second,
                                                 maxEdge, request.readsAlpha,
-                                                _failures));
+                                                _failures, _records[slot]));
                 _decoded.push_back(false);
                 HdClaudeTrace("texture %u: %s, deferred to its upload", slot,
                               key.first.c_str());
@@ -794,6 +933,7 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
     WorkParallelForN(decodes.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             Decode& decode = decodes[i];
+            decode.record->Note(decode.key.first);
             decode.ok = DecodePoolImage(decode.key.first, decode.key.second,
                                         maxEdge, &decode.image, &decode.error);
         }
@@ -825,6 +965,7 @@ void HdClaudeTexturePool::Clear()
     _images.clear();
     _decoded.clear();
     _alphaRead.clear();
+    _records.clear();
     _failures->Clear();
 }
 
@@ -857,26 +998,9 @@ bool HdClaudeTexturePool::SetMaxEdge(std::uint32_t maxEdge)
     _failures->Clear();
     WorkParallelForN(_images.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t slot = begin; slot < end; ++slot) {
-            const std::string& path = _sources[slot].first;
-            if (path.empty()) {
-                continue;   // an image node with no file; its one texel stands
+            if (!_sources[slot].first.empty()) {
+                ReadAgain(slot);
             }
-            const auto index = static_cast<std::uint32_t>(slot);
-            if (!_decoded[slot]) {
-                _images[slot] = DeferredImage(index, path, _sources[slot].second,
-                                              _maxEdge, _alphaRead[slot], _failures);
-                continue;
-            }
-            hdclaude::TextureImage image;
-            std::string error;
-            const bool ok = DecodePoolImage(path, _sources[slot].second, _maxEdge,
-                                            &image, &error);
-            TracePoolImage(index, path, ok, image, error);
-            if (!ok) {
-                _failures->Add(path + ": " + error);
-            }
-            _images[slot] =
-                std::make_shared<const hdclaude::TextureImage>(std::move(image));
         }
     });
     HdClaudeTrace("texture quality changed: %zu images replaced with a cap of "
@@ -884,5 +1008,48 @@ bool HdClaudeTexturePool::SetMaxEdge(std::uint32_t maxEdge)
     return true;
 }
 
+std::size_t HdClaudeTexturePool::ReloadChanged()
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    std::atomic<std::size_t> changed{0};
+    WorkParallelForN(_images.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t slot = begin; slot < end; ++slot) {
+            const std::string& path = _sources[slot].first;
+            if (path.empty() || !_records[slot]->Stale(path)) {
+                continue;
+            }
+            _failures->Forget(path);
+            ReadAgain(slot);
+            changed.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    HdClaudeTrace("textures asked for again: %zu of %zu had changed",
+                  changed.load(), _images.size());
+    return changed.load();
+}
+
+void HdClaudeTexturePool::ReadAgain(std::size_t slot)
+{
+    const std::string& path = _sources[slot].first;
+    const auto index = static_cast<std::uint32_t>(slot);
+    _records[slot] = std::make_shared<ReadRecord>();
+    if (!_decoded[slot]) {
+        _images[slot] =
+            DeferredImage(index, path, _sources[slot].second, _maxEdge,
+                          _alphaRead[slot], _failures, _records[slot]);
+        return;
+    }
+    _records[slot]->Note(path);
+    hdclaude::TextureImage image;
+    std::string error;
+    const bool ok = DecodePoolImage(path, _sources[slot].second, _maxEdge,
+                                    &image, &error);
+    TracePoolImage(index, path, ok, image, error);
+    if (!ok) {
+        _failures->Add(path + ": " + error);
+    }
+    _images[slot] =
+        std::make_shared<const hdclaude::TextureImage>(std::move(image));
+}
 
 PXR_NAMESPACE_CLOSE_SCOPE

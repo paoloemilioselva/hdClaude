@@ -851,6 +851,28 @@
         disablewhen "{ textureCompression_control == block } { textureCompression_control == none }"
     }
     parm {
+        name    "reloadTextures_control"
+        label   "Reload textures"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "reloadTextures"
+        label   "Reload textures"
+        type    int
+        size    1
+        default { 0 }
+        parmtag { "spare_category" "Textures" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ reloadTextures_control == block } { reloadTextures_control == none }"
+    }
+    parm {
         name    "hostInstanceData_control"
         label   "Instance data in system memory"
         type    string

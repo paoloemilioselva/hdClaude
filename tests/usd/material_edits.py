@@ -24,7 +24,14 @@ before, which the edit must change:
                      Linux session reported as not updating -- with only the
                      Material's input value edited
 
-Rewiring the Material's own surface output to another shader is the one edit
+  a file         an image's file written over at the same path while another is
+                 connected, and one that is missing at first and then written
+  reload         files written over with no edit at all, and the Reload
+                 textures setting bumped: one that colours a card and one that
+                 displaces one, with a third left alone
+
+Rewiring the Material's own surface output
+ to another shader is the one edit
 that is not checked: OpenUSD 26.03's UsdImaging invalidates a Material for its
 `inputs:` and not for its `outputs:`, so no renderer is told -- Storm keeps the
 old shader too. It is still made, and reported, so the day UsdImaging delivers
@@ -252,6 +259,131 @@ def difference(a, b):
     return max(abs(x - y) for x, y in zip(a, b))
 
 
+def check_reload(out):
+    """The Reload textures setting: files written over with no edit to the
+    stage, seen by nobody until it is bumped, and then read again alone.
+
+    Three cards: one coloured by an image, one displaced towards the camera by
+    another, and one coloured by an image that is not touched."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtOpenGL import (QOpenGLFramebufferObject,
+                                  QOpenGLFramebufferObjectFormat)
+    from pxr import UsdImagingGL
+
+    path = os.path.join(out, "reload.usda")
+    if os.path.exists(path):
+        os.remove(path)
+    stage = Usd.Stage.CreateNew(path)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    camera = UsdGeom.Camera.Define(stage, "/camera")
+    camera.AddTranslateOp().Set(Gf.Vec3d(0, 0, 9))
+    camera.CreateFocalLengthAttr(35.0)
+    camera.CreateHorizontalApertureAttr(36.0)
+    camera.CreateVerticalApertureAttr(24.0)
+    UsdLux.DomeLight.Define(stage, "/World/Sky").CreateIntensityAttr(1.0)
+
+    paint = solid_png(out, "paint.png", (220, 20, 20))
+    kept = solid_png(out, "kept.png", (20, 220, 20))
+    height = solid_png(out, "height.png", (0, 0, 0))
+    for name, x, colour in (("Painted", -3.2, paint), ("Moved", 0.0, None),
+                            ("Kept", 3.2, kept)):
+        mesh = UsdGeom.Mesh.Define(stage, "/World/" + name)
+        mesh.CreatePointsAttr([(x - 0.8, -0.8, 0), (x + 0.8, -0.8, 0),
+                               (x + 0.8, 0.8, 0), (x - 0.8, 0.8, 0)])
+        mesh.CreateFaceVertexCountsAttr([4])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+        mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+        UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
+            "st", Sdf.ValueTypeNames.TexCoord2fArray,
+            UsdGeom.Tokens.vertex).Set([(0, 0), (1, 0), (1, 1), (0, 1)])
+        root = "/World/Looks/" + name
+        material = UsdShade.Material.Define(stage, root)
+        node = shader(stage, root + "/Surface", "ND_standard_surface_surfaceshader")
+        node.CreateInput("base", Sdf.ValueTypeNames.Float).Set(1.0)
+        node.CreateInput("specular", Sdf.ValueTypeNames.Float).Set(0.0)
+        base = node.CreateInput("base_color", Sdf.ValueTypeNames.Color3f)
+        base.Set(Gf.Vec3f(0.02, 0.02, 0.02))
+        node.CreateOutput("out", Sdf.ValueTypeNames.Token)
+        material.CreateSurfaceOutput("mtlx").ConnectToSource(
+            node.ConnectableAPI(), "out")
+        if colour is not None:
+            image = shader(stage, root + "/Image", "ND_image_color3")
+            image.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(colour)
+            image.CreateOutput("out", Sdf.ValueTypeNames.Color3f)
+            base.ConnectToSource(image.ConnectableAPI(), "out")
+        else:
+            image = shader(stage, root + "/Height", "ND_image_float")
+            image.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(height)
+            image.CreateOutput("out", Sdf.ValueTypeNames.Float)
+            move = shader(stage, root + "/Move", "ND_displacement_float")
+            move.CreateInput("displacement", Sdf.ValueTypeNames.Float
+                             ).ConnectToSource(image.ConnectableAPI(), "out")
+            move.CreateInput("scale", Sdf.ValueTypeNames.Float).Set(3.0)
+            move.CreateOutput("out", Sdf.ValueTypeNames.Token)
+            material.CreateDisplacementOutput("mtlx").ConnectToSource(
+                move.ConnectableAPI(), "out")
+        UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
+
+    target = QOpenGLFramebufferObject(QSize(WIDTH, 160),
+                                      QOpenGLFramebufferObjectFormat())
+    target.bind()
+    engine = UsdImagingGL.Engine()
+    if not engine.SetRendererPlugin("HdClaudeRendererPlugin"):
+        raise SystemExit("FAIL: the hdClaude renderer plugin did not load")
+    engine.SetCameraPath(Sdf.Path("/camera"))
+    engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, 160))
+    params = UsdImagingGL.RenderParams()
+    params.enableLighting = True
+    params.clearColor = Gf.Vec4f(0, 0, 0, 1)
+
+    def frame():
+        """The painted and kept cards' colours, and the moved card's width."""
+        for _ in range(200):
+            engine.Render(stage.GetPseudoRoot(), params)
+            if engine.IsConverged():
+                break
+        image = target.toImage()
+
+        def colour(x):
+            c = image.pixelColor(x, 80)
+            return (c.red(), c.green(), c.blue())
+        width = sum(1 for x in range(70, 170)
+                    if image.pixelColor(x, 80).green() < 100)
+        stats = engine.GetRenderStats()
+        return colour(37), colour(203), width, {
+            key: int(stats.get(key, -1))
+            for key in ("texturesUploaded", "texturesReused", "materialsCompiled")}
+
+    failures = 0
+
+    def expect(label, ok, detail):
+        nonlocal failures
+        print("%s  %-30s %s" % ("ok  " if ok else "FAIL", label, detail))
+        failures += 0 if ok else 1
+
+    painted, other, width, first = frame()
+    expect("reload: as first read",
+           painted[0] > 100 > painted[2] and other[1] > 150 and
+
+           abs(width - 41.5) <= 2,
+           "painted %s, kept %s, moved card %d px" % (painted, other, width))
+    solid_png(out, "paint.png", (20, 20, 220))
+    solid_png(out, "height.png", (255, 255, 255))
+    engine.SetRendererSetting("reloadTextures", 1)
+    painted, other, width, second = frame()
+    expect("reload: read again",
+           painted[2] > 150 > painted[0] and other[1] > 150 and
+           abs(width - 62.2) <= 2,
+           "painted %s, kept %s, moved card %d px" % (painted, other, width))
+    expect("reload: only what changed",
+           second["texturesUploaded"] == 2 and second["texturesReused"] == 1 and
+           second["materialsCompiled"] == first["materialsCompiled"],
+           "%(texturesUploaded)d uploaded, %(texturesReused)d kept" % second)
+    del engine
+    target.release()
+    return failures
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
     os.makedirs(out, exist_ok=True)
@@ -308,6 +440,29 @@ def main():
     check("image B's file swapped")
     image_b.GetInput("file").Set(pngs["green"])
     check("image B's file swapped back")
+
+    # The file and not the stage: an image left for another, written over at
+    # the same path, and connected again; and one that is not there at first.
+    # What was read before, and that nothing could be, are both out of date.
+    image_a = UsdShade.ConnectableAPI(stage.GetPrimAtPath("/World/Looks/Mx/ImageA"))
+    image_b_source = UsdShade.ConnectableAPI(image_b.GetPrim())
+    solid_png(out, "red.png", (20, 20, 220))
+    base_color.ConnectToSource(image_a, "out")
+    check("image A <- its file repainted")
+    # Spelled as the resolver would, so the file that is missing and the one
+    # that is written are one texture and not two.
+    later = os.path.normpath(os.path.abspath(os.path.join(out, "later.png")))
+    if os.path.exists(later):
+        os.remove(later)
+    image_a.GetInput("file").Set(later)
+    check("image A <- a missing file")
+    base_color.ConnectToSource(image_b_source, "out")
+    check("base_color <- image B again")
+    solid_png(out, "later.png", (220, 220, 20))
+    base_color.ConnectToSource(image_a, "out")
+    check("image A <- the file, now there")
+    # Red again, for the checks below that read one channel of it.
+    image_a.GetInput("file").Set(solid_png(out, "red.png", (220, 20, 20)))
     base_color.ConnectToSource(graph.GetOutput("out"))
     check("base_color <- nodegraph")
     graph.GetInput("tint").Set(Gf.Vec3f(4.0, 4.0, 0.0))
@@ -337,6 +492,7 @@ def main():
     check("surface output rewired", known_upstream=True)
 
     del live
+    failures += check_reload(out)
     del context
     print("usd material edits: " +
           ("passed" if failures == 0 else "%d failed" % failures))

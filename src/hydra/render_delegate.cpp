@@ -98,6 +98,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (textureQuality)
                          (textureMemoryLimit)
                          (textureCompression)
+                         (reloadTextures)
                          (workingColorSpace)
                          (diffuseAlbedo)
                          (specularAlbedo)
@@ -139,6 +140,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->textureQuality, "HDCLAUDE_TEXTURE_QUALITY"},
         {_tokens->textureMemoryLimit, "HDCLAUDE_TEXTURE_MEMORY_LIMIT"},
         {_tokens->textureCompression, "HDCLAUDE_TEXTURE_COMPRESSION"},
+        {_tokens->reloadTextures, "HDCLAUDE_RELOAD_TEXTURES"},
         {_tokens->curveGeometry, "HDCLAUDE_CURVE_GEOMETRY"},
         {_tokens->curveSides, "HDCLAUDE_CURVE_SIDES"},
         {_tokens->curveSegmentSamples, "HDCLAUDE_CURVE_SEGMENT_SAMPLES"},
@@ -1151,6 +1153,14 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // dome's map is never compressed.
         {"Texture compression", _tokens->textureCompression,
          VtValue(TfGetenvBool("HDCLAUDE_TEXTURE_COMPRESSION", true))},
+
+        // Bump this after writing a texture's file, to have it read again:
+        // nothing tells a renderer that a file has changed. Only the ones that
+        // did are read. Any change is the request; the value itself means
+        // nothing. An edit to a material asks the same of that material's own
+        // textures without this.
+        {"Reload textures", _tokens->reloadTextures,
+         VtValue(TfGetenvInt("HDCLAUDE_RELOAD_TEXTURES", 0))},
 
         // What the depth AOV holds, which is a question of who reads it.
         //

@@ -164,6 +164,11 @@ format is reported, since only RenderMan reads it. When an OpenEXR file's
 `colorInteropID` disagrees with the colour space its material reads it in,
 that is reported, and the material's declaration is what is shaded.
 
+A file written over while a session is open is read again when a material that
+uses it is edited, or when the `Reload textures` setting
+(`HDCLAUDE_RELOAD_TEXTURES`) is given a new value. Only the files that changed are
+read.
+
 A stage with no lights of its own (no UsdLux light, no dome) is not lit by
 default. Each surface shows its material's albedo times the cosine to the eye,
 plus its emission, against a grey background (`Fallback background`, 0.18).
