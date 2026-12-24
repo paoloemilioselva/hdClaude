@@ -9678,3 +9678,14 @@ Four things, each of which looked like something else.
 **Measure before blaming the likely cause.** The dots were put down to the emission
 density three times. Recording the largest value of each factor in turn, in a spare
 word of a buffer, took two renders and ruled out all but one.
+
+## 2026-12-25 -- What two reviews of 9c518d7 found
+
+`docs/codex-review-2026-12-24.md` and `docs/antigravity-review-2026-12-25.md`,
+each finding checked against the source and given a failing test before its fix.
+
+**A NaN in a baseline passed any image.** `hdClaudeImageDiff` looked for
+non-finite samples in the candidate only. One in the baseline made the sum of
+squares NaN, a NaN is over no limit, and the tool exited 0 whatever the candidate
+held. It rejects them in either image now, and says which and where.
+`usd_image_diff` tests the tool itself, which every comparing test trusts.

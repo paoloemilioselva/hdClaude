@@ -10,8 +10,8 @@
 //   failed pixels  how much of the image moved at all, which separates
 //                  "sampling noise moved" from "the picture changed".
 //
-// It also fails an image that is uniformly black or has no finite pixels at
-// all. hdCodex gated the gallery on the renderer's exit status, and a run that
+// It also fails a candidate that is uniformly black, and a non-finite sample in
+// either image. hdCodex gated the gallery on the renderer's exit status, and a run that
 // lost the device wrote a black image and exited zero, which was accepted
 // (docs/lessons-from-hdcodex.md R9). An exit status is not evidence about an
 // image; this is.
@@ -558,27 +558,47 @@ try {
     float worst = 0.0f;
     std::size_t failedPixels = 0;
     double candidateSum = 0.0;
-    std::size_t nonFinite = 0;
-    // Where the first few are, not only how many. A non-finite sample is a
-    // defect to be found rather than a number to be reported, and its position
-    // says which object produced it -- the one thing a count cannot.
-    constexpr std::size_t kReportedPositions = 8;
-    std::vector<std::size_t> nonFinitePixels;
+    // Counted in both images, and either one fails the comparison. A NaN in the
+    // baseline makes every difference against it NaN, and a NaN is over no
+    // limit: one such pixel used to pass whatever the candidate held.
+    struct NonFinite {
+        const char* image;
+        std::size_t samples = 0;
+        // Where the first few are, not only how many. A non-finite sample is a
+        // defect to be found rather than a number to be reported, and its
+        // position says which object produced it -- the one thing a count
+        // cannot.
+        std::vector<std::size_t> pixels;
+
+        void Add(std::size_t pixel)
+        {
+            constexpr std::size_t kReportedPositions = 8;
+            ++samples;
+            if (pixels.size() < kReportedPositions &&
+                (pixels.empty() || pixels.back() != pixel)) {
+                pixels.push_back(pixel);
+            }
+        }
+    };
+    NonFinite nonFiniteBaseline{"baseline"};
+    NonFinite nonFiniteCandidate{"candidate"};
 
     for (std::size_t pixel = 0; pixel < count; ++pixel) {
         float pixelWorst = 0.0f;
         for (int channel = 0; channel < 3; ++channel) {
             const float a = baseline.pixels[pixel * 4 + static_cast<std::size_t>(channel)];
             const float b = candidate.pixels[pixel * 4 + static_cast<std::size_t>(channel)];
+            if (!std::isfinite(a)) {
+                nonFiniteBaseline.Add(pixel);
+            }
             if (!std::isfinite(b)) {
-                ++nonFinite;
-                if (nonFinitePixels.size() < kReportedPositions &&
-                    (nonFinitePixels.empty() || nonFinitePixels.back() != pixel)) {
-                    nonFinitePixels.push_back(pixel);
-                }
+                nonFiniteCandidate.Add(pixel);
                 continue;
             }
             candidateSum += b;
+            if (!std::isfinite(a)) {
+                continue;
+            }
             const float difference = std::abs(a - b);
             squared += static_cast<double>(difference) * difference;
             pixelWorst = std::max(pixelWorst, difference);
@@ -600,10 +620,13 @@ try {
               << thresholds.failed * 100.0 << "), mean " << mean << '\n';
 
     bool pass = true;
-    if (nonFinite > 0) {
-        std::cerr << "  " << nonFinite
-                  << " non-finite samples in the candidate, first at";
-        for (const std::size_t pixel : nonFinitePixels) {
+    for (const NonFinite* found : {&nonFiniteBaseline, &nonFiniteCandidate}) {
+        if (found->samples == 0) {
+            continue;
+        }
+        std::cerr << "  " << found->samples << " non-finite samples in the "
+                  << found->image << ", first at";
+        for (const std::size_t pixel : found->pixels) {
             std::cerr << " (" << pixel % candidate.width << ", "
                       << pixel / candidate.width << ")";
         }
