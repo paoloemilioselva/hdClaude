@@ -13,6 +13,7 @@
 
 #include "hdclaude/gpu/acceleration_structure.h"
 #include "hdclaude/gpu/compute_pipeline.h"
+#include "hdclaude/gpu/environment_distribution.h"
 #include "hdclaude/gpu/glsl_compiler.h"
 #include "hdclaude/gpu/scene.h"
 #include "hdclaude/gpu/vertex_frames.h"
@@ -396,6 +397,45 @@ void TestUnchangedSceneRebuildsNothing(const VulkanContext& context,
     CHECK_EQ(accelerator.LastReusedCount(), std::uint32_t(1));
 }
 
+void TestAMapsSkyIsItsSkyWhicheverRowIsFirst()
+{
+    // A sky of 1 over a ground of 0.25: pi on an upward-facing surface, and a
+    // quarter of that on one facing down. The same picture stored bottom row
+    // first and top row first, which is how OpenEXR and DDS files are read.
+    constexpr std::uint32_t kMapWidth = 64;
+    constexpr std::uint32_t kMapHeight = 32;
+    const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (const bool topDown : {false, true}) {
+        TextureImage map;
+        map.width = kMapWidth;
+        map.height = kMapHeight;
+        map.format = TexelFormat::Rgba32Sfloat;
+        map.topDown = topDown;
+        std::vector<float> texels;
+        for (std::uint32_t y = 0; y < kMapHeight; ++y) {
+            const bool sky = (y < kMapHeight / 2) == topDown;
+            for (std::uint32_t x = 0; x < kMapWidth; ++x) {
+                const float value = sky ? 1.0f : 0.25f;
+                texels.insert(texels.end(), {value, value, value, 1.0f});
+            }
+        }
+        map.texels.resize(texels.size() * sizeof(float));
+        std::memcpy(map.texels.data(), texels.data(), map.texels.size());
+
+        const double up[3] = {0.0, 1.0, 0.0};
+        const double down[3] = {0.0, -1.0, 0.0};
+        double sky[3];
+        double ground[3];
+        EnvironmentUpperHemisphereIrradiance(map, identity, up, sky);
+        EnvironmentUpperHemisphereIrradiance(map, identity, down, ground);
+        std::printf("  map stored %s row first: %.4f from its sky, %.4f from its "
+                    "ground\n",
+                    topDown ? "top" : "bottom", sky[1], ground[1]);
+        CHECK_NEAR(sky[1], 3.14159265, 0.01);
+        CHECK_NEAR(ground[1], 0.25 * 3.14159265, 0.0025);
+    }
+}
+
 void TestOpacityClassIsPartOfIdentity()
 {
     // A structure built for opaque geometry uses different build flags and
@@ -623,6 +663,7 @@ int main()
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     std::printf("hdClaudeGeometryTests\n");
 
+    TestAMapsSkyIsItsSkyWhicheverRowIsFirst();
     TestOpacityClassIsPartOfIdentity();
     TestVertexFramesAreTheSurfaceAtEachVertex();
     TestInstanceMaskHidesEachKindOfRay();

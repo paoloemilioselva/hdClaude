@@ -9719,3 +9719,16 @@ file has changed. The date is the file system's own where there is a file, becau
 the resolver's is in whole seconds on Windows and two saves fit in one. An image
 goes back into the slot it had, so no program is compiled and the others stay on
 the device. The traversal's request, made at every publication, does not ask.
+
+**A photometric dome with an OpenEXR map measured its ground for its sky.** The
+illuminance a dome is scaled by is integrated over the map's upper half, and
+`EnvironmentUpperHemisphereIrradiance` took row 0 for the bottom one. OpenEXR and
+DDS images are kept top row first (`TextureImage::topDown`). A sky of 1 over a
+ground of 0.25 read 0.79 where it should read 3.14, so the dome was scaled four
+times too bright.
+
+**The exposure given to DLSS was weighed as Rec.709 in any working space.** The
+film is in the working space, so the packing kernel is now given that space's own
+luminance weights. The Antigravity review says the same of the dome's
+illuminance, and there it is wrong: the dome's colour and its map are both still
+linear Rec.709 where they are weighed.

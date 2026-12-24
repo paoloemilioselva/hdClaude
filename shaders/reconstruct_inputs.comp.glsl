@@ -63,6 +63,9 @@ layout(set = 0, binding = 12, r32f) uniform writeonly image2D specularHitDistanc
 
 layout(push_constant) uniform Params {
     uvec2 extent;
+    vec2 pad;
+    // The working colour space's luminance weights: the film is in that space.
+    vec4 luminance;
 } params;
 
 // One entry per invocation of the workgroup. The reduction is in shared memory
@@ -115,13 +118,12 @@ void main()
         imageStore(specularHitDistanceImage, coordinate,
                    vec4(guideSpecularRay.values[2u * index + 1u].w, 0.0, 0.0, 0.0));
 
-        // Rec.709 on the linear colour actually handed over, which is what the
-        // exposure has to be an exposure *of*. A non-finite pixel is excluded
-        // from the sum rather than allowed to make the whole frame's exposure
-        // non-finite -- one broken pixel is a visible defect, and one broken
-        // exposure is an entirely black or white image that hides it.
-        const float pixelLuminance =
-            0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
+        // The luminance of the linear colour actually handed over, which is
+        // what the exposure has to be an exposure *of*. A non-finite pixel is
+        // excluded from the sum rather than allowed to make the whole frame's
+        // exposure non-finite -- one broken pixel is a visible defect, and one
+        // broken exposure is an entirely black or white image that hides it.
+        const float pixelLuminance = dot(params.luminance.rgb, colour);
         luminance = isinf(pixelLuminance) || isnan(pixelLuminance)
                         ? 0.0
                         : max(pixelLuminance, 0.0);

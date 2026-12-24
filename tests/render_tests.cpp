@@ -7629,7 +7629,6 @@ int main()
             // With nothing smooth in the scene there is nothing for photons to
             // do, and they change nothing: not one bit.
             {
-
                 Scene scene;
                 scene.prototypes.push_back(MakeQuad());
                 scene.instances.push_back(

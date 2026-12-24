@@ -138,7 +138,11 @@ void EnvironmentUpperHemisphereIrradiance(const TextureImage& map,
     const double cell = (kPiD / map.height) * (2.0 * kPiD / map.width);
     double total[3] = {0.0, 0.0, 0.0};
     for (std::uint32_t y = 0; y < map.height; ++y) {
-        // Row 0 is v = 0, the bottom; v = 1 - theta / pi.
+        // Row y of the walk is bottom-up, at v = 1 - theta / pi, whatever
+        // order the image stores its rows in; a top-row-first map
+        // (TextureImage::topDown) is read from the other end, or the ground is
+        // measured for the sky.
+        const std::uint32_t row = map.topDown ? map.height - 1u - y : y;
         const double v = (y + 0.5) / map.height;
         const double theta = (1.0 - v) * kPiD;
         const double sinTheta = std::sin(theta);
@@ -159,7 +163,7 @@ void EnvironmentUpperHemisphereIrradiance(const TextureImage& map,
                 continue;
             }
             float rgb[3];
-            TexelRgb(map, x, y, rgb);
+            TexelRgb(map, x, row, rgb);
             const double weight = cosine * sinTheta * cell;
             for (int c = 0; c < 3; ++c) {
                 if (std::isfinite(rgb[c]) && rgb[c] > 0.0f) {

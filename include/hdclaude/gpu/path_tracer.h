@@ -405,7 +405,6 @@ struct CompiledMaterial {
     bool displaceReadsTime = false;
 
     /// The material's cutout opacity, as the MaterialX document
-
     /// `AuthoredCutoutOpacity` extracts, or empty when the surface is opaque.
     ///
     /// Text rather than a program because it is not compiled on its own: every
@@ -1198,7 +1197,6 @@ class PathTracer {
     /// water it turns to next (InvalidateFor).
     bool _causticFoundNone = false;
     bool _causticAsked = false;
-
     std::uint32_t _lastCausticPhotons = 0;
     void EnsureCaustics(std::uint32_t photons);
 

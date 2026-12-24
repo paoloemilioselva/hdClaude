@@ -561,6 +561,13 @@ struct ExtendPush {
     std::uint32_t mode = 0;
 };
 
+/// Mirrors Params in reconstruct_inputs.comp.glsl.
+struct ReconstructPush {
+    std::uint32_t extent[2] = {0, 0};
+    float pad[2] = {0.0f, 0.0f};
+    float luminance[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
 /// Mirrors CausticParams in caustics.comp.glsl.
 struct CausticPush {
     std::uint32_t mode = 0;
@@ -2175,7 +2182,6 @@ const Scene& PathTracer::ApplyDisplacement(
         made.positions = displaced;
         stillUsed.emplace(key, std::move(made));
         prototype.positions = std::move(displaced);
-
         renormalise();
         ++_lastDisplaced;
         displacedAny = true;
@@ -3636,7 +3642,7 @@ bool PathTracer::EnsureReconstructionImages(
         }
         _reconstructPack =
             ComputePipeline(_context, compiled.spirv, bindings,
-                            sizeof(std::uint32_t) * 2, "reconstruct_inputs");
+                            sizeof(ReconstructPush), "reconstruct_inputs");
         _reconstructSet = _reconstructPack.AllocateSet();
     }
 
@@ -3840,8 +3846,12 @@ std::vector<float> PathTracer::Reconstruct(
     _reconstructPack.WriteBuffer(_reconstructSet, 7, slot.guideSurface);
     _reconstructPack.WriteBuffer(_reconstructSet, 11, slot.guideSpecularRay);
 
-    const std::uint32_t extent[2] = {resolution.renderWidth,
-                                     resolution.renderHeight};
+    ReconstructPush packPush;
+    packPush.extent[0] = resolution.renderWidth;
+    packPush.extent[1] = resolution.renderHeight;
+    packPush.luminance[0] = _workingSpace->luminance.x;
+    packPush.luminance[1] = _workingSpace->luminance.y;
+    packPush.luminance[2] = _workingSpace->luminance.z;
     const std::uint32_t groupsX = (resolution.renderWidth + 7) / 8;
     const std::uint32_t groupsY = (resolution.renderHeight + 7) / 8;
 
@@ -3900,7 +3910,7 @@ std::vector<float> PathTracer::Reconstruct(
             VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, VK_ACCESS_2_MEMORY_WRITE_BIT);
 
         _reconstructPack.Dispatch(command, _reconstructSet, groupsX, groupsY, 1,
-                                  extent, sizeof(extent));
+                                  &packPush, sizeof(packPush));
 
         // The reduction's second stage. It reads what the pass above wrote, and
         // a dispatch does not order itself against the one before it, so the
