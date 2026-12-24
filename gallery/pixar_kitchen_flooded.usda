@@ -12,14 +12,21 @@
 # environment before opening this. It writes the water's mesh, which is too
 # large for git: an FFT wave field with a point every centimetre.
 #
-# There is no camera on purpose; it is a scene to walk around in. The sky is
+# There is no camera on purpose; it is a scene to walk around in. The lights are
 # therefore in plain units, exposed for a camera without an exposure of its own,
 # such as usdview's free camera.
 #
+# The sun is low and comes in by the kitchen's open side. What it does under water
+# and, off the water, on the ceiling are caustics, which hdClaude traces from the
+# light (docs/caustics.md); HDCLAUDE_CAUSTICS=0 shows the scene without them. A
+# lower sun throws more on the ceiling, a higher one more on the floor. Its size is
+# the real sun's; a larger `inputs:angle` softens both.
+#
 # What water it is, is the `waterType` variant on /World/Water/Looks/Water, from
-# IB (clear ocean) to 5C (murky coastal). The sky is overcast for the reason
-# underwater.usda gives. docs/camera-medium.md says how a camera comes to be
-# under water, and how a frame is split between the two.
+# IB (clear ocean) to 5C (murky coastal). The sky's picture is an overcast
+# one because the sun is a light of its own here: a clear one has a second sun in
+# it, which only chance finds through water. docs/camera-medium.md says how a
+# camera comes to be under water, and how a frame is split between the two.
 
 def Xform "World"
 {
@@ -72,10 +79,22 @@ def Xform "World"
     {
         asset inputs:texture:file = @C:/Users/paolo/Desktop/code/short001/studio/public/hdri/kloofendal_overcast_puresky_2k.hdr@
         token inputs:texture:format = "latlong"
-        float inputs:intensity = 1
+        float inputs:intensity = 0.4
         # A latlong's own up is Y.
         float xformOp:rotateX = 90
         uniform token[] xformOpOrder = ["xformOp:rotateX"]
+    }
+
+    def DistantLight "sun"
+    {
+        float inputs:angle = 0.53
+        # The intensity is then the light on a surface facing the sun, at any size.
+        bool inputs:normalize = 1
+        float inputs:intensity = 12
+        color3f inputs:color = (1, 0.93, 0.82)
+        # 20 degrees above the horizon, from the south-east.
+        float3 xformOp:rotateXYZ = (70, 0, 45)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
     }
 
     def Scope "Looks"
