@@ -38,6 +38,9 @@
 *.png
 !gallery/textures/*.png
 
+# 27 MB of FFT waves, written by scripts/generate_flooded_kitchen.py.
+/gallery/pixar_kitchen_flooded_water.usdc
+
 # ---------------------------------------------------------------------------
 # Secrets. Never commit credentials or API keys.
 # ---------------------------------------------------------------------------

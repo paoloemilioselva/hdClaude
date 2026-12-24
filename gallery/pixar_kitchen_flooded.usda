@@ -1,0 +1,96 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Z"
+)
+
+# Pixar's Kitchen Set standing in 1.1 m of open water: over the counter and the
+# table, and part of the way up the windows.
+#
+# Run `python scripts/generate_flooded_kitchen.py` once in the OpenUSD
+# environment before opening this. It writes the water's mesh, which is too
+# large for git: an FFT wave field with a point every centimetre.
+#
+# There is no camera on purpose; it is a scene to walk around in. The sky is
+# therefore in plain units, exposed for a camera without an exposure of its own,
+# such as usdview's free camera.
+#
+# What water it is, is the `waterType` variant on /World/Water/Looks/Water, from
+# IB (clear ocean) to 5C (murky coastal). The sky is overcast for the reason
+# underwater.usda gives. docs/camera-medium.md says how a camera comes to be
+# under water, and how a frame is split between the two.
+
+def Xform "World"
+{
+    def "Kitchen" (
+        prepend references = @C:/Users/paolo/Desktop/openusd/Kitchen_set/Kitchen_set_instanced.usd@
+    )
+    {
+    }
+
+    def Xform "Water"
+    {
+        def "Body" (
+            prepend references = @./pixar_kitchen_flooded_water.usdc@
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/Water/Looks/Water>
+        }
+
+        def Scope "Looks"
+        {
+            def "Water" (
+                prepend references = @./pixar_kitchen_flooded_looks.usda@
+                variants = {
+                    string waterType = "II"
+                }
+            )
+            {
+            }
+        }
+    }
+
+    def Mesh "Seabed" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        # Under the kitchen's floor, above the water body's own, inside its walls.
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-4490, -4620, -8), (4620, -4620, -8), (4620, 4490, -8), (-4490, 4490, -8)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        float3[] extent = [(-4490, -4620, -8), (4620, 4490, -8)]
+        rel material:binding = </World/Looks/sand>
+    }
+
+    def DomeLight "sky"
+    {
+        asset inputs:texture:file = @C:/Users/paolo/Desktop/code/short001/studio/public/hdri/kloofendal_overcast_puresky_2k.hdr@
+        token inputs:texture:format = "latlong"
+        float inputs:intensity = 1
+        # A latlong's own up is Y.
+        float xformOp:rotateX = 90
+        uniform token[] xformOpOrder = ["xformOp:rotateX"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "sand"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/sand/surface.outputs:out>
+
+            def Shader "surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.42, 0.36, 0.27)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+    }
+}

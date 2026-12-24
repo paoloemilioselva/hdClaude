@@ -1,0 +1,82 @@
+#usda 1.0
+(
+    defaultPrim = "Water"
+)
+
+def Material "Water" (
+    doc = "Written by scripts/generate_flooded_kitchen.py, which says where the numbers come from."
+    variants = {
+        string waterType = "II"
+    }
+    prepend variantSets = "waterType"
+)
+{
+    token outputs:mtlx:surface.connect = </Water/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        float inputs:specular_ior = 1.33
+        float inputs:specular_roughness = 0
+        float inputs:transmission_scatter_anisotropy = 0.92
+        float inputs:transmission_weight = 1
+        token outputs:out
+    }
+    variantSet "waterType" = {
+        "1C" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.3678904, 0.4855665, 0.4343774)
+                float inputs:transmission_depth = 138
+                color3f inputs:transmission_scatter = (0.55705124, 0.5899913, 0.6321562)
+            }
+
+        }
+        "3C" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.36790675, 0.4424212, 0.3903589)
+                float inputs:transmission_depth = 105.7
+                color3f inputs:transmission_scatter = (0.64813924, 0.682637, 0.7292726)
+            }
+
+        }
+        "5C" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.39599732, 0.4305904, 0.3681587)
+                float inputs:transmission_depth = 62.4
+                color3f inputs:transmission_scatter = (0.71015674, 0.7458056, 0.7968408)
+            }
+
+        }
+        "IB" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.36790448, 0.65183985, 0.67208314)
+                float inputs:transmission_depth = 234.4
+                color3f inputs:transmission_scatter = (0.22739007, 0.28667575, 0.31429338)
+            }
+
+        }
+        "II" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.36789197, 0.5976171, 0.58659)
+                float inputs:transmission_depth = 210.5
+                color3f inputs:transmission_scatter = (0.31994063, 0.371818, 0.41327193)
+            }
+
+        }
+        "III" {
+            over "surface"
+            {
+                color3f inputs:transmission_color = (0.36792317, 0.52986544, 0.488889)
+                float inputs:transmission_depth = 170.8
+                color3f inputs:transmission_scatter = (0.45301703, 0.49036777, 0.5317197)
+            }
+
+        }
+    }
+}
+

@@ -262,14 +262,14 @@ def check_closed_and_outward(points, counts, indices):
 
 # --- The material ------------------------------------------------------------
 
-def write_looks(path):
+def write_looks(path, units_per_metre=1.0, script="generate_underwater.py"):
     if os.path.exists(path):
         os.remove(path)
     stage = Usd.Stage.CreateNew(path)
     material = UsdShade.Material.Define(stage, "/Water")
     prim = material.GetPrim()
     stage.SetDefaultPrim(prim)
-    prim.SetDocumentation("Written by scripts/generate_underwater.py, which says "
+    prim.SetDocumentation(f"Written by scripts/{script}, which says "
                           "where the numbers come from.")
     shader = UsdShade.Shader.Define(stage, "/Water/surface")
     shader.CreateIdAttr("ND_open_pbr_surface_surfaceshader")
@@ -287,7 +287,7 @@ def write_looks(path):
         variants.SetVariantSelection(name)
         with variants.GetVariantEditContext():
             shader.CreateInput("transmission_color", colour3).Set(Gf.Vec3f(*transmitted))
-            shader.CreateInput("transmission_depth", scalar).Set(depth)
+            shader.CreateInput("transmission_depth", scalar).Set(depth * units_per_metre)
             shader.CreateInput("transmission_scatter", colour3).Set(Gf.Vec3f(*scatter))
         print(f"  {name:>3}: color ({', '.join(f'{c:.3f}' for c in transmitted)}) "
               f"depth {depth} m  scatter ({', '.join(f'{c:.3f}' for c in scatter)})")
