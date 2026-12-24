@@ -230,6 +230,12 @@ set up for it.
 - The line is as sharp as the water is: there is no lens blur. The rim of water
   that climbs the glass is off unless it is asked for (next section).
 
+The far end of the same `clippingRange` hides what is beyond it, by
+`cameraFarClip` (`HDCLAUDE_CAMERA_FAR_CLIP`), also on by default. A camera ray that
+reaches the far plane has the sky behind it, and the water or fog it was in ends
+there. Only what is seen directly is cut: beyond the plane things still light the
+scene, cast shadows and are reflected.
+
 How it is decided: the probe of section 2 is repeated from a 5 by 5 grid of
 points on the plane. A material that encloses the eye and not all of the points,
 or some of the points and not the eye, crosses the plane. Up to four such

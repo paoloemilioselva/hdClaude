@@ -743,6 +743,9 @@ struct FrameBlock {
     float causticRadius[2];
     std::uint32_t causticLights[kCausticLights];
     float causticScene[4];
+    /// Where the far plane is along the view axis, or 1e30. See
+    /// RenderCamera::farDistance.
+    float cameraFar;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -4464,6 +4467,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                                                     : 0u;
         block.cameraNearClip =
             settings.cameraNearClip && block.cameraRays == 1u ? 1u : 0u;
+        block.cameraFar = camera.farDistance > 0.0f ? camera.farDistance : 1.0e30f;
     }
     block.fogVolumeCount = _fogVolumeCount;
     // The previous frame's matrix, or this one's when there is no previous

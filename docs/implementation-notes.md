@@ -9786,3 +9786,15 @@ which defaults to true (Antigravity B8). The lines cited for a live
 and the render pass reads its settings every frame (half of C6).
 `SubmitImmediate` does leak its fence, but only when the device is already lost
 (C5).
+
+**What is beyond the far plane was in the picture, at the depth of the plane.** A
+camera's rays had no end, so a surface past the authored `clippingRange` was seen,
+where Storm clips it, and its depth was clamped to the plane, so that a pick named
+it and put it in the wrong place. The camera's own ray now ends there, for surfaces, light shapes, fog and
+splats, and the sky is what is behind; `cameraFarClip`
+(`HDCLAUDE_CAMERA_FAR_CLIP`), on by default, turns that off. Rays that have
+scattered do not end, so what is hidden still lights the scene and is reflected.
+The distance comes out of the host's projection in doubles and travels by itself
+(`RenderCamera::farDistance`): in single precision a range of 0.1 to a million is
+the same matrix as an endless one. `usd_depth` compares colour, depth and picks
+on three cameras.

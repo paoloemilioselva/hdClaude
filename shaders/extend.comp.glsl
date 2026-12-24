@@ -294,8 +294,10 @@ void extend_trace(vec3 origin, vec3 direction, float tMin, float tMax,
 // the ray is traced in the stretches its volumes keep, nearest first, against
 // the placements regular for its kind; then, if there are exceptions, once
 // more over the whole ray up to the hit found, against those alone.
-void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
-                    uint key, out bool hitGeometry, out float tGeometry,
+//
+// Nothing past `reach` is met.
+void extend_closest(vec3 origin, vec3 direction, float reach, bool primary,
+                    uint path, uint key, out bool hitGeometry, out float tGeometry,
                     out vec2 barycentrics, out int instance,
                     out int primitive)
 {
@@ -308,7 +310,7 @@ void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
     uint volumes = hdclaude_cull_volumes(primary);
     if (volumes == 0u)
     {
-        extend_trace(origin, direction, 0.0, 1.0e30,
+        extend_trace(origin, direction, 0.0, reach,
                      primary ? HDCLAUDE_MASK_CAMERA_RAYS
                              : HDCLAUDE_MASK_INDIRECT_RAYS,
                      false, 0u, path,
@@ -322,7 +324,7 @@ void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
     float t = 0.0;
     float stretchEnd;
     for (uint guard = 0u; guard <= HDCLAUDE_MAX_CULL_VOLUMES &&
-                          hdclaude_cull_next(t, 1.0e30, volumes, stretchEnd);
+                          hdclaude_cull_next(t, reach, volumes, stretchEnd);
          ++guard)
     {
         extend_trace(origin, direction, t, stretchEnd, regular, false, volumes,
@@ -337,7 +339,7 @@ void extend_closest(vec3 origin, vec3 direction, bool primary, uint path,
 
     if ((frame.cullExceptions & (primary ? 1u : 2u)) != 0u)
     {
-        extend_trace(origin, direction, 0.0, tGeometry,
+        extend_trace(origin, direction, 0.0, min(tGeometry, reach),
                      primary ? HDCLAUDE_MASK_PRIMARY_EXCEPTION
                              : HDCLAUDE_MASK_SECONDARY_EXCEPTION,
                      true, volumes, path, key, hitGeometry, tGeometry,
@@ -1021,6 +1023,25 @@ void extend_near_plane(uint path)
     }
 }
 
+/// How far a camera's ray goes before it leaves through the far plane, 1e30 if
+/// it never does. The plane is a distance along the view axis and not along
+/// the ray, which starts on the near plane or at the eye.
+float extend_camera_reach(vec3 origin, vec3 direction)
+{
+    if (frame.cameraFar >= 1.0e30)
+    {
+        return 1.0e30;
+    }
+    vec3 ahead = -frame.cameraToWorld[2].xyz;
+    ahead /= dot(ahead, ahead);
+    float rate = dot(direction, ahead);
+    return rate > 0.0
+               ? max(frame.cameraFar -
+                         dot(origin - frame.cameraToWorld[3].xyz, ahead),
+                     0.0) / rate
+               : 1.0e30;
+}
+
 void main()
 {
 #ifdef HDCLAUDE_READS_TIME
@@ -1102,6 +1123,11 @@ void main()
     vec2 barycentrics = vec2(0.0);
     int instance = -1;
     int primitive = -1;
+    // How far this ray is followed. The far plane ends the camera's own, and no
+    // other: a walk in a medium that has turned is not it any more.
+    float reach = extendParams.bounce == 0u && !photon
+                      ? extend_camera_reach(origin, direction)
+                      : 1.0e30;
 
     // --- The medium, and the walk's spectral bookkeeping ---------------------
     //
@@ -1250,7 +1276,7 @@ void main()
     // weight: the camera path that gathers it brings its own.
     if (photon && inMedium)
     {
-        extend_closest(origin, direction, false, path, rng, hitGeometry,
+        extend_closest(origin, direction, 1.0e30, false, path, rng, hitGeometry,
                        tGeometry, barycentrics, instance, primitive);
         light = hdclaude_nearest_light(origin, direction, tGeometry, tLight,
                                        lightNormal);
@@ -1304,7 +1330,7 @@ void main()
         // The path's state as this ray leaves names the traversal for the
         // cut-out coin: it is the same for every stretch of the ray and
         // different for the next ray, including the next step of a walk.
-        extend_closest(origin, direction,
+        extend_closest(origin, direction, reach,
                        extendParams.bounce == 0u && collisions == 0, path, rng,
                        hitGeometry, tGeometry, barycentrics, instance,
                        primitive);
@@ -1313,9 +1339,11 @@ void main()
         // geometry hit on distance, which is what makes it an opaque emitter: a
         // light in front of a wall hides the wall, and a light behind it does
         // not shine through.
-        light = hdclaude_nearest_light(origin, direction, tGeometry, tLight,
-                                       lightNormal);
-        float tBoundary = (light >= 0) ? tLight : tGeometry;
+        light = hdclaude_nearest_light(origin, direction, min(tGeometry, reach),
+                                       tLight, lightNormal);
+        // Where the far plane comes first it ends the medium too, and the path
+        // goes on to what is behind everything.
+        float tBoundary = (light >= 0) ? tLight : min(tGeometry, reach);
 
         if (!inMedium)
         {
@@ -1380,6 +1408,7 @@ void main()
         // at the end, by the density above.
         distance += flight;
         ++collisions;
+        reach = 1.0e30;
 
         origin = origin + direction * flight;
 
@@ -1448,7 +1477,7 @@ void main()
         uint cullVolumes_ =
             hdclaude_cull_volumes(extendParams.bounce == 0u && collisions == 0);
         hdclaude_cull_prepare(origin, direction, cullVolumes_);
-        float bound = min(tGeometry, tLight);
+        float bound = min(min(tGeometry, tLight), reach);
         for (uint i = 0u; i < frame.splatInstanceCount; ++i)
         {
             uint index = frame.splatInstanceBegin + i;
@@ -1523,7 +1552,7 @@ void main()
     bool fogScattered = false;
     if (frame.fogVolumeCount > 0u && !inMedium && dot(throughput, throughput) > 0.0)
     {
-        float tEnd = min(tGeometry, tLight);
+        float tEnd = min(min(tGeometry, tLight), reach);
         float tScatter;
         vec4 lobeAnisotropy;
         vec4 lobeWeight;

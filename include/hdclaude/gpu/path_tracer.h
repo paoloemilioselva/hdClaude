@@ -41,6 +41,14 @@ struct RenderCamera {
     /// perspective one. Non-zero means camera rays are parallel, each starting
     /// on the near plane of `worldToClip`, which then must be supplied.
     float orthographicHalfHeight = 0.0f;
+    /// How far along the view axis the far plane is, in world units, and zero
+    /// for none. Nothing past it is seen directly, light shapes included; it
+    /// still lights what is, and shows in a reflection.
+    ///
+    /// Said apart from the matrices because it is not in them: a near plane of
+    /// 0.1 and a far one of a million differ from an infinite one by a digit
+    /// that a float does not hold.
+    float farDistance = 0.0f;
 
     /// World to clip, column-major for GLSL: the host's view matrix times its
     /// own projection, carried rather than re-derived.
@@ -81,7 +89,8 @@ struct RenderCamera {
             }
         }
         return tanHalfFov == other.tanHalfFov && aspect == other.aspect &&
-               orthographicHalfHeight == other.orthographicHalfHeight;
+               orthographicHalfHeight == other.orthographicHalfHeight &&
+               farDistance == other.farDistance;
     }
     bool operator!=(const RenderCamera& other) const { return !(*this == other); }
 };

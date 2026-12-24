@@ -32,6 +32,13 @@ a viewer makes to a finished frame:
   zoomed             the orthographic camera made smaller, which changes
                      only the projection and must start the frame again
 
+Then each camera's far plane is brought in through the ground and in front of
+the wall. A surface beyond it is not picked and shows the sky, in the colour as
+well, and one short of it is where it was. With `cameraFarClip` off it is seen
+again and picked, at the depth of the plane: window depth has no value beyond. A
+light's own shape is hidden by the plane as a surface is, and still lights the
+scene.
+
 The decoded depth must lie within the range the analytic surface takes
 across that pixel, since the frame traces jittered points inside it. Pixels
 that straddle two surfaces are left out; so are probes Hydra resolves to a
@@ -63,6 +70,10 @@ PANEL_HALF = 1.5
 PANEL_ROTATION = Gf.Matrix4d().SetRotate(
     Gf.Rotation(Gf.Vec3d(1, 0, 0), 20.0) * Gf.Rotation(Gf.Vec3d(0, 1, 0), 35.0))
 FAR_EYE = Gf.Vec3d(520.0, 420.0, 650.0)
+SKY = 0.5
+# The far plane each camera is given at the end: short of the wall, and across
+# the ground.
+FAR_PLANES = {"/persp": 14.0, "/far": 938.0, "/ortho": 10.0}
 MINIMUM_PROBES = 100  # per camera, so the test cannot pass by checking nothing
 # Window depth is a float32 AOV; a few units in its last place near 1.
 TOLERANCE = 1e-6
@@ -111,7 +122,7 @@ def make_stage(path):
     ortho.CreateVerticalApertureAttr(75.0)
     ortho.CreateClippingRangeAttr(Gf.Vec2f(1.0, 100.0))
 
-    UsdLux.DomeLight.Define(stage, "/sky")
+    UsdLux.DomeLight.Define(stage, "/sky").CreateIntensityAttr(SKY)
     panel = [PANEL_CENTRE + PANEL_ROTATION.TransformDir(
                  Gf.Vec3d(x * PANEL_HALF, y * PANEL_HALF, 0.0))
              for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
@@ -171,13 +182,13 @@ def gl_context():
     surface._context.setFormat(QSurfaceFormat())
     surface._context.create()
     surface._context.makeCurrent(surface)
-    surface._fbo = QOpenGLFramebufferObject(QSize(1, 1),
+    surface._fbo = QOpenGLFramebufferObject(QSize(WIDTH, HEIGHT),
                                             QOpenGLFramebufferObjectFormat())
     surface._fbo.bind()
     return surface
 
 
-def check_camera(stage, camera_path):
+def check_camera(stage, camera_path, target):
     """Probes the depth one camera's frame leaves; returns the failure count."""
     engine = UsdImagingGL.Engine()
     if not engine.SetRendererPlugin("HdClaudeRendererPlugin"):
@@ -187,11 +198,14 @@ def check_camera(stage, camera_path):
     engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, HEIGHT))
     params = UsdImagingGL.RenderParams()
     params.enableLighting = True
+    params.clearColor = Gf.Vec4f(0, 0, 0, 1)
     root = stage.GetPseudoRoot()
 
-    def probe(label, linear=False):
+    def probe(label, linear=False, clipped=False, seen=False):
         """Renders until converged and probes that frame's depth: window
-        depth, or with `linear` the distance along the view axis."""
+        depth, or with `linear` the distance along the view axis. With
+        `clipped`, what the far plane hides has to be sky that nothing is
+        picked in, or with `seen` the surface that is there."""
         for _ in range(200):
             engine.Render(root, params)
             if engine.IsConverged():
@@ -199,6 +213,8 @@ def check_camera(stage, camera_path):
 
         frustum = UsdGeom.Camera(stage.GetPrimAtPath(camera_path)).GetCamera(
             Usd.TimeCode.Default()).frustum
+        far = frustum.nearFar.max
+        image = target.toImage()
         world_to_view = frustum.ComputeViewMatrix()
         world_to_clip = world_to_view * frustum.ComputeProjectionMatrix()
 
@@ -210,17 +226,27 @@ def check_camera(stage, camera_path):
             if prim is None:
                 return None, None
             point = ray.startPoint + ray.direction * t
+            if clipped and -world_to_view.Transform(point)[2] > far:
+                return None, None
             if linear:
                 return prim, -world_to_view.Transform(point)[2]
             clip = world_to_clip.Transform(point)
             return prim, (clip[2] + 1.0) * 0.5
 
-        failures = checked = 0
+        failures = checked = hidden = 0
         for py in range(STEP // 2, HEIGHT, STEP):
             for px in range(STEP // 2, WIDTH, STEP):
                 prim, _ = surface_at(px + 0.5, py + 0.5)
                 if prim is None:
-                    continue
+                    behind = nearest_hit(frustum.ComputePickRay(Gf.Vec2d(
+                        2.0 * (px + 0.5) / WIDTH - 1.0,
+                        2.0 * (py + 0.5) / HEIGHT - 1.0)))[1]
+                    if not clipped or behind is None:
+                        continue
+                    # Nor anything a few pixels away, which a pick would find.
+                    if any(surface_at(px + 0.5 + u, py + 0.5 + v)[0]
+                           for u in (-2, 0, 2) for v in (-2, 0, 2)):
+                        continue
                 ndc = Gf.Vec2d(2.0 * (px + 0.5) / WIDTH - 1.0,
                                2.0 * (py + 0.5) / HEIGHT - 1.0)
                 narrowed = frustum.ComputeNarrowedFrustum(
@@ -228,7 +254,26 @@ def check_camera(stage, camera_path):
                 result = engine.TestIntersection(
                     narrowed.ComputeViewMatrix(),
                     narrowed.ComputeProjectionMatrix(), root, params)
-                if not result or not result[2] or result[2].isEmpty:
+                nothing = not result or not result[2] or result[2].isEmpty
+                if prim is None:
+                    hidden += 1
+                    # The mean of the pixels just looked at: the sky is even,
+                    # and one pixel of it is not, each sample carrying four
+                    # wavelengths. Everything here reflects under half of it.
+                    around = [image.pixelColor(px + u, HEIGHT - 1 - py + v).redF()
+                              for u in range(-2, 3) for v in range(-2, 3)]
+                    red = sum(around) / len(around)
+                    sky = red > 0.7 * SKY
+                    right = (not nothing and str(result[2]) == behind and not sky
+                             if seen else nothing and sky)
+                    if not right:
+                        failures += 1
+                        print("FAIL  %s pixel (%d, %d): beyond the far plane, "
+                              "but %s was picked and it reads %.3f"
+                              % (label, px, py, "nothing" if nothing
+                                 else str(result[2]), red))
+                    continue
+                if nothing:
                     failures += 1
                     print("FAIL  %s pixel (%d, %d): nothing picked, expected %s"
                           % (label, px, py, prim))
@@ -261,12 +306,14 @@ def check_camera(stage, camera_path):
                           "expected %s in [%.8f, %.8f]"
                           % (label, x, y, picked, depth, expected, low, high))
 
-        if checked < MINIMUM_PROBES:
+        wanted = 20 if clipped else MINIMUM_PROBES
+        if checked < wanted or (clipped and hidden < wanted):
             failures += 1
-            print("FAIL  %s: only %d probes checked, expected at least %d"
-                  % (label, checked, MINIMUM_PROBES))
-        print("%s  %-34s %d probes, %d failed"
-              % ("ok  " if not failures else "FAIL", label, checked, failures))
+            print("FAIL  %s: only %d probes checked and %d hidden, expected "
+                  "at least %d" % (label, checked, hidden, wanted))
+        print("%s  %-34s %d probes, %d hidden, %d failed"
+              % ("ok  " if not failures else "FAIL", label, checked, hidden,
+                 failures))
         return failures
 
     # Explicitly, not by default: under Houdini's USD, loading Houdini's own
@@ -296,8 +343,48 @@ def check_camera(stage, camera_path):
         camera.GetHorizontalApertureAttr().Set(80.0)
         camera.GetVerticalApertureAttr().Set(50.0)
         failures += probe("/ortho, zoomed in")
+
+    # Not saved: the next camera's stage is this one.
+    clipping = UsdGeom.Camera(stage.GetPrimAtPath(camera_path)).GetClippingRangeAttr()
+    clipping.Set(Gf.Vec2f(clipping.Get()[0], FAR_PLANES[camera_path]))
+    engine.SetRendererSetting("samplesPerPixel", 64)
+    failures += probe(camera_path + ", far plane in", clipped=True)
+    engine.SetRendererSetting("cameraFarClip", False)
+    failures += probe(camera_path + ", far clip off", clipped=True,
+                      seen=True)
     del engine
     return failures
+
+
+def check_light(stage, target):
+    """A light's own shape is hidden beyond the far plane, and lights on."""
+    camera = UsdGeom.Camera.Define(stage, "/lamp_view")
+    camera.AddTranslateOp().Set(Gf.Vec3d(0.0, 30.0, 0.0))
+    light = UsdLux.SphereLight.Define(stage, "/lamp")
+    light.AddTranslateOp().Set(Gf.Vec3d(0.0, 30.0, -20.0))
+    light.CreateRadiusAttr(1.0)
+    light.CreateIntensityAttr(20.0)
+    engine = UsdImagingGL.Engine()
+    engine.SetRendererPlugin("HdClaudeRendererPlugin")
+    engine.SetCameraPath(camera.GetPath())
+    engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, HEIGHT))
+    engine.SetRendererSetting("lightGeometry", True)
+    params = UsdImagingGL.RenderParams()
+    params.enableLighting = True
+    params.clearColor = Gf.Vec4f(0, 0, 0, 1)
+    seen = []
+    for far in (100.0, 15.0):
+        camera.CreateClippingRangeAttr().Set(Gf.Vec2f(1.0, far))
+        for _ in range(200):
+            engine.Render(stage.GetPseudoRoot(), params)
+            if engine.IsConverged():
+                break
+        seen.append(target.toImage().pixelColor(WIDTH // 2, HEIGHT // 2).redF())
+    del engine
+    ok = seen[0] > 0.99 and seen[1] < 0.99
+    print("%s  a lamp 20 away reads %.3f, and %.3f with the far plane at 15"
+          % ("ok  " if ok else "FAIL", seen[0], seen[1]))
+    return 0 if ok else 1
 
 
 def main():
@@ -305,8 +392,9 @@ def main():
     os.makedirs(out, exist_ok=True)
     stage = make_stage(os.path.join(out, "depth.usda"))
     context = gl_context()
-    failures = sum(check_camera(stage, path)
+    failures = sum(check_camera(stage, path, context._fbo)
                    for path in ("/persp", "/far", "/ortho"))
+    failures += check_light(stage, context._fbo)
     del context
     print("depth: %s" % ("%d failed" % failures if failures else "all passed"))
     return 1 if failures else 0

@@ -114,6 +114,9 @@ IF "%~1"=="" (
   ECHO                                  surface that crosses the plane splits
   ECHO                                  the picture into air and water. Off
   ECHO                                  starts every ray at the camera itself
+  ECHO   HDCLAUDE_CAMERA_FAR_CLIP       default on. Nothing beyond the camera's
+  ECHO                                  far plane is seen directly. It still
+  ECHO                                  lights the scene and is reflected in it
   ECHO   HDCLAUDE_MENISCUS_HEIGHT       default 0, none. How far water climbs the
   ECHO                                  near plane where it crosses it, in
   ECHO                                  millimetres: 3.9 on clean glass

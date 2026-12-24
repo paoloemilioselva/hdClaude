@@ -56,6 +56,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionAutoExposure)
                          (lightGeometry)
                          (cameraNearClip)
+                         (cameraFarClip)
                          (meniscusHeight)
                          (meniscusContactAngle)
                          (caustics)
@@ -129,6 +130,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {HdRenderSettingsTokens->domeLightCameraVisibility,
          "HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY"},
         {_tokens->cameraNearClip, "HDCLAUDE_CAMERA_NEAR_CLIP"},
+        {_tokens->cameraFarClip, "HDCLAUDE_CAMERA_FAR_CLIP"},
         {_tokens->meniscusHeight, "HDCLAUDE_MENISCUS_HEIGHT"},
         {_tokens->meniscusContactAngle, "HDCLAUDE_MENISCUS_CONTACT_ANGLE"},
         {_tokens->caustics, "HDCLAUDE_CAUSTICS"},
@@ -1245,6 +1247,11 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // near the camera is hidden.
         {"Camera near clip", _tokens->cameraNearClip,
          VtValue(TfGetenvBool("HDCLAUDE_CAMERA_NEAR_CLIP", true))},
+        // The other end of the same range. Nothing past it is seen directly, by
+        // colour, depth or a pick, and the sky is there instead. It still lights
+        // the scene and shows in reflections. Off, a camera sees any distance.
+        {"Camera far clip", _tokens->cameraFarClip,
+         VtValue(TfGetenvBool("HDCLAUDE_CAMERA_FAR_CLIP", true))},
         // The rim of water that climbs the glass where a water surface crosses
         // the near plane, which draws the thin band along the water line
         // (docs/camera-medium.md, "The meniscus"). In millimetres, because it is

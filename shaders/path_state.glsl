@@ -156,6 +156,9 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     vec2  causticRadius;
     uint  causticLights[4];
     vec4  causticScene;
+    // How far along the view axis the far plane is, 1e30 for none
+    // (RenderCamera::farDistance). A camera's own ray ends there: extend.
+    float cameraFar;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;

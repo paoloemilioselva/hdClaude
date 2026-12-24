@@ -55,6 +55,7 @@ FOLDERS = [
                   "retessellate", "curveGeometry", "curveSides",
                   "curveSegmentSamples", "sphereRadial", "sphereAxial",
                   "splatTransport", "cullVolumes", "cameraNearClip",
+                  "cameraFarClip",
                   "meniscusHeight", "meniscusContactAngle",
                   "caustics", "causticPhotons", "causticRadius"]),
     ("Textures", ["textureQuality", "textureMemoryLimit", "textureCompression",

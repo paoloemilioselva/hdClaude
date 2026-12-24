@@ -67,6 +67,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionAutoExposure)
                          (lightGeometry)
                          (cameraNearClip)
+                         (cameraFarClip)
                          (meniscusHeight)
                          (meniscusContactAngle)
                          (caustics)
@@ -1051,9 +1052,12 @@ void HdClaudeRenderPass::_Execute(
     }
 
     // --- Framing --------------------------------------------------------------
-    const HdClaudeCameraResult cameraResult = HdClaudeMakeRenderCamera(
+    HdClaudeCameraResult cameraResult = HdClaudeMakeRenderCamera(
         renderPassState->GetWorldToViewMatrix(),
         renderPassState->GetProjectionMatrix());
+    if (!_renderDelegate->GetRenderSetting<bool>(_tokens->cameraFarClip, true)) {
+        cameraResult.camera.farDistance = 0.0f;
+    }
     if (HdClaudeTraceEnabled()) {
         const GfMatrix4d projection = renderPassState->GetProjectionMatrix();
         const GfMatrix4d viewToWorld =

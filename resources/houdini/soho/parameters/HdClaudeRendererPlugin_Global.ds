@@ -670,6 +670,28 @@
         disablewhen "{ cameraNearClip_control == block } { cameraNearClip_control == none }"
     }
     parm {
+        name    "cameraFarClip_control"
+        label   "Camera far clip"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "cameraFarClip"
+        label   "Camera far clip"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ cameraFarClip_control == block } { cameraFarClip_control == none }"
+    }
+    parm {
         name    "meniscusHeight_control"
         label   "Meniscus height (mm)"
         type    string

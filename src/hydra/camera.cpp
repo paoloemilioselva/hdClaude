@@ -56,6 +56,18 @@ HdClaudeCameraResult HdClaudeMakeRenderCamera(const GfMatrix4d& worldToView,
                 static_cast<float>(std::abs(focalY) / std::abs(focalX));
         }
     }
+    // The far plane, which an OpenGL projection puts at a clip z of w. Read from
+    // the doubles: what tells it from infinity is lost to a float. A projection
+    // of another convention, reversed or without a far plane, gives no distance
+    // beyond the near one, and is left unlimited.
+    const double p22 = projection[2][2];
+    const double p32 = projection[3][2];
+    const double nearPlane = orthographic ? (p32 + 1.0) / p22 : p32 / (p22 - 1.0);
+    const double farPlane = orthographic ? (p32 - 1.0) / p22 : p32 / (p22 + 1.0);
+    if (std::isfinite(farPlane) && farPlane > nearPlane && farPlane > 0.0 &&
+        farPlane < 1.0e30) {
+        result.camera.farDistance = static_cast<float>(farPlane);
+    }
     return result;
 }
 
