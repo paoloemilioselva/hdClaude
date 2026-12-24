@@ -54,10 +54,10 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
     vec3 V = closureData.V;
     vec3 L = closureData.L;
 
-    // Which side of the interface, read from the geometric normal; see
-    // hdclaude_entering and mx_dielectric_bsdf for what the shading normal
-    // got wrong.
-    bool entering = hdclaude_entering(N, V);
+    // Which side of the interface the path is on, read from the geometric normal
+    // and the path's own history; see hdclaude_inside_dense and
+    // mx_dielectric_bsdf for what either gets wrong alone.
+    bool insideDenseMedium = hdclaude_inside_dense(N, V);
 
     N = mx_forward_facing_normal(N, V);
     float NdotV = clamp(dot(N, V), M_FLOAT_EPS, 1.0);
@@ -103,8 +103,8 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
     // Recovered from the average F0; see the header note.
     float avgF0 = dot(safeColor0, vec3(1.0 / 3.0));
     float ior = mx_f0_to_ior(avgF0);
-    float etaI = entering ? 1.0 : ior;
-    float etaT = entering ? ior : 1.0;
+    float etaI = insideDenseMedium ? ior : 1.0;
+    float etaT = insideDenseMedium ? 1.0 : ior;
     float etaRatio = etaI / etaT;
     float etaInv = etaT / etaI;
 

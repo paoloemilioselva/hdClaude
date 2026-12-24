@@ -9732,3 +9732,17 @@ film is in the working space, so the packing kernel is now given that space's ow
 luminance weights. The Antigravity review says the same of the dome's
 illuminance, and there it is wrong: the dome's colour and its map are both still
 linear Rec.709 where they are weighed.
+
+**The back of an open pane, met in the air, lost nine tenths of the light.** A
+path that arrives from behind in the air is not inside the glass, and the Fresnel
+term knew it. The bend did not: it was taken from which way the surface faced, as
+if leaving glass, and past 41.8 degrees that has no direction to give. In
+`layer(R, T)`, which is what OpenPBR builds, the reflection took its 9% and the
+rest had nowhere to go, so a pane at 60 degrees read 0.090 in a furnace. The bare
+RT lobes, dielectric and Schlick, conserved the light by turning into a mirror
+instead. Both questions now have one answer (`hdclaude_inside_dense`), and the
+pane reads the same from either side. The Antigravity review also has this
+putting a rim on opaque shells, which it does not: that branch is only reached by
+a lobe that transmits. A thin-walled surface whose transmission is
+`generalized_schlick_bsdf` still bends as a solid would. In the MaterialX library
+only `LamaGeneralizedSchlick` transmits with it.

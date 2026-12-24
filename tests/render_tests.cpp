@@ -631,6 +631,35 @@ CompiledMaterial MakeDielectricMaterial(mx::DocumentPtr libraries,
     return CompileMaterial(doc, compiler, shadeKernel, name);
 }
 
+/// Glass by an artistic Fresnel: `generalized_schlick_bsdf` in its RT mode.
+///
+/// Four per cent at normal incidence, from which the closure recovers an index
+/// of 1.5 to bend by.
+CompiledMaterial MakeSchlickGlass(mx::DocumentPtr libraries,
+                                  const GlslCompiler& compiler,
+                                  const std::string& shadeKernel,
+                                  const std::string& name)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+
+    mx::NodePtr bsdf = AddNode(doc, "generalized_schlick_bsdf", "gs", "BSDF");
+    SetValue(bsdf, "weight", 1.0f);
+    SetValue(bsdf, "color0", mx::Color3(0.04f, 0.04f, 0.04f));
+    SetValue(bsdf, "color82", mx::Color3(1.0f, 1.0f, 1.0f));
+    SetValue(bsdf, "color90", mx::Color3(1.0f, 1.0f, 1.0f));
+    SetValue(bsdf, "roughness", mx::Vector2(0.0f, 0.0f));
+    bsdf->setInputValue("scatter_mode", std::string("RT"), "string");
+
+    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+    Connect(surface, "bsdf", bsdf);
+    SetValue(surface, "opacity", 1.0f);
+    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+    Connect(material, "surfaceshader", surface);
+
+    return CompileMaterial(doc, compiler, shadeKernel, name);
+}
+
 /// A material whose colour *is* its texture coordinate.
 ///
 /// Every image node reads through `texcoord`, so this asks the one question
@@ -3206,6 +3235,79 @@ int main()
                         sphereFurnace(layeredSphere, "layer(R, T)", u, 256);
                     CHECK_NEAR(bareSphere.g, 1.0, 0.03);
                     CHECK_NEAR(layeredPatch.g, 1.0, 0.03);
+                }
+
+                // --- The back of an open surface, met in the air -----------
+                //
+                // One pane, not a closed object, tilted to sixty degrees: past
+                // the 41.8 at which glass reflects everything from within. Met
+                // from behind by a path that is in the air, it has to be the
+                // interface it is from the front. Fresnel was already read from
+                // where the path is and the bend from which way the surface
+                // faces, so the back transmitted ninety-one per cent of the
+                // light in a direction that did not exist.
+                //
+                // Under a uniform sky it reads one. With a black wall behind it
+                // it reads its reflectance, which is what tells a pane from a
+                // mirror: a mirror passes the furnace too.
+                {
+                    const CompiledMaterial schlick =
+                        MakeSchlickGlass(libraries, compiler,
+                                         tracer.ShadeKernelSource(), "schlick glass");
+                    CHECK(!schlick.spirv.empty());
+                    const CompiledMaterial black = MakeDiffuseMaterial(
+                        libraries, compiler, tracer.ShadeKernelSource(),
+                        mx::Color3(0.0f, 0.0f, 0.0f), "black wall");
+                    CHECK(!black.spirv.empty());
+
+                    const auto pane = [&](const CompiledMaterial& material,
+                                          bool fromBehind, bool wall) {
+                        Scene scene;
+                        scene.prototypes.push_back(
+                            fromBehind ? MakeQuadFacingBack() : MakeQuad());
+                        scene.prototypes.push_back(MakeQuad());
+                        Transform3x4 tilted;
+                        tilted.m[0] = 0.5f;
+                        tilted.m[2] = 0.8660254f;
+                        tilted.m[8] = -0.8660254f;
+                        tilted.m[10] = 0.5f;
+                        scene.instances.push_back({0, tilted, 0, true});
+                        if (wall) {
+                            Transform3x4 behind;
+                            behind.m[0] = behind.m[5] = 3.0f;
+                            behind.m[11] = -3.0f;
+                            scene.instances.push_back({1, behind, 1, true});
+                        }
+                        tracer.SetScene(scene, {material, black});
+                        RenderSettings settings;
+                        settings.samplesPerPixel = 256;
+                        settings.maxBounces = 8;
+                        for (int i = 0; i < 3; ++i) {
+                            settings.environmentColor[i] = 1.0f;
+                            settings.sunRadiance[i] = 0.0f;
+                        }
+                        const std::vector<float> image = tracer.Render(
+                            kWidth, kHeight, LookDownZ(3.0f), settings);
+                        return double(Window(image, 0.5f, 0.5f, 6).g);
+                    };
+                    const struct {
+                        const CompiledMaterial* material;
+                        const char* name;
+                    } panes[] = {{&solid, "RT"},
+                                 {&layeredSphere, "layer(R, T)"},
+                                 {&schlick, "schlick RT"}};
+                    for (const auto& each : panes) {
+                        const double sky = pane(*each.material, true, false);
+                        const double front = pane(*each.material, false, true);
+                        const double back = pane(*each.material, true, true);
+                        std::printf("  pane at 60 degrees, %-11s from behind: "
+                                    "%.4f under the sky; before a wall %.4f, "
+                                    "and %.4f from the front\n",
+                                    each.name, sky, back, front);
+                        CHECK_NEAR(sky, 1.0, 0.02);
+                        CHECK(front < 0.2);
+                        CHECK_NEAR(back, front, 0.02);
+                    }
                 }
 
                 // --- The walk's own furnace waits for the defect it found ---

@@ -315,6 +315,21 @@ float hdclaude_dispersion_abbe = 0.0;
 // and `mx_dielectric_bsdf` is where that sheet is shaded. One is thin-walled.
 float hdclaude_thin_walled = 0.0;
 
+/// Whether `V` looks at the interface from within its dense side: it arrives
+/// from behind, along a path a transmission put inside, at a surface that has an
+/// inside.
+///
+/// Arriving from behind is not enough by itself. The back of an open surface can
+/// be met in the air, and it is then the interface it is from the front. The
+/// Fresnel term and the bend have both to be read from this one answer: a
+/// closure that took one from here and the other from hdclaude_entering sent
+/// most of the light where refraction has no direction.
+bool hdclaude_inside_dense(vec3 shadingNormal, vec3 V)
+{
+    return hdclaude_thin_walled <= 0.5 && hdclaude_inside_medium > 0.5 &&
+           !hdclaude_entering(shadingNormal, V);
+}
+
 // The three Fraunhofer lines the Abbe number is defined against, in nanometres.
 // Same values as `kFraunhoferF/D/C` in hdclaude/core/spectrum.h.
 #define HDCLAUDE_FRAUNHOFER_F 486.13

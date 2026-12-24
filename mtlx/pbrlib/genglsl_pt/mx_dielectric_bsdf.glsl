@@ -178,7 +178,7 @@ void hdclaude_dielectric_bsdf(ClosureData closureData, float weight, vec3 tint, 
     // it puts a rim of total internal reflection around every rounded thing in
     // the scene. The subdivision gallery scene, whose materials have no
     // transmission at all, is where that showed.
-    bool entering = hdclaude_entering(N, V);
+    bool insideDenseMedium = hdclaude_inside_dense(N, V);
 
     // Dispersion, if the material authored it and this lobe transmits.
     //
@@ -244,8 +244,6 @@ void hdclaude_dielectric_bsdf(ClosureData closureData, float weight, vec3 tint, 
     // flipped so that incident rays enter top-down", so it sees the authored
     // index from both sides.
     bool thinSheet = hdclaude_thin_walled > 0.5;
-    bool insideDenseMedium =
-        !thinSheet && !entering && hdclaude_inside_medium > 0.5;
     float relativeIor =
         insideDenseMedium ? 1.0 / max(ior, M_FLOAT_EPS) : ior;
 
@@ -280,8 +278,9 @@ void hdclaude_dielectric_bsdf(ClosureData closureData, float weight, vec3 tint, 
 
     // Relative IOR in both conventions, because the refraction helper and the
     // Jacobian are each written to their own standard form.
-    float etaI = entering ? 1.0 : ior;   // incident side
-    float etaT = entering ? ior : 1.0;   // transmitted side
+    // The side is the one the Fresnel above was read from.
+    float etaI = insideDenseMedium ? ior : 1.0;   // incident side
+    float etaT = insideDenseMedium ? 1.0 : ior;   // transmitted side
     float etaRatio = etaI / etaT;        // for mx_pt_refract
     float etaInv = etaT / etaI;          // for the Jacobian
 
