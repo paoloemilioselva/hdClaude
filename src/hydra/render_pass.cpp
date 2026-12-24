@@ -1288,7 +1288,7 @@ void HdClaudeRenderPass::_Execute(
     const int republishAt =
         std::atoi(hdclaude::EnvironmentValue("HDCLAUDE_REPUBLISH_AT").c_str());
     if (republishAt > 0 &&
-        _frameLogIndex == static_cast<std::uint64_t>(republishAt)) {
+        _framesTraced == static_cast<std::uint64_t>(republishAt)) {
         _hasUploaded = false;
     }
     // A displacement that reads the time moves its vertices with it, and that
@@ -1779,6 +1779,7 @@ void HdClaudeRenderPass::_Execute(
         HdClaudeTrace("traced in %.1f ms", milliseconds);
     }
     _consecutiveFailures = 0;
+    ++_framesTraced;
     _samplesCompleted += settings.samplesPerPixel;
 
     // What actually reconstructed the frame, or why nothing did.

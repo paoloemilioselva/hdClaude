@@ -34,8 +34,10 @@ and renders with full fidelity, or it is reported as an error.
 drawn at ray generation and held for the path's life; throughput and radiance are
 per wavelength, and RGB appears only where an asset authors one and where the
 film resolves an image. The upsampling happens where a closure hands back a
-response, so a MaterialX graph's own colour arithmetic is still RGB; dispersion
-and its wavelength MIS are not implemented yet.
+response, so a MaterialX graph's own colour arithmetic is still RGB. A
+dispersive surface bends each wavelength by its own index, and a path that meets
+one goes on with its hero wavelength alone: unbiased, and noisier than the
+wavelength MIS that is not implemented yet.
 Authored RGB reflectances are upsampled to bounded, energy-conserving spectra;
 colour temperature resolves to an actual Planckian blackbody; dielectric IOR
 varies by wavelength where the material says so. The sensor integrates CIE XYZ
@@ -48,10 +50,10 @@ per material** so that each dispatch contains only that material's compiled
 program. This is what makes real MaterialX programs affordable: a 400-node
 nodegraph on one object cannot cost occupancy on every pixel in the frame.
 
-**Real-time is reached by reconstruction, correctly.** A renderer-native
-spatiotemporal filter works on any Vulkan 1.3 ray-query device; NVIDIA DLSS
-Super Resolution, DLAA, and Ray Reconstruction are optional and discovered at
-runtime. Reconstruction guides come from what the MaterialX closures report
+**Real-time is reached by reconstruction, correctly.** NVIDIA DLSS Super
+Resolution, DLAA, and Ray Reconstruction are optional and discovered at
+runtime; a native spatiotemporal filter for every other Vulkan 1.3 ray-query
+device is planned. A reference render can be denoised by Open Image Denoise. Reconstruction guides come from what the MaterialX closures report
 about themselves, never from a surface-model name. Reference renders never pass
 through a reconstruction backend at all.
 

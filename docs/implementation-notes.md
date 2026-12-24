@@ -9767,3 +9767,22 @@ costs its own texture and not the process. The device probe asks for Vulkan 1.3,
 as the renderer does. When DLSS accepts a size and then cannot run at it, the
 frame is traced again whole, where it had come back at the smaller size and been
 dropped. That last one was only tried with a failure put in by hand.
+
+**A click on the meniscus picked what was behind the camera.** A ray that the rim
+of water sends back through the glass is worth nothing, and it was traced all the
+same. It now ends where it is and names nothing.
+
+**Binding a subset to another material rebuilt the mesh.** The triangles'
+materials were in the fingerprint its acceleration structure is kept by, from when
+the structure held them. They are in the scene's own table, so they are out of it,
+and so is a per-segment copy that was uploaded and never read.
+
+**`HDCLAUDE_REPUBLISH_AT` counted lines of the frame log**, and so did nothing
+unless `HDCLAUDE_FRAME_LOG` was set as well. It counts frames.
+
+**What the reviews had wrong.** Textures decoded early do not lose `alphaRead`,
+which defaults to true (Antigravity B8). The lines cited for a live
+`SetRenderSetting` that updates nothing are the stats report written at teardown,
+and the render pass reads its settings every frame (half of C6).
+`SubmitImmediate` does leak its fence, but only when the device is already lost
+(C5).

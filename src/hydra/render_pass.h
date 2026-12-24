@@ -149,6 +149,9 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// reports its own time rather than the running total.
     double _repeatTraceMs = 0.0;
 
+    /// Frames this pass has traced, which is what HDCLAUDE_REPUBLISH_AT counts.
+    std::uint64_t _framesTraced = 0;
+
     /// Per-frame log state; see HDCLAUDE_FRAME_LOG. The ray counts are
     /// running totals on the tracer, so a frame reports the difference.
     std::uint64_t _frameLogIndex = 0;

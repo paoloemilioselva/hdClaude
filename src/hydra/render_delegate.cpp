@@ -1469,7 +1469,6 @@ void HdClaudeRenderDelegate::RecordPublication(
             } else if (EndsWith(name, ".positions") ||
                        EndsWith(name, ".normals") || EndsWith(name, ".uvs") ||
                        EndsWith(name, ".segments") ||
-                       EndsWith(name, ".segmentMaterials") ||
                        EndsWith(name, ".splats") ||
                        EndsWith(name, ".harmonics")) {
                 vertex += category.bytes;

@@ -844,9 +844,21 @@ void extend_meniscus(uint path, uint slot, inout bool inside)
         }
         if (tRim < 0.0 && !throughTail)
         {
-            if (atGlass && touched)
+            // Back through the glass, into the housing: here, or a little way
+            // above or below the rim, if nothing of the scene is before it.
+            if (touched && toGlass < -1.0e-6)
             {
-                swallowed = true;   // back through the glass, into the housing
+                bool met = false;
+                if (!atGlass)
+                {
+                    vec3 leaving = at + direction * tEnd;
+                    extend_trace(line + leaving, direction, 0.0,
+                                 max(0.0, -dot(leaving, forward) / toGlass),
+                                 HDCLAUDE_MASK_INDIRECT_RAYS, false, 0u, 0u,
+                                 0x9e3779b9u, met, tHit, barycentrics, instance,
+                                 primitive);
+                }
+                swallowed = !met;
             }
             break;
         }
@@ -955,6 +967,10 @@ void extend_near_plane(uint path)
         vec3 eye = frame.cameraToWorld[3].xyz;
         vec3 toPoint = pathOrigin.values[path] - eye;
         float reach = length(toPoint);
+        if (!(reach > 0.0))
+        {
+            return;   // a near plane through the eye has nothing in between
+        }
         vec3 direction = toPoint / reach;
         float t = 0.0;
         for (uint crossing = 0u; crossing < kCameraMediumCrossings; ++crossing)
@@ -1052,6 +1068,15 @@ void main()
     bool inMedium = mediumColour.w > 0.5;
 
     vec4 throughput = pathThroughput.values[path];
+
+    // A camera ray the meniscus sent back through the glass (extend_meniscus).
+    // It carries nothing, and it faces behind the camera: followed, it would
+    // name what is there as what the pixel shows.
+    if (extendParams.bounce == 0u && !photon && !(dot(throughput, throughput) > 0.0))
+    {
+        hits.values[path] = ivec4(-1, -1, 0, 0);
+        return;
+    }
 
     // The ray, folded into the call's hash before anything is traced with it.
     // Every bit of both vectors, because the question is whether two processes

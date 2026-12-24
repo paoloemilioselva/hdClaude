@@ -270,8 +270,7 @@ std::uint64_t MeshPrototype::Fingerprint() const
     if (!indices.empty()) {
         hash = HashCombine(hash, indices.ContentHash());
     }
-    // Normals, texture coordinates and per-triangle materials are part of the
-    // identity too, even though the acceleration structure is built from the
+    // Normals and texture coordinates are part of the identity too, even though the acceleration structure is built from the
     // positions alone. The structure *owns* those buffers and hands their
     // addresses to the shading kernel, so a prototype that reused one built
     // from different shading data would be shaded with that data: two quads
@@ -292,12 +291,9 @@ std::uint64_t MeshPrototype::Fingerprint() const
     if (!segments.empty()) {
         hash = HashCombine(hash, segments.ContentHash());
     }
-    if (!segmentMaterials.empty()) {
-        hash = HashCombine(hash, segmentMaterials.ContentHash());
-    }
-    if (!triangleMaterials.empty()) {
-        hash = HashCombine(hash, triangleMaterials.ContentHash());
-    }
+    // The materials of its triangles or segments are not: the structure holds
+    // none of them. They go into a table built with the scene (path_tracer.cpp,
+    // `_triangleMaterials`), so rebinding a subset leaves the geometry alone.
     // The opacity class changes the build flags, so a structure built for an
     // opaque mesh cannot be reused for a cut-out one.
     const auto opacityByte = static_cast<std::uint8_t>(opacity);
@@ -406,13 +402,11 @@ std::uint64_t MeshPrototype::TopologyFingerprint() const
     // The vertex count, because `maxVertex` is part of what the structure was
     // built with; and the sizes of the shading arrays, because a refit reuses
     // their buffers and cannot resize them.
-    const std::uint64_t counts[6] = {
+    const std::uint64_t counts[4] = {
         static_cast<std::uint64_t>(positions.size()),
         static_cast<std::uint64_t>(normals.size()),
         static_cast<std::uint64_t>(uvs.size()),
-        static_cast<std::uint64_t>(triangleMaterials.size()),
         static_cast<std::uint64_t>(segments.size()),
-        static_cast<std::uint64_t>(segmentMaterials.size()),
     };
     hash = Fnv1a64(counts, sizeof(counts), hash);
 
@@ -535,12 +529,6 @@ BottomLevelStructure::BottomLevelStructure(const VulkanContext& context,
         _aabbs = UploadDeviceLocal(context, allocator,
                                    CurveBounds(prototype), kBuildInputUsage,
                                    (name + ".aabbs").c_str());
-        if (!prototype.segmentMaterials.empty()) {
-            _segmentMaterials = UploadDeviceLocal(
-                context, allocator, prototype.segmentMaterials,
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                (name + ".segmentMaterials").c_str());
-        }
     } else {
         _positions = UploadDeviceLocal(context, allocator, prototype.positions,
                                        kBuildInputUsage,
@@ -823,7 +811,6 @@ void BottomLevelStructure::Reset()
     _normals.Reset();
     _uvs.Reset();
     _segments.Reset();
-    _segmentMaterials.Reset();
     _aabbs.Reset();
     _splats.Reset();
     _harmonics.Reset();
@@ -944,7 +931,6 @@ BottomLevelStructure::BottomLevelStructure(BottomLevelStructure&& other) noexcep
       _normals(std::move(other._normals)),
       _uvs(std::move(other._uvs)),
       _segments(std::move(other._segments)),
-      _segmentMaterials(std::move(other._segmentMaterials)),
       _aabbs(std::move(other._aabbs)),
       _splats(std::move(other._splats)),
       _harmonics(std::move(other._harmonics)),
@@ -980,7 +966,6 @@ BottomLevelStructure& BottomLevelStructure::operator=(
         _normals = std::move(other._normals);
         _uvs = std::move(other._uvs);
         _segments = std::move(other._segments);
-        _segmentMaterials = std::move(other._segmentMaterials);
         _aabbs = std::move(other._aabbs);
         _splats = std::move(other._splats);
         _harmonics = std::move(other._harmonics);

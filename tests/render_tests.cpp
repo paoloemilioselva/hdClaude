@@ -7554,6 +7554,48 @@ int main()
                 CHECK_NEAR(rows(furnace, top, -0.03f, 1.0f), 1.0, 0.03);
                 CHECK_NEAR(rows(furnace, top, -0.03f, 0.05f), 1.0, 0.08);
                 CHECK_NEAR(rows(furnace, top, -1.0f, -0.1f), 1.0, 0.03);
+
+                // A ray sent back through the glass sees nothing, and names
+                // nothing either. It went on to what is behind the camera, and
+                // a click on the rim picked that. What is behind has a name and
+                // no depth, which nothing in front of the far plane has. One
+                // sample, so that a black pixel is one such ray, in water that
+                // loses no light but what is still inside at the last bounce.
+                Scene behind;
+                behind.prototypes.push_back(MakeBoxFaces(0x3Fu, "water"));
+                behind.prototypes.push_back(MakeQuad());
+                behind.instances.push_back(
+                    {0, Transform(6.0f, 5.0f, 3.0f, 0.0f, top - 5.0f, -1.0f), 0,
+                     true});
+                behind.instances.push_back(
+                    {1, Transform(50.0f, 50.0f, 1.0f, 0.0f, 0.0f, 4.0f), 0, true});
+                behind.instances[0].pickId = 3;
+                behind.instances[1].pickId = 7;
+                tracer.SetScene(behind, {clearWater});
+                FrameDescription one;
+                one.width = kWidth;
+                one.height = kHeight;
+                one.camera = camera;
+                one.settings = settings;
+                one.settings.samplesPerPixel = 1;
+                one.settings.meniscusHeight = rise;
+                one.settings.meniscusContactAngle = 0.0f;
+                one.settings.maxBounces = 32;
+                const FrameResult frame = tracer.EndFrame(tracer.BeginFrame(one));
+                int swallowed = 0;
+                int named = 0;
+                for (std::size_t i = 0; i < frame.pick.size() / 2; ++i) {
+                    const bool black = frame.image[4 * i + 1] == 0.0f;
+                    const bool picked = frame.pick[2 * i] != -1;
+                    swallowed += black && !(picked && frame.depth[i] < 1.0f) ? 1 : 0;
+                    named += picked && !(frame.depth[i] < 1.0f) ? 1 : 0;
+                }
+                std::printf("  meniscus: %d rays back through the glass, %d "
+                            "pixels naming what is behind the camera\n",
+                            swallowed, named);
+                CHECK(swallowed > 0);
+                CHECK_EQ(frame.depth.size(), frame.pick.size() / 2);
+                CHECK_EQ(named, 0);
             }
         }
 

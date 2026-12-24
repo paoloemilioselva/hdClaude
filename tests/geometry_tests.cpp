@@ -284,6 +284,16 @@ void TestIdenticalGeometryReusesOneStructure(const VulkanContext& context,
     CHECK_EQ(accelerator.LastBuiltCount(), std::uint32_t(1));
     CHECK_EQ(accelerator.LastReusedCount(), std::uint32_t(1));
     CHECK_EQ(accelerator.Tlas().InstanceCount(), std::uint32_t(2));
+
+    // Which material a triangle has is in a table of the scene's own, rebuilt
+    // with it, and not in the structure: binding a subset to another material
+    // builds nothing.
+    scene.prototypes[0].triangleMaterials = {0, 1};
+    accelerator.Update(scene);
+    CHECK_EQ(accelerator.LastBuiltCount(), std::uint32_t(0));
+    scene.prototypes[0].triangleMaterials = {1, 0};
+    accelerator.Update(scene);
+    CHECK_EQ(accelerator.LastBuiltCount(), std::uint32_t(0));
 }
 
 /// A deforming mesh keeps its structure and moves its bounds.

@@ -22,9 +22,11 @@ Runs in the OpenUSD environment, against the plugin HDCLAUDE_PLUGIN_DIR names
 """
 
 import os
+import subprocess
 import sys
 
-os.environ["HDCLAUDE_SAMPLES_PER_PIXEL"] = "4"
+if "--republish" not in sys.argv:
+    os.environ["HDCLAUDE_SAMPLES_PER_PIXEL"] = "4"
 os.environ["HDCLAUDE_RECONSTRUCTION"] = "off"
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdImagingGL, UsdLux, Vt
@@ -233,6 +235,22 @@ def main():
         # Qt is what usdview brings; an environment without it cannot run
         # usdview either, and says so rather than failing.
         print("  skip  usdview panel: %s" % error)
+
+    # HDCLAUDE_REPUBLISH_AT counts frames whether or not the frame log, which
+    # used to do the counting, is on. In a process of its own, because the
+    # settings are read as the renderer starts.
+    if "--republish" not in sys.argv:
+        environment = dict(os.environ, HDCLAUDE_REPUBLISH_AT="2",
+                           HDCLAUDE_SAMPLES_PER_PIXEL="16",
+                           HDCLAUDE_SAMPLES_PER_FRAME="4", HDCLAUDE_TRACE="1")
+        environment.pop("HDCLAUDE_FRAME_LOG", None)
+        run = subprocess.run(
+            [sys.executable, os.path.abspath(__file__),
+             os.path.join(out, "republish"), "--republish"],
+            capture_output=True, text=True, env=environment)
+        published = run.stderr.count("snapshot: ")
+        expect("HDCLAUDE_REPUBLISH_AT publishes the scene a second time",
+               published == 2, "%d publications" % published)
 
     del engine
     del context

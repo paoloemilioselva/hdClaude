@@ -93,7 +93,6 @@ class BottomLevelStructure {
     const VulkanBuffer& Uvs() const { return _uvs; }
     /// Curve segments, eight floats each. Empty for a triangle prototype.
     const VulkanBuffer& Segments() const { return _segments; }
-    const VulkanBuffer& SegmentMaterials() const { return _segmentMaterials; }
     /// Particles, thirteen floats each. Empty for anything but a splat cloud.
     const VulkanBuffer& Splats() const { return _splats; }
     /// Spherical-harmonics coefficients, particle-major.
@@ -130,7 +129,6 @@ class BottomLevelStructure {
     VulkanBuffer _normals;
     VulkanBuffer _uvs;
     VulkanBuffer _segments;
-    VulkanBuffer _segmentMaterials;
     /// The boxes the structure is partitioned over: a build input, released
     /// once the build has read it, because nothing reads it again.
     VulkanBuffer _aabbs;
