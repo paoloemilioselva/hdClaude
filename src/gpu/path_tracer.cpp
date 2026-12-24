@@ -2007,7 +2007,7 @@ const Scene& PathTracer::ApplyDisplacement(
     }
 
     *storage = scene;
-    std::unordered_map<std::uint64_t, std::vector<float>> stillUsed;
+    std::unordered_map<std::uint64_t, DisplacedPositions> stillUsed;
     bool displacedAny = false;
 
     for (std::size_t p = 0; p < storage->prototypes.size(); ++p) {
@@ -2077,9 +2077,27 @@ const Scene& PathTracer::ApplyDisplacement(
             prototype.normals = std::move(moved.normals);
         };
 
+        // The slots are part of the key and what is in them is not: an image
+        // is replaced in its slot when the texture quality changes or its file
+        // does. As uploaded, so an image that did not fit and now does counts
+        // as another.
+        DisplacedPositions made;
+        for (const std::uint32_t slot : material.displaceTextureSlots) {
+            made.textures.push_back(slot < _uploadedTextures.size()
+                                        ? _uploadedTextures[slot]
+                                        : nullptr);
+        }
+        if (material.displaceReadsTime) {
+            made.frame = _sceneFrame;
+            made.timeCodesPerSecond = _sceneTimeCodesPerSecond;
+        }
+
         const auto cached = _displacedPositions.find(key);
-        if (cached != _displacedPositions.end()) {
-            prototype.positions = cached->second;
+        if (cached != _displacedPositions.end() &&
+            cached->second.textures == made.textures &&
+            cached->second.frame == made.frame &&
+            cached->second.timeCodesPerSecond == made.timeCodesPerSecond) {
+            prototype.positions = cached->second.positions;
             stillUsed.emplace(key, cached->second);
             renormalise();
             ++_lastDisplacementReused;
@@ -2154,8 +2172,10 @@ const Scene& PathTracer::ApplyDisplacement(
                          : "",
                      10);
 
-        stillUsed.emplace(key, displaced);
+        made.positions = displaced;
+        stillUsed.emplace(key, std::move(made));
         prototype.positions = std::move(displaced);
+
         renormalise();
         ++_lastDisplaced;
         displacedAny = true;

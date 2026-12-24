@@ -1280,8 +1280,12 @@ void HdClaudeRenderPass::_Execute(
         _frameLogIndex == static_cast<std::uint64_t>(republishAt)) {
         _hasUploaded = false;
     }
+    // A displacement that reads the time moves its vertices with it, and that
+    // is a publication; every other program reads the time as it runs.
+    const bool displacedForAnotherFrame =
+        _displacementReadsTime && _uploadedFrame != _currentFrame;
     if (!_hasUploaded || _uploadedRevision != framing.sceneRevision ||
-        _uploadedSelection != framing.selection) {
+        _uploadedSelection != framing.selection || displacedForAnotherFrame) {
         // Ingestion and publication are timed separately because they fail and
         // scale for different reasons: the first is a traversal on the host and
         // the second is an upload and an acceleration structure build. A single
@@ -1396,8 +1400,11 @@ void HdClaudeRenderPass::_Execute(
             // Whether this scene reads the host's time, so a new frame alone
             // restarts the film (Framing::currentFrame).
             _sceneReadsTime = traversal.readsTime;
+            _displacementReadsTime = false;
             for (const hdclaude::CompiledMaterial& material : materials) {
                 _sceneReadsTime = _sceneReadsTime || material.readsTime;
+                _displacementReadsTime =
+                    _displacementReadsTime || material.displaceReadsTime;
             }
             tracer->SetSceneTime(_currentFrame, _timeCodesPerSecond);
             tracer->SetScene(scene, materials, traversal);
@@ -1480,6 +1487,8 @@ void HdClaudeRenderPass::_Execute(
                 tracer->TexturesReused());
             _uploadedRevision = framing.sceneRevision;
             _uploadedSelection = framing.selection;
+            _uploadedFrame = _currentFrame;
+
             _hasUploaded = true;
             // A published scene renumbers the volumes with it, so they are
             // uploaded again below whatever their own revision says.

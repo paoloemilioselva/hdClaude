@@ -1636,7 +1636,9 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         }
         if (const auto* pt = dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
                 generator.get())) {
+            material->displaceReadsTime = pt->ReadsTime();
             material->readsTime = material->readsTime || pt->ReadsTime();
+
         }
 
         const std::string generated = shader->getSourceCode(mx::Stage::PIXEL);

@@ -20,6 +20,15 @@ rendered at frames 1 and 3 (time 1/24 and 3/24 for the second card scaled by
   frame 3 compiles nothing: no material, no MaterialX generation, no
   traversal library -- the time is a value, not code
 
+A second stage holds a card displaced along its normal by the frame number and
+a card that is not displaced. The first moves towards the camera, so its width
+in pixels says where it is:
+
+  it is as wide as the projection says at frames 1, 3, 1 and 3, 1, 3, in one
+  recorder that scrubs through them
+  the other card does not change, and its acceleration structure is kept
+  a frame of it compiles nothing either
+
 Usage: python material_time.py <output directory>
 Runs in the OpenUSD environment, like material_programs.py.
 """
@@ -140,6 +149,113 @@ def make_stage(path):
     return stage
 
 
+DISPLACED_WIDTH = 2.0
+STILL_AT = -3.5
+
+
+def make_displaced_stage(path):
+    stage = make_stage(path)
+    for name in ("Card0", "Card1", "Card2", "Looks"):
+        stage.RemovePrim("/World/" + name)
+
+    root = "/World/Looks/Moving"
+    UsdShade.Material.Define(stage, root)
+    surface(stage, root, grey=0.02)
+    frame = shader(stage, root + "/FrameNode", "ND_frame_float")
+    frame.CreateOutput("out", Sdf.ValueTypeNames.Float)
+    move = shader(stage, root + "/Move", "ND_displacement_float")
+    move.CreateInput("displacement", Sdf.ValueTypeNames.Float).ConnectToSource(
+        frame.ConnectableAPI(), "out")
+    move.CreateInput("scale", Sdf.ValueTypeNames.Float).Set(1.0)
+    move.CreateOutput("out", Sdf.ValueTypeNames.Token)
+    material = UsdShade.Material(stage.GetPrimAtPath(root))
+    material.CreateDisplacementOutput("mtlx").ConnectToSource(
+        move.ConnectableAPI(), "out")
+    UsdShade.MaterialBindingAPI.Apply(card(stage, 0, 0.0).GetPrim()).Bind(material)
+
+    root = "/World/Looks/Still"
+    UsdShade.Material.Define(stage, root)
+    surface(stage, root, grey=0.02)
+    UsdShade.MaterialBindingAPI.Apply(
+        card(stage, 1, STILL_AT).GetPrim()).Bind(
+            UsdShade.Material(stage.GetPrimAtPath(root)))
+    return stage
+
+
+def projected_width(z):
+    """Pixels across a card at `z`, for make_stage's camera at z = 9."""
+    return WIDTH * 35.0 / 36.0 * DISPLACED_WIDTH / (9.0 - z)
+
+
+def dark_widths(recorder, stage, directory, name, frame):
+    """The still card's width and the displaced one's: the dark pixels of each
+    half of the middle rows, the median over seven of them."""
+    from PySide6.QtGui import QImage
+    path = os.path.join(directory, "%s.png" % name)
+    camera = UsdGeom.Camera(stage.GetPrimAtPath("/camera"))
+    if not recorder.Record(stage, camera, Usd.TimeCode(frame), path):
+        raise SystemExit("FAIL: the frame was not recorded")
+    image = QImage(path)
+    split = 66    # between the still card and the displaced one at its widest
+    counts = ([], [])
+    for y in range(HEIGHT // 2 - 3, HEIGHT // 2 + 4):
+        dark = [x for x in range(WIDTH) if image.pixelColor(x, y).green() < 100]
+        counts[0].append(sum(1 for x in dark if x < split))
+        counts[1].append(sum(1 for x in dark if x >= split))
+    return tuple(sorted(c)[3] for c in counts)
+
+
+def check_displacement(out, expect):
+    path = os.path.join(out, "material_time_displaced.usda")
+    if os.path.exists(path):
+        os.remove(path)
+    stage = make_displaced_stage(path)
+
+    still = projected_width(0.0)
+    for order in ((1, 3, 1), (3, 1, 3)):
+        recorder = make_recorder()
+        for step, frame in enumerate(order):
+            name = "displaced_%d%d%d_%d" % (order + (step,))
+            widths = dark_widths(recorder, stage, out, name, frame)
+            expected = projected_width(frame)
+            expect("displaced by the frame, %s, step %d: frame %d"
+                   % (" ".join(map(str, order)), step + 1, frame),
+                   abs(widths[1] - expected) <= 1.5 and
+                   abs(widths[0] - still) <= 1.5,
+                   "%d px, expected %.1f; the still card %d px, expected %.1f"
+                   % (widths[1], expected, widths[0], still))
+        del recorder
+
+    engine = make_engine()
+    before = stats_at(engine, stage, 1)
+    after = stats_at(engine, stage, 3)
+    expect("a new frame of it compiles nothing",
+           all(after[key] == before[key]
+               for key in ("materialsCompiled", "materialGenerations",
+                           "traversalBuilds", "shadePipelines")))
+    expect("a new frame of it keeps the still card's structure",
+           after["blasReused"] >= 1, "%d kept" % after["blasReused"])
+
+
+def make_recorder():
+    recorder = UsdAppUtils.FrameRecorder("HdClaudeRendererPlugin", True)
+    recorder.SetImageWidth(WIDTH)
+    recorder.SetColorCorrectionMode("disabled")
+    # The dome drawn, as render_claude does: FrameRecorder sends Hydra's
+    # domeLightCameraVisibility off unless asked, and hdClaude honours it.
+    recorder.SetDomeLightVisibility(True)
+    return recorder
+
+
+def make_engine():
+    engine = UsdImagingGL.Engine()
+    if not engine.SetRendererPlugin("HdClaudeRendererPlugin"):
+        raise SystemExit("FAIL: the hdClaude renderer plugin did not load")
+    engine.SetCameraPath(Sdf.Path("/camera"))
+    engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, HEIGHT))
+    return engine
+
+
 def gl_context():
     """An offscreen OpenGL context, as usdrecord makes one."""
     from PySide6.QtCore import QSize
@@ -164,7 +280,7 @@ def gl_context():
 
 
 KEYS = ("materialsCompiled", "materialsReused", "materialGenerations",
-        "traversalBuilds", "shadePipelines")
+        "traversalBuilds", "shadePipelines", "blasReused")
 
 
 def stats_at(engine, stage, frame):
@@ -217,12 +333,7 @@ def main():
             failures.append(label)
 
     # One recorder across both frames, as a viewport scrubbing would be.
-    recorder = UsdAppUtils.FrameRecorder("HdClaudeRendererPlugin", True)
-    recorder.SetImageWidth(WIDTH)
-    recorder.SetColorCorrectionMode("disabled")
-    # The dome drawn, as render_claude does: FrameRecorder sends Hydra's
-    # domeLightCameraVisibility off unless asked, and hdClaude honours it.
-    recorder.SetDomeLightVisibility(True)
+    recorder = make_recorder()
     first = colours_at(recorder, stage, out, 1)
     third = colours_at(recorder, stage, out, 3)
     del recorder
@@ -238,11 +349,7 @@ def main():
            first[2] > third[2] + 80,
            "%.0f at frame 1, %.0f at frame 3" % (first[2], third[2]))
 
-    engine = UsdImagingGL.Engine()
-    if not engine.SetRendererPlugin("HdClaudeRendererPlugin"):
-        raise SystemExit("FAIL: the hdClaude renderer plugin did not load")
-    engine.SetCameraPath(Sdf.Path("/camera"))
-    engine.SetRenderViewport(Gf.Vec4d(0, 0, WIDTH, HEIGHT))
+    engine = make_engine()
     before = stats_at(engine, stage, 1)
     after = stats_at(engine, stage, 3)
     delta = {key: after[key] - before[key] for key in KEYS}
@@ -259,7 +366,9 @@ def main():
               delta["traversalBuilds"]))
 
     del engine
+    check_displacement(out, expect)
     del context
+
     print("usd material time: " +
           ("passed" if not failures else "%d failed" % len(failures)))
     return 1 if failures else 0

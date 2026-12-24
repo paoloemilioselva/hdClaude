@@ -399,8 +399,13 @@ struct CompiledMaterial {
     /// host's time through MaterialX's `frame` or `time` node. A scene holding
     /// such a material gives a new picture when only the frame changes.
     bool readsTime = false;
+    /// Whether the displacement does. Apart from the other because a new time
+    /// then moves vertices, which only a publication does; a surface that reads
+    /// the time is shaded again with nothing published.
+    bool displaceReadsTime = false;
 
     /// The material's cutout opacity, as the MaterialX document
+
     /// `AuthoredCutoutOpacity` extracts, or empty when the surface is opaque.
     ///
     /// Text rather than a program because it is not compiled on its own: every
@@ -1324,7 +1329,17 @@ class PathTracer {
     /// Displaced positions, keyed by the undisplaced prototype's fingerprint
     /// combined with the program's. A publication that changed neither the
     /// geometry nor the material reuses them and the program does not run.
-    std::unordered_map<std::uint64_t, std::vector<float>> _displacedPositions;
+    struct DisplacedPositions {
+        std::vector<float> positions;
+        /// What else the program read, which its key cannot name: the images
+        /// that were in its texture slots, held so that a new one cannot take
+        /// an old one's address, and the host's time, or zero when it reads
+        /// none.
+        std::vector<std::shared_ptr<const TextureImage>> textures;
+        double frame = 0.0;
+        double timeCodesPerSecond = 0.0;
+    };
+    std::unordered_map<std::uint64_t, DisplacedPositions> _displacedPositions;
     /// Prototypes whose displacement has already been complained about, so a
     /// scene that republishes every frame says it once.
     std::unordered_set<std::uint64_t> _displacementReported;

@@ -86,6 +86,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     double _currentFrame = 0.0;
     double _timeCodesPerSecond = 24.0;
     bool _sceneReadsTime = false;
+    /// Whether a displacement in it does, and the time it was published at.
+    bool _displacementReadsTime = false;
+    double _uploadedFrame = 0.0;
+
     double _tracedFrame = -1.0e300;
     /// The last frame written, its image exposed, for a buffer the host
     /// binds after it finished (HdClaudeRenderBuffer::HoldsNoFrame).

@@ -9696,3 +9696,15 @@ so a camera on the sky asks for none and gets none. That answer outlived the vie
 A pool turned to next converged at 17.7 where a fresh engine read 87, the same as
 with caustics off, and a render of more than fifteen calls averaged the dark ones
 in. A film no longer starts on another film's answer (`InvalidateFor`).
+
+**An animated displacement stayed where its first frame put it.** Two reasons,
+and either alone was enough. A new frame publishes nothing, since every other
+program reads the time as it runs, but a displacement moves vertices. And the
+cache of displaced positions was keyed on the geometry, the program and the
+numbers of its texture slots, not on the time or on what the slots held: a
+publication for any other reason found the old positions and used them. The same
+key kept vertices displaced by a low-resolution height map after the texture
+quality was raised. A material that displaces by the time says so apart from one
+that only shades by it (`displaceReadsTime`), so only the first is published at
+every frame. `usd_material_time` scrubs 1, 3, 1 and 3, 1, 3 and measures the
+card's width against the projection.
