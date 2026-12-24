@@ -697,6 +697,10 @@ struct FrameBlock {
     /// 0 when a camera ray takes nothing from the dome light. See
     /// RenderSettings::domeLightCameraVisibility.
     std::uint32_t domeLightCameraVisibility;
+    /// The meniscus's capillary length in scene units, zero for none, and its
+    /// contact angle in radians. See RenderSettings::meniscusHeight.
+    float meniscusScale;
+    float meniscusContactAngle;
 };
 
 /// The radical inverse of `index` in `base`, one coordinate of a Halton
@@ -4189,6 +4193,18 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     block.useFixedJitter = settings.fixedJitter ? 1u : 0u;
     block.lightGeometry = settings.lightGeometry ? 1u : 0u;
     block.domeLightCameraVisibility = settings.domeLightCameraVisibility ? 1u : 0u;
+    if (block.cameraNearClip != 0u && settings.meniscusHeight > 0.0f) {
+        // Against an upright glass the surface leans by a right angle less the
+        // contact angle, and stands 2 a sin(lean / 2) high (meniscus.glsl).
+        constexpr double kRadians = 3.14159265358979323846 / 180.0;
+        const double contact =
+            std::clamp(double(settings.meniscusContactAngle), 0.0,
+                       double(RenderSettings::kMaxMeniscusContactAngle)) *
+            kRadians;
+        block.meniscusScale = static_cast<float>(
+            settings.meniscusHeight / (2.0 * std::sin(45.0 * kRadians - 0.5 * contact)));
+        block.meniscusContactAngle = static_cast<float>(contact);
+    }
     block.splatTransport = static_cast<std::uint32_t>(settings.splatTransport);
     block.splatInstanceBegin = _splatInstanceBegin;
     block.splatInstanceCount = _splatInstanceCount;

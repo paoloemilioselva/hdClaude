@@ -112,6 +112,12 @@ IF "%~1"=="" (
   ECHO                                  surface that crosses the plane splits
   ECHO                                  the picture into air and water. Off
   ECHO                                  starts every ray at the camera itself
+  ECHO   HDCLAUDE_MENISCUS_HEIGHT       default 0, none. How far water climbs the
+  ECHO                                  near plane where it crosses it, in
+  ECHO                                  millimetres: 3.9 on clean glass
+  ECHO   HDCLAUDE_MENISCUS_CONTACT_ANGLE  default 0, clean glass. Up to 80
+  ECHO                                  degrees for dirty or coated glass: a
+  ECHO                                  wider, shallower rim
   ECHO   HDCLAUDE_CULL_VOLUMES          default on. Off ignores every cull
   ECHO                                  volume in the stage, to compare a render
   ECHO                                  with and without them

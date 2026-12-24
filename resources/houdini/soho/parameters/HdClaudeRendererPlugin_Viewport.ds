@@ -322,6 +322,26 @@
         parmtag { "usdvaluetype" "bool" }
     }
     parm {
+        name    "meniscusHeight"
+        label   "Meniscus height (mm)"
+        type    float
+        size    1
+        default { 0.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+    parm {
+        name    "meniscusContactAngle"
+        label   "Meniscus contact angle (degrees)"
+        type    float
+        size    1
+        default { 0.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+    parm {
         name    "textureQuality"
         label   "Texture quality"
         type    string

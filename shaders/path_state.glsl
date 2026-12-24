@@ -142,6 +142,11 @@ layout(set = 0, binding = 0, scalar) uniform FrameBlock {
     // 0 when a camera ray takes nothing from the dome light, which still
     // lights the scene. See RenderSettings::domeLightCameraVisibility.
     uint  domeLightCameraVisibility;
+    // The meniscus water makes against the near plane: its capillary length in
+    // scene units, zero for none, and its contact angle in radians
+    // (meniscus.glsl, RenderSettings::meniscusHeight).
+    float meniscusScale;
+    float meniscusContactAngle;
 } frame;
 
 const uint HDCLAUDE_SPLAT_COVERAGE = 0u;

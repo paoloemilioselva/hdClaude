@@ -217,7 +217,8 @@ set up for it.
   crossing the surface does not change the exposure of either half.
 - **The glass does not bend light**, as a dome port does not. A flat port would
   magnify what is under water by a third.
-- The line is as sharp as the water is; there is no meniscus and no lens blur.
+- The line is as sharp as the water is: there is no lens blur. The rim of water
+  that climbs the glass is off unless it is asked for (next section).
 
 How it is decided: the probe of section 2 is repeated from a 5 by 5 grid of
 points on the plane. A material that encloses the eye and not all of the points,
@@ -230,6 +231,43 @@ material's surfaces it crosses says which side it is on (`extend`, mode 3).
 hdClaude says when it happens:
 
     hdClaude: the surface of hdclaude_<material> crosses the camera's near plane, and the rays on its inner side start in that material's medium
+
+### The meniscus
+
+Water climbs clean glass by a few millimetres, and that rim is a lens: it draws
+the thin band along the water line of a picture taken half in the water. Two
+render settings add it:
+
+| setting | variable | meaning |
+|---|---|---|
+| `meniscusHeight` | `HDCLAUDE_MENISCUS_HEIGHT` | how far the water climbs, in **millimetres** whatever the stage's units; 0, the default, for none |
+| `meniscusContactAngle` | `HDCLAUDE_MENISCUS_CONTACT_ANGLE` | the angle of its surface with the glass, in degrees from 0 (clean glass, the default) to 80 (dirty or coated) |
+
+- **Real water** climbs `3.86 * sqrt(1 - sin(angle))` mm: 3.9 on clean glass, 1.4
+  at 60 degrees. The two settings are separate so that the band can be made larger
+  than life; at a given height a larger angle is a wider, shallower rim.
+- **Its size in the picture** is the height over the height of the glass. In the
+  `split` camera, whose glass is 225 mm high, 3.9 mm is 19 pixels of 1,080. A
+  shorter near distance is a smaller glass and a thicker band.
+- **What it shows.** Low in the rim the surface is too flat for light to get out,
+  and it reflects the water below. Higher up, it bends the view down onto the
+  surface in front. Towards the sides of a wide frame part of the rim sends the
+  view back through the glass, into the housing, and is black.
+
+The shape is the exact one for a flat wall, surface tension against gravity
+(`shaders/meniscus.glsl`). It follows the slope of the wave and the tilt and roll
+of the camera: glass leaning over the water draws it up further, glass leaning
+back less. It is not geometry. Camera rays that start near the line are followed
+through it before the first bounce, and nothing else in the scene sees it.
+
+- It needs `cameraNearClip`, and the material whose surface crosses the plane.
+- The waves are taken as flat across the few millimetres of the rim.
+- An object that reaches into the rim is seen, but the water does not climb it.
+- The interface is clear: a `standard_surface` tint applied at each crossing is
+  not applied by the rim.
+- There are no drops on the glass and no film running down it.
+- The stage's units come from its lights, as they do for photometric ones. A stage
+  with no light uses the `metersPerUnit` setting, and hdClaude says so.
 
 ## 4. Limits
 
@@ -295,3 +333,13 @@ of water crossing the plane, once just above the eye and once just below it:
   against 0.407).
 - **A wall between the eye and the plane:** not seen, and does not hide the
   water. With the setting off, it is all that is seen.
+
+"The meniscus on the near plane", the same camera in front of water that lets
+nothing through, where a level ray is totally reflected in the rim wherever its
+surface leans by less than 41.2 degrees:
+
+- **Clean glass:** the lower half of the rim is black, as the closed form has it
+  (the height at which the surface leans by 41.2 degrees is 0.50 of the whole).
+- **A contact angle of 60 degrees:** all of it is black.
+- **Above the rim:** the same to the bit as with no meniscus.
+- **Clear water in a furnace:** 1 throughout, so the rim loses no light.

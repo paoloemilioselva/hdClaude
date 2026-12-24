@@ -56,6 +56,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionAutoExposure)
                          (lightGeometry)
                          (cameraNearClip)
+                         (meniscusHeight)
+                         (meniscusContactAngle)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -123,6 +125,8 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {HdRenderSettingsTokens->domeLightCameraVisibility,
          "HDCLAUDE_DOME_LIGHT_CAMERA_VISIBILITY"},
         {_tokens->cameraNearClip, "HDCLAUDE_CAMERA_NEAR_CLIP"},
+        {_tokens->meniscusHeight, "HDCLAUDE_MENISCUS_HEIGHT"},
+        {_tokens->meniscusContactAngle, "HDCLAUDE_MENISCUS_CONTACT_ANGLE"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
         {_tokens->hostInstanceData, "HDCLAUDE_HOST_INSTANCE_DATA"},
         {_tokens->tlasChunkSize, "HDCLAUDE_TLAS_CHUNK_SIZE"},
@@ -1225,6 +1229,17 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // near the camera is hidden.
         {"Camera near clip", _tokens->cameraNearClip,
          VtValue(TfGetenvBool("HDCLAUDE_CAMERA_NEAR_CLIP", true))},
+        // The rim of water that climbs the glass where a water surface crosses
+        // the near plane, which draws the thin band along the water line
+        // (docs/camera-medium.md, "The meniscus"). In millimetres, because it is
+        // a size water has whatever the stage's units: 3.9 on clean glass. Zero,
+        // the default, draws none. The contact angle is the surface's with the
+        // glass, 0 for clean and more for dirty or coated, up to 80; at a given
+        // height a larger one is a wider, shallower rim.
+        {"Meniscus height (mm)", _tokens->meniscusHeight,
+         VtValue(float(TfGetenvDouble("HDCLAUDE_MENISCUS_HEIGHT", 0.0)))},
+        {"Meniscus contact angle (degrees)", _tokens->meniscusContactAngle,
+         VtValue(float(TfGetenvDouble("HDCLAUDE_MENISCUS_CONTACT_ANGLE", 0.0)))},
         // On by default: a cull volume in the stage is authored intent. Off
         // ignores every one of them, for comparing a render with and without
         // them without editing the stage (docs/cull-volumes.md 4).

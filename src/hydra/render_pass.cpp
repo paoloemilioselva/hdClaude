@@ -67,6 +67,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (reconstructionAutoExposure)
                          (lightGeometry)
                          (cameraNearClip)
+                         (meniscusHeight)
+                         (meniscusContactAngle)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -432,6 +434,51 @@ std::string HdClaudeRenderPass::ResolveWorkingColorSpace()
         }
     }
     return workingSpace;
+}
+
+void HdClaudeRenderPass::ResolveMeniscus(hdclaude::RenderSettings& settings)
+{
+    const float height =
+        _renderDelegate->GetRenderSetting<float>(_tokens->meniscusHeight, 0.0f);
+    const float angle = _renderDelegate->GetRenderSetting<float>(
+        _tokens->meniscusContactAngle, 0.0f);
+    settings.meniscusHeight = 0.0f;
+    settings.meniscusContactAngle = 0.0f;
+
+    std::string report;
+    if (!(height >= 0.0f) || !std::isfinite(height)) {
+        report = TfStringPrintf("the meniscus height %g is not a height in "
+                                "millimetres, so no meniscus is drawn", height);
+    } else if (height > 0.0f && !settings.cameraNearClip) {
+        report = "a meniscus is asked for with \"Camera near clip\" off. It is "
+                 "where water meets the near plane, so none is drawn";
+    } else if (height > 0.0f) {
+        constexpr float kMost = hdclaude::RenderSettings::kMaxMeniscusContactAngle;
+        if (angle >= 0.0f && angle <= kMost) {
+            settings.meniscusContactAngle = angle;
+        } else {
+            report = TfStringPrintf("the meniscus contact angle %g is not between "
+                                    "0 and %g degrees, so clean glass is used, 0",
+                                    angle, kMost);
+        }
+        bool known = false;
+        const double metersPerUnit =
+            _renderDelegate->SceneStore()->MetersPerUnit(&known);
+        settings.meniscusHeight = static_cast<float>(height * 1.0e-3 / metersPerUnit);
+        if (!known) {
+            report += std::string(report.empty() ? "" : "; ") +
+                      TfStringPrintf("the stage's units are not known, having no "
+                                     "light to carry them, so the meniscus is sized "
+                                     "at %g metres per unit. Set \"Meters per unit\"",
+                                     metersPerUnit);
+        }
+    }
+    if (report != _reportedMeniscus) {
+        _reportedMeniscus = report;
+        if (!report.empty()) {
+            TF_WARN("hdClaude: %s.", report.c_str());
+        }
+    }
 }
 
 bool HdClaudeRenderPass::Framing::operator==(const Framing& other) const
@@ -1529,6 +1576,7 @@ void HdClaudeRenderPass::_Execute(
         HdRenderSettingsTokens->domeLightCameraVisibility, true);
     settings.cameraNearClip = _renderDelegate->GetRenderSetting<bool>(
         _tokens->cameraNearClip, true);
+    ResolveMeniscus(settings);
     // Named rather than numbered, and matched exactly: anything that is not
     // "volume" is coverage, so a typo renders the schema's own model rather
     // than silently selecting the one that needs an invented length scale.

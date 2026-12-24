@@ -195,6 +195,12 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     int _reportedCameraMedium = -1;
     bool _reportedCameraMediumCrossesNear = false;
     std::vector<std::string> _cameraMediumNames;
+    /// The last thing said about the meniscus settings.
+    std::string _reportedMeniscus;
+    /// The `meniscusHeight` and `meniscusContactAngle` settings, into
+    /// `settings`: the height from millimetres to the stage's units, and a
+    /// value that cannot be used reported once.
+    void ResolveMeniscus(hdclaude::RenderSettings& settings);
     std::string _reportedTextureBudget;
     bool _reportedMetersPerUnit = false;
     std::string _reportedUnavailable;

@@ -363,6 +363,11 @@ class HdClaudeSceneStore {
     void SetStageUnits(double metersPerUnit, bool metersExplicit, bool zUp,
                        bool upExplicit);
 
+    /// The stage's metres per unit as hdClaude's adapter published it on a
+    /// light, else the `metersPerUnit` setting. `known` is false when neither
+    /// said and it is only USD's fallback.
+    double MetersPerUnit(bool* known) const;
+
     /// Something the render pass found it could not honour in the snapshot it
     /// was given, reported with the snapshot's own until the next one.
     void AddSnapshotReport(std::string report);

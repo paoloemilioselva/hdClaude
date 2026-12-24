@@ -267,6 +267,19 @@ void HdClaudeSceneStore::SetStageUnits(double metersPerUnit, bool metersExplicit
     }
 }
 
+double HdClaudeSceneStore::MetersPerUnit(bool* known) const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    for (const auto& [path, entry] : _lights) {
+        if (entry.brightness.stageMetersPerUnit > 0.0) {
+            *known = true;
+            return entry.brightness.stageMetersPerUnit;
+        }
+    }
+    *known = _metersExplicit;
+    return _metersPerUnit;
+}
+
 void HdClaudeSceneStore::AddSnapshotReport(std::string report)
 {
     std::lock_guard<std::mutex> lock(_mutex);

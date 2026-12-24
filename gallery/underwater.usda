@@ -69,7 +69,8 @@ def Xform "World"
     which is on by default; without it the whole frame is seen from
     whichever side of the surface the camera's own position is on. The near
     distance is the size of the glass the water line crosses: 0.2 m makes it
-    0.4 by 0.22."""
+    0.4 by 0.22. HDCLAUDE_MENISCUS_HEIGHT=3.9 adds the rim of water that climbs
+    clean glass."""
     )
     {
         float2 clippingRange = (0.2, 2000)

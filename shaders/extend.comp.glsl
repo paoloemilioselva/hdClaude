@@ -4,6 +4,7 @@
 #include "path_state.glsl"
 #include "cutout.glsl"
 #include "fog.glsl"
+#include "meniscus.glsl"
 
 // Closest-hit traversal for the active queue, and the volumetric walk that
 // happens on the way.
@@ -595,11 +596,21 @@ void extend_camera_medium()
     // between one pixel and another.
     if (frame.cameraNearClip != 0u)
     {
+        // A meniscus climbs into the picture from a water line just below it.
+        float margin = 0.0;
+        if (frame.meniscusScale > 0.0)
+        {
+            vec3 middle = hdclaude_near_point(vec2(0.0));
+            margin = min(1.0, 4.0 * frame.meniscusScale /
+                                  min(distance(hdclaude_near_point(vec2(1.0, 0.0)), middle),
+                                      distance(hdclaude_near_point(vec2(0.0, 1.0)), middle)));
+        }
         for (uint p = 0u; p < kCameraMediumNearPoints * kCameraMediumNearPoints; ++p)
         {
             vec2 across = vec2(p % kCameraMediumNearPoints,
                                p / kCameraMediumNearPoints);
-            vec2 ndc = across / float(kCameraMediumNearPoints - 1u) * 2.0 - 1.0;
+            vec2 ndc = (across / float(kCameraMediumNearPoints - 1u) * 2.0 - 1.0) *
+                       (1.0 + margin);
             CameraEnclosure atPoint;
             extend_camera_enclosure(hdclaude_near_point(ndc), atPoint);
             for (uint c = 0u; c < atPoint.count; ++c)
@@ -622,6 +633,298 @@ void extend_camera_medium()
     {
         extend_ask_camera_medium(used, atEye, 0u, true, false);
     }
+}
+
+/// The nearest surface of `material` along a segment, passing through anything
+/// else: how far, and the surface's normal, out of what it encloses. Negative
+/// when it is not met.
+float extend_meet_material(vec3 origin, vec3 direction, float reach,
+                           uint material, out vec3 normal)
+{
+    normal = vec3(0.0, 1.0, 0.0);
+    float t = 0.0;
+    for (uint crossing = 0u; crossing < 8u; ++crossing)
+    {
+        bool hitGeometry = false;
+        float tHit = reach;
+        vec2 barycentrics = vec2(0.0);
+        int instance = -1;
+        int primitive = -1;
+        extend_trace(origin, direction, t, reach, HDCLAUDE_MASK_INDIRECT_RAYS,
+                     false, 0u, 0u, 0x9e3779b9u, hitGeometry, tHit,
+                     barycentrics, instance, primitive);
+        if (!hitGeometry)
+        {
+            return -1.0;
+        }
+        InstanceGeometry geometry = hdclaude_instance(instance);
+        if (geometry.splats == 0ul && geometry.segments == 0ul &&
+            hdclaude_instance_material(instance, primitive) == material)
+        {
+            ivec4 record = ivec4(instance, primitive,
+                                 floatBitsToInt(barycentrics.x),
+                                 floatBitsToInt(barycentrics.y));
+            SurfacePoint point = hdclaude_reconstruct(
+                record, direction, origin + direction * tHit);
+            // The interpolated normal, so that the rim along a tessellated
+            // wave is not faceted; on the side the winding says is out.
+            normal = dot(point.shadingNormal, point.geometricNormal) < 0.0
+                         ? -point.shadingNormal
+                         : point.shadingNormal;
+            return tHit;
+        }
+        t = tHit + max(1.0e-5 * tHit, 1.0e-6);
+    }
+    return -1.0;
+}
+
+/// Follows a camera ray through the meniscus at the glass, if it starts near
+/// enough to the water line to meet it (meniscus.glsl).
+///
+/// `inside` is the side of the scene's own water surface the ray starts on. The
+/// ray is left where the rim lets it go: moved on, turned, and in the water or
+/// the air, for the integrator to trace from there as it would any other. Under
+/// the rim the scene's surface is no longer a surface, having water on both
+/// sides, so a ray that crosses it there is put past it.
+void extend_meniscus(uint path, uint slot, inout bool inside)
+{
+    vec3 origin = pathOrigin.values[path];
+    vec3 direction = pathDirection.values[path];
+    // The glass: its outward normal and two directions in it.
+    vec3 middle = hdclaude_near_point(vec2(0.0));
+    vec3 right = normalize(hdclaude_near_point(vec2(1.0, 0.0)) - middle);
+    vec3 above = normalize(hdclaude_near_point(vec2(0.0, 1.0)) - middle);
+    vec3 forward = normalize(cross(above, right));
+    float ahead = dot(forward, direction);
+    if (ahead < 0.0)
+    {
+        forward = -forward;
+        ahead = -ahead;
+    }
+    if (!(ahead > 1.0e-3))
+    {
+        return;
+    }
+
+    // The nearest of the water line. A ray leaves the rim's width, which is
+    // four to six capillary lengths, within that times its own slope.
+    float slope = sqrt(max(1.0 - ahead * ahead, 0.0)) / ahead;
+    float search = frame.meniscusScale * (4.0 + 6.0 * slope);
+    uint material = cameraMedium.slots[slot].material;
+    float nearest = -1.0;
+    vec3 up = vec3(0.0);
+    for (uint d = 0u; d < 4u; ++d)
+    {
+        vec3 along = (d & 2u) == 0u ? above : right;
+        along = (d & 1u) == 0u ? along : -along;
+        vec3 normal;
+        float t = extend_meet_material(origin, along,
+                                       nearest >= 0.0 ? nearest : search,
+                                       material, normal);
+        if (t >= 0.0)
+        {
+            nearest = t;
+            up = normal;
+        }
+    }
+    if (nearest < 0.0)
+    {
+        return;
+    }
+    // Again, straight up or down the glass from the surface just found.
+    vec3 climb = up - dot(up, forward) * forward;
+    if (!(dot(climb, climb) > 1.0e-6))
+    {
+        return;
+    }
+    climb = normalize(climb) * (inside ? 1.0 : -1.0);
+    vec3 normal;
+    float t = extend_meet_material(origin, climb, 1.5 * nearest + 1.0e-6,
+                                   material, normal);
+    if (t < 0.0)
+    {
+        return;
+    }
+    up = normal;
+
+    Meniscus rim;
+    vec3 away;
+    if (!hdclaude_meniscus(forward, up, rim, away))
+    {
+        return;
+    }
+
+    // From here on, about the point of the water line this ray is closest to,
+    // where a float resolves the rim however far it is from the world's origin.
+    vec3 line = origin + climb * t;
+    vec3 at = -climb * t;
+    bool inWater = inside || dot(at, up) < rim.top;
+    vec4 interior = cameraMedium.slots[slot].interior[0];
+    vec4 interiorColour = cameraMedium.slots[slot].interior[1];
+    float index = cameraMedium.slots[slot].index;
+    float nudge = max(1.0e-3 * rim.top,
+                      4.0e-7 * max(abs(line.x), max(abs(line.y), abs(line.z))));
+    uint rng = pathRng.values[path];
+    float inWaterFor = 0.0;
+    bool touched = inWater != inside;
+    bool swallowed = false;
+
+    for (uint event = 0u; event < kMeniscusEvents; ++event)
+    {
+        vec2 from = vec2(dot(at, away), dot(at, up));
+        vec2 along = vec2(dot(direction, away), dot(direction, up));
+
+        // Where the ray leaves the rim's surroundings: past its width, back at
+        // the glass, or clear of it above or below.
+        float tEnd = 1.0e30;
+        bool atEdge = false;
+        bool atGlass = false;
+        if (along.x > 1.0e-6)
+        {
+            tEnd = max(0.0, (rim.reach - from.x) / along.x);
+            atEdge = true;
+        }
+        float toGlass = dot(direction, forward);
+        if (toGlass < -1.0e-6)
+        {
+            float tGlass = max(0.0, -dot(at, forward) / toGlass);
+            if (tGlass < tEnd)
+            {
+                tEnd = tGlass;
+                atEdge = false;
+                atGlass = true;
+            }
+        }
+        if (abs(along.y) > 1.0e-6)
+        {
+            float tLevel = ((along.y > 0.0 ? rim.top : -0.25 * rim.top) - from.y) /
+                           along.y;
+            if (tLevel < tEnd)
+            {
+                tEnd = max(0.0, tLevel);
+                atEdge = false;
+                atGlass = false;
+            }
+        }
+        if (!(tEnd > 0.0) || tEnd > 1.0e29)
+        {
+            break;
+        }
+
+        float tRim = hdclaude_meniscus_cross(rim, from, along, tEnd, inWater);
+        // Still in the water at the rim's edge, in the sliver of it that is left
+        // there above the scene's surface.
+        bool throughTail = tRim < 0.0 && inWater && atEdge &&
+                           from.y + along.y * tEnd > 0.0;
+        float tNext = tRim >= 0.0 ? tRim : tEnd;
+
+        // The scene, up to there. Its water surface is passed through; anything
+        // else ends the rim's part and is left for the path to find.
+        bool hitGeometry = false;
+        float tHit = tNext;
+        vec2 barycentrics = vec2(0.0);
+        int instance = -1;
+        int primitive = -1;
+        extend_trace(line + at, direction, 0.0, tNext, HDCLAUDE_MASK_INDIRECT_RAYS,
+                     false, 0u, 0u, 0x9e3779b9u, hitGeometry, tHit, barycentrics,
+                     instance, primitive);
+        if (hitGeometry)
+        {
+            InstanceGeometry geometry = hdclaude_instance(instance);
+            if (!inWater || geometry.splats != 0ul || geometry.segments != 0ul ||
+                hdclaude_instance_material(instance, primitive) != material)
+            {
+                break;
+            }
+            at += direction * tHit + up * (along.y < 0.0 ? -nudge : nudge);
+            inWaterFor += tHit;
+            touched = true;
+            continue;
+        }
+        if (tRim < 0.0 && !throughTail)
+        {
+            if (atGlass && touched)
+            {
+                swallowed = true;   // back through the glass, into the housing
+            }
+            break;
+        }
+
+        at += direction * tNext;
+        inWaterFor += inWater ? tNext : 0.0;
+        touched = true;
+        if (throughTail && along.y <= 0.0)
+        {
+            // On its way down, into the water under the scene's surface.
+            at -= up * (dot(at, up) + nudge);
+            break;
+        }
+
+        // The surface of the rim, by its lean at this height; level at its edge.
+        vec3 outward = up;
+        if (!throughTail)
+        {
+            float s = clamp(dot(at, up), rim.tail, rim.top) / rim.scale;
+            outward = normalize(away * (s * sqrt(max(1.0 - 0.25 * s * s, 0.0))) +
+                                up * (1.0 - 0.5 * s * s));
+        }
+        vec3 facing = dot(outward, direction) > 0.0 ? -outward : outward;
+        vec3 refracted;
+        float reflectance = hdclaude_meniscus_fresnel(
+            direction, facing, inWater ? index : 1.0, inWater ? 1.0 : index,
+            refracted);
+        if (hdclaude_random(rng) < reflectance)
+        {
+            direction = reflect(direction, facing);
+            at += facing * (1.0e-3 * nudge);
+        }
+        else
+        {
+            direction = refracted;
+            inWater = !inWater;
+            at -= facing * (1.0e-3 * nudge);
+        }
+        if (throughTail)
+        {
+            if (inWater)
+            {
+                at -= up * (dot(at, up) + nudge);
+            }
+            break;
+        }
+    }
+    if (!touched)
+    {
+        return;
+    }
+
+    vec4 throughput = pathThroughput.values[path];
+    if (swallowed)
+    {
+        throughput = vec4(0.0);
+    }
+    else if (interiorColour.w > 1.5 && inWaterFor > 0.0)
+    {
+        // What the rim's water absorbs. It is millimetres deep, and what little
+        // it scatters is left out.
+        vec4 lambda = pathWavelengths.values[path];
+        vec4 absorbed = hdclaude_lane_extinction(interior.xyz, lambda);
+        vec3 authored = clamp(interiorColour.xyz, vec3(0.0), vec3(1.0));
+        if (max(authored.x, max(authored.y, authored.z)) > 0.0)
+        {
+            vec4 colour = clamp(hdclaude_upsample(authored, lambda), vec4(0.0),
+                                vec4(1.0));
+            absorbed *= 1.0 - (interiorColour.w > 2.5
+                                   ? hdclaude_subsurface_albedo(colour, interior.w)
+                                   : colour);
+        }
+        throughput *= exp(-absorbed * inWaterFor);
+    }
+    pathThroughput.values[path] = throughput;
+    pathOrigin.values[path] = line + at;
+    pathDirection.values[path] = direction;
+    pathRng.values[path] = rng;
+    inside = inWater;
 }
 
 /// Puts a camera ray that starts on the near plane in the medium its starting
@@ -684,6 +987,11 @@ void extend_near_plane(uint path)
             {
                 break;
             }
+        }
+        // A facing-ratio frame shows surfaces and not what refracts them.
+        if (frame.meniscusScale > 0.0 && frame.facingRatio == 0u)
+        {
+            extend_meniscus(path, slot, inside);
         }
     }
 

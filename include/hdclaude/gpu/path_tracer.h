@@ -308,6 +308,21 @@ struct RenderSettings {
     /// keeps one medium for the whole frame.
     bool cameraNearClip = true;
 
+    /// How high water climbs the near plane where its surface crosses it, in
+    /// scene units, for a camera held level; zero for no meniscus. Clean glass
+    /// lifts water by 3.9 mm.
+    ///
+    /// The rim bends what is seen through it, which draws a thin band along the
+    /// water line (shaders/meniscus.glsl). Only with `cameraNearClip`, and only
+    /// for the material whose surface crosses the plane.
+    float meniscusHeight = 0.0f;
+
+    /// The angle, in degrees, the water's surface makes with that glass: 0 for
+    /// clean glass, which water wets completely, more for a dirty or coated one.
+    /// At a given height a larger angle is a wider and shallower rim.
+    float meniscusContactAngle = 0.0f;
+    static constexpr float kMaxMeniscusContactAngle = 80.0f;
+
     /// How a Gaussian splat cloud is transported.
     ///
     /// The two readings of the schema are genuinely different pictures, not a

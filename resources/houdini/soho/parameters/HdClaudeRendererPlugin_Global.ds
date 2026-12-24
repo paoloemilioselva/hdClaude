@@ -670,6 +670,50 @@
         disablewhen "{ cameraNearClip_control == block } { cameraNearClip_control == none }"
     }
     parm {
+        name    "meniscusHeight_control"
+        label   "Meniscus height (mm)"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'float')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "meniscusHeight"
+        label   "Meniscus height (mm)"
+        type    float
+        size    1
+        default { 0.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "float" }
+        disablewhen "{ meniscusHeight_control == block } { meniscusHeight_control == none }"
+    }
+    parm {
+        name    "meniscusContactAngle_control"
+        label   "Meniscus contact angle (degrees)"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'float')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "meniscusContactAngle"
+        label   "Meniscus contact angle (degrees)"
+        type    float
+        size    1
+        default { 0.0 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "float" }
+        disablewhen "{ meniscusContactAngle_control == block } { meniscusContactAngle_control == none }"
+    }
+    parm {
         name    "textureQuality_control"
         label   "Texture quality"
         type    string

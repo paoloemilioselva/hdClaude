@@ -7304,6 +7304,110 @@ int main()
             CHECK(!tracer.CameraMediumCrossesNear());
         }
 
+        // --- The meniscus on the near plane ----------------------------------
+        //
+        // RenderSettings::meniscusHeight, with the same level eye and the near
+        // plane one unit ahead, in front of water that lets nothing through. A
+        // level ray inside the rim meets a surface leaning by psi at an
+        // incidence of 90 - psi, so where psi is under asin(cos critical), 41.2
+        // degrees for 1.33, it is totally reflected down into the water and
+        // the pixel is black. The rim leans by psi at a height of
+        // 2 a sin(psi / 2), against 2 a sin(45 - contact / 2) at the glass:
+        // the lower half of it is black at a contact angle of 0, and all of it
+        // at 60. Above it nothing changes, and in clear water in a furnace no
+        // light is lost but what goes back through the glass.
+        {
+            const float rise = 0.02f;
+            const CompiledMaterial blackWater = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(8.0f, 8.0f, 8.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "meniscus black water", 1.33f);
+            const CompiledMaterial clearWater = MakeScatteringMedium(
+                libraries, compiler, tracer.ShadeKernelSource(),
+                mx::Vector3(0.0f, 0.0f, 0.0f), mx::Vector3(0.0f, 0.0f, 0.0f),
+                0.0f, "meniscus clear water", 1.33f);
+            CHECK(!blackWater.spirv.empty() && !clearWater.spirv.empty());
+
+            RenderSettings settings;
+            settings.samplesPerPixel = 64;
+            settings.maxBounces = 8;
+            for (int i = 0; i < 3; ++i) {
+                settings.environmentColor[i] = 1.0f;
+                settings.sunRadiance[i] = 0.0f;
+            }
+            const float half = 0.05f;   // of the near plane's height
+            RenderCamera camera = LookDownZWithClip(0.0f, 1.0f, 100.0f);
+            camera.tanHalfFov = half;
+            camera.worldToClip[0] = 1.0f / (half * camera.aspect);
+            camera.worldToClip[5] = 1.0f / half;
+
+            // The mean over the rows from `low` to `high` rises above the line.
+            const auto render = [&](const CompiledMaterial& medium, float top,
+                                    float height, float contact, const char* name) {
+                Scene scene;
+                scene.prototypes.push_back(MakeBoxFaces(0x3Fu, "water"));
+                scene.instances.push_back(
+                    {0, Transform(6.0f, 5.0f, 3.0f, 0.0f, top - 5.0f, -1.0f), 0,
+                     true});
+                tracer.SetScene(scene, {medium});
+                settings.meniscusHeight = height;
+                settings.meniscusContactAngle = contact;
+                std::vector<float> image =
+                    tracer.Render(kWidth, kHeight, camera, settings);
+                SavePpm(image, name);
+                return image;
+            };
+            const auto rows = [&](const std::vector<float>& image, float top,
+                                  float low, float high) {
+                double sum = 0.0;
+                int count = 0;
+                for (int row = 0; row < 128; ++row) {
+                    const float v = (float(row) + 0.5f) / 128.0f;
+                    const float z = ((2.0f * v - 1.0f) * half - top) / rise;
+                    if (z >= low && z <= high) {
+                        sum += Luminance(Window(image, 0.5f, float(row) / 127.0f, 0));
+                        sum += Luminance(Window(image, 0.3f, float(row) / 127.0f, 0));
+                        sum += Luminance(Window(image, 0.7f, float(row) / 127.0f, 0));
+                        count += 3;
+                    }
+                }
+                CHECK(count > 0);
+                return count > 0 ? sum / count : 0.0;
+            };
+            for (const float top : {-0.005f, 0.005f}) {
+                const bool eyeIn = top > 0.0f;
+                const auto off = render(blackWater, top, 0.0f, 0.0f,
+                                        eyeIn ? "meniscus-off-eye-in" : "meniscus-off");
+                CHECK_NEAR(rows(off, top, 0.1f, 1.5f), 1.0, 0.03);
+                const auto clean = render(blackWater, top, rise, 0.0f,
+                                          eyeIn ? "meniscus-clean-eye-in" : "meniscus-clean");
+                std::printf("  meniscus, eye %s: below %.4f, lower half %.4f, "
+                            "upper half %.4f, above %.4f\n",
+                            eyeIn ? "in" : "out", rows(clean, top, -1.0f, -0.1f),
+                            rows(clean, top, 0.05f, 0.43f), rows(clean, top, 0.6f, 0.95f),
+                            rows(clean, top, 1.05f, 1.5f));
+                CHECK(rows(clean, top, -1.0f, -0.1f) < 0.02);
+                CHECK(rows(clean, top, 0.05f, 0.43f) < 0.02);
+                CHECK(rows(clean, top, 0.6f, 0.95f) > 0.1);
+                CHECK(rows(clean, top, 0.6f, 0.95f) < 0.95);
+                CHECK(rows(clean, top, 1.05f, 1.5f) == rows(off, top, 1.05f, 1.5f));
+                const auto coated = render(blackWater, top, rise, 60.0f,
+                                           eyeIn ? "meniscus-coated-eye-in"
+                                                 : "meniscus-coated");
+                CHECK(rows(coated, top, 0.05f, 0.92f) < 0.02);
+                CHECK(rows(coated, top, 1.05f, 1.5f) == rows(off, top, 1.05f, 1.5f));
+                const auto furnace = render(clearWater, top, rise, 0.0f,
+                                            eyeIn ? "meniscus-furnace-eye-in"
+                                                  : "meniscus-furnace");
+                std::printf("  meniscus in a furnace: %.4f\n",
+                            rows(furnace, top, -0.03f, 1.0f));
+                // The line itself is one of these rows.
+                CHECK_NEAR(rows(furnace, top, -0.03f, 1.0f), 1.0, 0.03);
+                CHECK_NEAR(rows(furnace, top, -0.03f, 0.05f), 1.0, 0.08);
+                CHECK_NEAR(rows(furnace, top, -1.0f, -0.1f), 1.0, 0.03);
+            }
+        }
+
         // --- A cast shadow ---------------------------------------------------
         {
             // A large backdrop with a smaller quad in front of it, both facing
