@@ -29,6 +29,11 @@ void mx_oren_nayar_diffuse_bsdf(ClosureData closureData, float weight, vec3 colo
     vec3 V = closureData.V;
     vec3 L = closureData.L;
 
+    // An albedo, so no more than one: see mx_translucent_bsdf.glsl. The two are
+    // the halves of OpenPBR's thin-walled subsurface, and a colour of four left
+    // in this one alone still made light between two sheets of paper.
+    color = clamp(color, vec3(0.0), vec3(1.0));
+
     N = mx_forward_facing_normal(N, V);
     float NdotV = clamp(dot(N, V), M_FLOAT_EPS, 1.0);
 

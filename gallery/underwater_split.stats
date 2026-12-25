@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene underwater_split
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             8
 triangles             182962
 blasBuilt             3
@@ -29,21 +29,21 @@ materialsCompiled     5
 texturesLoaded        0
 textureBytes          0
 cameraRays            603979776
-tracedRays            946389484
-shadowRays            57012096
-rayHash               14119676735693024797
-hitHash               10388008989677085809
+tracedRays            946532015
+shadowRays            57034081
+rayHash               4345249975168481496
+hitHash               9855571681405106759
 deviceBytesPeak       674103296
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           15.518
-traceMs               7068
+wallSeconds           17.840
+traceMs               9772
 ingestMs              11
-publishMs             412
-subdivideMs           4
-materialMs            2280
+publishMs             394
+subdivideMs           8
+materialMs            2210
 textureMs             0
-denoiseMilliseconds   157
-outsideSeconds        7.869
+denoiseMilliseconds   154
+outsideSeconds        7.508

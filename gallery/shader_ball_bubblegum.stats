@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene shader_ball_bubblegum
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             12
 triangles             255440
 blasBuilt             12
@@ -29,21 +29,21 @@ materialsCompiled     4
 texturesLoaded        8
 textureBytes          659715200
 cameraRays            1073741824
-tracedRays            4362615990
-shadowRays            2201778446
-rayHash               14064377383825983212
-hitHash               5030269875949515919
+tracedRays            4469080810
+shadowRays            2253227536
+rayHash               16033447000833156036
+hitHash               3801578879085768031
 deviceBytesPeak       1655963648
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           159.837
-traceMs               149438
+wallSeconds           180.136
+traceMs               170078
 ingestMs              1
-publishMs             2133
-subdivideMs           31
-materialMs            3459
+publishMs             1810
+subdivideMs           34
+materialMs            3488
 textureMs             0
-denoiseMilliseconds   204
-outsideSeconds        8.062
+denoiseMilliseconds   217
+outsideSeconds        8.029

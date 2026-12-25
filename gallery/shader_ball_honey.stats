@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene shader_ball_honey
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             12
 triangles             255440
 blasBuilt             12
@@ -29,21 +29,21 @@ materialsCompiled     4
 texturesLoaded        8
 textureBytes          659715200
 cameraRays            1073741824
-tracedRays            4717726206
-shadowRays            1970864602
-rayHash               10703058354369924319
-hitHash               422130466305545599
+tracedRays            5156295762
+shadowRays            2099153573
+rayHash               11987608282677949854
+hitHash               10002174563852077625
 deviceBytesPeak       1655963648
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           90.884
-traceMs               80546
+wallSeconds           122.655
+traceMs               112584
 ingestMs              1
-publishMs             2113
-subdivideMs           31
-materialMs            3498
+publishMs             1830
+subdivideMs           32
+materialMs            3330
 textureMs             0
-denoiseMilliseconds   433
-outsideSeconds        7.792
+denoiseMilliseconds   208
+outsideSeconds        8.032

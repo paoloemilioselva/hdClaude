@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene cull_volumes
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             8
 triangles             14144
 blasBuilt             6
@@ -29,21 +29,21 @@ materialsCompiled     0
 texturesLoaded        0
 textureBytes          0
 cameraRays            715128832
-tracedRays            1381173988
-shadowRays            483829288
-rayHash               9381027293561205625
-hitHash               17639720510148798197
+tracedRays            1387734290
+shadowRays            487088481
+rayHash               11344431448744469789
+hitHash               9493559801342850447
 deviceBytesPeak       687996928
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           13.335
-traceMs               5476
+wallSeconds           15.383
+traceMs               7560
 ingestMs              0
-publishMs             370
+publishMs             376
 subdivideMs           3
 materialMs            0
 textureMs             0
-denoiseMilliseconds   176
-outsideSeconds        7.312
+denoiseMilliseconds   156
+outsideSeconds        7.291

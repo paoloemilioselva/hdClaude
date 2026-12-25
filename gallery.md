@@ -26,11 +26,18 @@ are committed before they are right.
 ## Contract
 
 Baselines are 1024 pixels wide at 1024 samples per pixel, in 32-sample
-progressive updates, at the delegate's default path length of eight bounces,
-with subdivision at the deterministic level-2 gallery setting. The New Zealand
-height map is a deliberate exception: its single authored quad is uniformly
-refined at level 6. The terrarium is the other, at 4096 samples and sixteen
-bounces, for the reasons given with it.
+progressive updates and up to 32 bounces, with subdivision at the deterministic
+level-2 gallery setting. The exceptions are deliberate: the New Zealand height
+map's single authored quad is uniformly refined at level 6, the terrarium takes
+4096 samples and the flooded kitchen 2048, for the reasons given with them.
+
+**Thirty-two bounces**, since 2026-12-26, against the delegate's default of eight.
+What it adds is light that has gone through a lot of glass: 13% to the glass
+shader ball, which reads 0.374, 0.412, 0.423 and 0.426 at 8, 16, 32 and 64
+bounces, 2% to the honey one, 1% to bubblegum, and 0.7% or less elsewhere. It
+costs a seventh to two thirds more tracing in most scenes, and two and a half
+times in the Playground's closed room. The commands below need
+`set "HDCLAUDE_MAX_BOUNCES=32"` as well.
 
 **The images are denoised** by Open Image Denoise at its high quality, once, on
 the finished frame, since 2026-12-26 ([docs/denoising.md](docs/denoising.md)). The
@@ -183,28 +190,28 @@ and a device-loss investigation cannot start without it. hdCodex spent days on a
 <!-- gallery-timings:start -->
 | Scene | Measured | Wall time | Device memory | SHA-256 | Device | Settings |
 |---|---:|---:|---:|---|---|---|
-| Intel Sponza | 2026-12-26 | 34.300 s (0m 34.300s) | 3.4 GiB | `457eaeac1ca0e76e01b9689c438417fc52baad6ea92d1d192f5e9efd11bef1cf` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| OpenChessSet | 2026-12-26 | 20.924 s (0m 20.924s) | 1.5 GiB | `446fed5386c887b202ed014a88cd607dfa4f82e25d5f3cfde295bee25c17d27d` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| StandardShaderBall Gold | 2026-12-26 | 33.341 s (0m 33.341s) | 1.5 GiB | `6aed35d445f60fe34eab5473d446f95d5242db0647a11c810ac0bc66f9b02b18` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| StandardShaderBall Glass | 2026-12-26 | 37.104 s (0m 37.104s) | 1.5 GiB | `a5ad9af423409008d243e54de4a8034955a87845ad26e7d5f5fcda0ed7cf3838` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| StandardShaderBall BubbleGum | 2026-12-26 | 159.837 s (2m 39.837s) | 1.5 GiB | `cfa0862bf78a755432786cf9b0020f7bf4379f4fe9bd1f266fa3734edf1c0d9e` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| StandardShaderBall Honey | 2026-12-26 | 90.884 s (1m 30.884s) | 1.5 GiB | `124b1005c6f8eca5d0cc303e0bbc3a2ad7e129e5e730d2ceb38684c7c99f21b1` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Pixar's KitchenSet | 2026-12-26 | 18.637 s (0m 18.637s) | 1.1 GiB | `9a257157d934ddee62b217533498fb028efc1057f3dfdd15499db85774dbf041` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Collective Project 001 | 2026-12-26 | 19.118 s (0m 19.118s) | 1.1 GiB | `99c8b89ba6f0cc6b948398d16bb37c5daedf535efcc03ed71c3ec851715aa043` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| OpenPBR Playground | 2026-12-26 | 102.937 s (1m 42.937s) | 8.4 GiB | `d1c8555776d3e7b208b9aa4385630efd29f100e89d3f60e32d806e89cf5b4c28` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Subdivision Feature Matrix | 2026-12-26 | 14.037 s (0m 14.037s) | 956.9 MiB | `cc531718c1eef260631a8b24a9537e308a63866f2dd9db808aa4e35ee3c24e28` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| New Zealand Height Map | 2026-12-26 | 10.715 s (0m 10.715s) | 572.9 MiB | `de966ab0a2380956e82f1fb63a54d33fad431ec4ab0811522373b111c659381c` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6, OIDN |
-| Sphere Refinement | 2026-12-26 | 12.848 s (0m 12.848s) | 673.1 MiB | `13ccc42fa39d025844d9efbbf0e4cdece1e6e870cf85fcc7901d540b0ec648b1` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6, OIDN |
-| Cull Volumes | 2026-12-26 | 13.335 s (0m 13.335s) | 656.1 MiB | `1f669d6cd1b224e86cacaa88503090339f22773504749768be35a37166595f96` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Cornell Box | 2026-12-26 | 21.808 s (0m 21.808s) | 954.9 MiB | `492d54fb17a80a48cc784740a9e880d557958063aefd6c274a9695b10aef5bcd` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Underwater, Above | 2026-12-26 | 17.688 s (0m 17.688s) | 642.9 MiB | `398e00652a9eda6f5f0c3fdd3bf05c8f6028d2715e4ded4a112b1684fe8d3f26` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Underwater, Below | 2026-12-26 | 18.835 s (0m 18.835s) | 642.9 MiB | `5e12f980b5a975a5ade3114dde5e9037204f2e652519afe1905f163debae7628` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Underwater, Split | 2026-12-26 | 15.518 s (0m 15.518s) | 642.9 MiB | `02228485aaa522a70d84942f48c6fdc15c1f5688ed961ce07dd57fcca71d59f7` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Caustics Pool | 2026-12-26 | 52.114 s (0m 52.114s) | 642.9 MiB | `e64cf58a8a6157f17d9b080b804903840ff67c37c97d348dfcf4ba43ba8b3519` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Flooded KitchenSet | 2026-12-26 | 166.351 s (2m 46.351s) | 1.2 GiB | `85e4e9cfdb91e13d423f5fd74fb5b1e614c14da32d8b99822e7e5aba84de845f` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN |
-| Terrarium | 2026-12-26 | 244.846 s (4m 4.846s) | 922.1 MiB | `9998073322f57ca4e9fd10b3585788d25b764b4c2313e918d00b69b3db784709` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 16 bounces, subdiv 2, OIDN |
-| Terrarium, Shore | 2026-12-26 | 180.134 s (3m 0.134s) | 908.9 MiB | `36e5f7a77ee1159924be448d90bfc93a0af0dfe84699b69ea83e72993ee1f789` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 16 bounces, subdiv 2, OIDN |
-| Terrarium, Leaves | 2026-12-26 | 151.467 s (2m 31.467s) | 908.9 MiB | `974f682f4bd5b3619c59cd832d543d1369ee46c8559b0e782a599bb3e65469bd` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 16 bounces, subdiv 2, OIDN |
+| Intel Sponza | 2026-12-26 | 38.127 s (0m 38.127s) | 3.4 GiB | `611c6ff772d0f3a460a86ce4e0572c8abf1321e7fe798329c91c8f2b56572559` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| OpenChessSet | 2026-12-26 | 26.864 s (0m 26.864s) | 1.5 GiB | `4771aaac476c16a92700ebd6259db196d9735c532245834fd36eb221c33b40e5` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| StandardShaderBall Gold | 2026-12-26 | 40.773 s (0m 40.773s) | 1.5 GiB | `f3e2a66099034c9b7ee14497b66d099600e124941149da5ba1578193ea8b8582` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| StandardShaderBall Glass | 2026-12-26 | 50.194 s (0m 50.194s) | 1.5 GiB | `939b7f9cb7670ebb4b7c9d94dc335765a41036b46d47013cd69713fc252ff389` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| StandardShaderBall BubbleGum | 2026-12-26 | 180.136 s (3m 0.136s) | 1.5 GiB | `93ac6b9ded31ce9dec45c5464a8143cc5ed2a25eaeb899e01bf726b13fdd7283` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| StandardShaderBall Honey | 2026-12-26 | 122.655 s (2m 2.655s) | 1.5 GiB | `01bab2d0de90f4df4814986ff1705cce77e06368a5f54cf7b037d5dc5698429e` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Pixar's KitchenSet | 2026-12-26 | 20.417 s (0m 20.417s) | 1.1 GiB | `b6b5d2ac4914f8225b68a4ede62c5a56942157a2da354a3bf86fc7fc45a19eae` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Collective Project 001 | 2026-12-26 | 21.381 s (0m 21.381s) | 1.1 GiB | `81ef02b80fd450bc74ba1fa6a431e07b8572e73f2be6c2ee19d097e25cb4afe9` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| OpenPBR Playground | 2026-12-26 | 234.302 s (3m 54.302s) | 8.4 GiB | `bd9d619e829d42620ca7b786c5b3d935cf570674cd7910c85bd541403df3dc7d` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Subdivision Feature Matrix | 2026-12-26 | 16.590 s (0m 16.590s) | 956.9 MiB | `8134f6a2bc07dd86409487688ed73df4caca3dfa9a87e5d7d4d67aa92d71ba67` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| New Zealand Height Map | 2026-12-26 | 11.610 s (0m 11.610s) | 572.9 MiB | `1710ead608054501fe2651a06c1179382fd446271ea9793b1dbc66f20a6c06c4` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 6, OIDN |
+| Sphere Refinement | 2026-12-26 | 15.051 s (0m 15.051s) | 673.1 MiB | `f0cbec929b3f4daeaf945d7ccb27c1a672ec8cc2922da71fe941c789fa02ad26` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 6, OIDN |
+| Cull Volumes | 2026-12-26 | 15.383 s (0m 15.383s) | 656.1 MiB | `2ed1d0445473cf88ad608469a3dde613c9ef59cccf9a5ab4709ceccdc9044b43` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Cornell Box | 2026-12-26 | 24.325 s (0m 24.325s) | 954.9 MiB | `8c879e02c79a416dc14872ab5b8cdd5d59e50eed5fbfe0c25164f48c4eeda1cd` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Underwater, Above | 2026-12-26 | 19.769 s (0m 19.769s) | 642.9 MiB | `d876bc406c940b054e81500f7f30265e089668ff388e6016aa172550153ee673` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Underwater, Below | 2026-12-26 | 21.124 s (0m 21.124s) | 642.9 MiB | `13c0e6b2a09089816a5c6bea4e5212cf39b32f7a330489fcebbd8415842316cd` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Underwater, Split | 2026-12-26 | 17.840 s (0m 17.840s) | 642.9 MiB | `f9fcda27b9f720a92519cabe00c1324905a0e310ba692728cd5249b53107984b` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Caustics Pool | 2026-12-26 | 62.137 s (1m 2.137s) | 642.9 MiB | `4a4c0e48782c6925e1ab134ba901f0289972f987a35ecc96317a88eb3407ed3c` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Flooded KitchenSet | 2026-12-26 | 357.302 s (5m 57.302s) | 1.2 GiB | `766c835548642a776a03d5a4f1dd2e00c88a1fe2386d3ef67c34ffeb331d391e` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 2048 spp, 32/update, 32 bounces, subdiv 2, meniscus 3.9 mm, OIDN |
+| Terrarium | 2026-12-26 | 290.308 s (4m 50.308s) | 922.1 MiB | `fa8f1522d9d93e2e649b6acb686abe5bba60c4a78f0fe0566f638031a3d9d8f3` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Terrarium, Shore | 2026-12-26 | 201.903 s (3m 21.903s) | 908.9 MiB | `1e722109a7bacc2b82ded4ed19c7af6399201011ea0459e215f1cb232844cad3` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 32 bounces, subdiv 2, OIDN |
+| Terrarium, Leaves | 2026-12-26 | 172.910 s (2m 52.910s) | 908.9 MiB | `19f6f6bc93029b2838fca35ef02c254daec78e76488363b2e4632579a936d755` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 4096 spp, 32/update, 32 bounces, subdiv 2, OIDN |
 <!-- gallery-timings:end -->
 
 ## Against hdCodex
@@ -445,7 +452,9 @@ render_claude.bat --imageWidth 1024 --colorCorrectionMode disabled --camera came
 lettering the refracted image through the ball is legible rather than a blank
 grey -- which is most of what this scene is for. It rendered opaque black until
 the integrator stopped evaluating refractions with the reflection closure, which
-is the defect this scene exists to catch.
+is the defect this scene exists to catch. The cut ends of its ring were black until
+2026-12-26: light reaches them along the ring, by more reflections than the eight
+bounces it was rendered with.
 
 The plinth and the internal sphere are shaded through a local override; see the
 asset note under [StandardShaderBall Gold](#standardshaderball-gold).
@@ -707,6 +716,15 @@ and [tests/usd/closed_form_cavity.usda](tests/usd/closed_form_cavity.usda),
 whose answers are known: hdClaude reads 0.119279 and 0.204642 against 0.119728
 and 0.2; Karma reads 0.094759 and 0.759176.
 
+**And again at thirty-two bounces, on the other side of the paper** (2026-12-26).
+That clamp was on the lobe light goes through. The one it comes back from,
+`oren_nayar_diffuse_bsdf`, still took the colour of four, and two of the paper
+sheets on the shelf's side hang 0.04 units apart: light between them gained at
+every bounce. The mean read 0.187, 0.195, 0.205 and **1.03** at 8, 16, 32 and 64
+bounces, so eight already carried some of it. With both lobes clamped it is 0.1600,
+0.1629, 0.1630 and 0.1632, and the picture is darker than the baselines before it,
+most of all around the paper.
+
 It does have a dome light -- `aiSkyDomeLight1`, with a latitude-longitude map --
 and an earlier note here saying it has none was wrong. On its own that dome
 accounts for 0.0878 of the frame's 0.160.
@@ -946,9 +964,9 @@ What the image does not have that the physical box does:
 - **The light's reflectance of 0.78.** A UsdLux light is not a surface and
   reflects nothing. The reference solved with it brightens every window by
   0.8%.
-- **Bounces past the gallery's eight.** This image sits 0.2-0.6% below the
-  infinite-bounce solution, about the size of the 64-bounce render's own
-  Monte Carlo scatter of +/-0.4%.
+
+At the gallery's 32 bounces nothing measurable is missing for want of more of
+them. At eight the image was 0.2% darker.
 
 The light's opening is drawn because the gallery turns light geometry on. Both
 1991 photographs show it black.
@@ -1038,7 +1056,6 @@ needs `pxr` and `numpy`.
 ```cmd
 set "HDCLAUDE_SAMPLES_PER_PIXEL=4096"
 set "HDCLAUDE_SAMPLES_PER_FRAME=32"
-set "HDCLAUDE_MAX_BOUNCES=16"
 set "HDCLAUDE_LIGHT_GEOMETRY=1"
 render_claude.bat --imageWidth 1024 --camera camera gallery\terrarium.usda build\gallery-linear\terrarium.exr
 render_claude.bat --imageWidth 1024 --camera shore gallery\terrarium.usda build\gallery-linear\terrarium_shore.exr
@@ -1068,16 +1085,22 @@ adds the one used here. The water's mesh is too large for git; write it once wit
 `python scripts/generate_flooded_kitchen.py`.
 
 ```cmd
-set "HDCLAUDE_SAMPLES_PER_PIXEL=1024"
+set "HDCLAUDE_SAMPLES_PER_PIXEL=2048"
 set "HDCLAUDE_SAMPLES_PER_FRAME=32"
 set "HDCLAUDE_LIGHT_GEOMETRY=1"
 set "HDCLAUDE_UP_AXIS=Z"
+set "HDCLAUDE_MENISCUS_HEIGHT=3.9"
 render_claude.bat --imageWidth 1024 --camera split gallery\pixar_kitchen_flooded_camera.usda build\gallery-linear\pixar_kitchen_flooded.exr
 ```
 
+The dark line along the water is its meniscus
+([docs/camera-medium.md](docs/camera-medium.md)): water climbs the glass in front
+of the camera, 20 cm away, by the 3.9 mm it climbs clean glass, about eleven
+pixels here.
+
 **Current state.** Renders, and its film is the noisiest of the water scenes:
-coloured specks remain on the ceiling and walls after 1024 samples, where light
+coloured specks remain on the ceiling and walls after 2048 samples, where light
 arrives by way of the water. The denoiser removes them, leaving faint blotches
 that differ from run to run. Like the pool, it does not repeat to the bit, and
-here that is enough to fail the gate: two denoised runs differed by rms 0.019
+here that is enough to fail the gate: two denoised runs at 1024 samples differed by rms 0.019
 against its 0.01, with the same mean. The pool's differed by 0.005 and pass.

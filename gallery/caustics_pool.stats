@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene caustics_pool
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             7
 triangles             70388
 blasBuilt             6
@@ -29,21 +29,21 @@ materialsCompiled     4
 texturesLoaded        0
 textureBytes          0
 cameraRays            603979776
-tracedRays            2509495002
-shadowRays            500120763
-rayHash               16733470767959396636
-hitHash               6354331677447053419
+tracedRays            2531185251
+shadowRays            501495133
+rayHash               11793957794712278944
+hitHash               5583225907367517891
 deviceBytesPeak       674103296
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           52.114
-traceMs               43626
-ingestMs              0
-publishMs             663
+wallSeconds           62.137
+traceMs               54036
+ingestMs              1
+publishMs             360
 subdivideMs           1
-materialMs            1200
+materialMs            1179
 textureMs             0
-denoiseMilliseconds   157
-outsideSeconds        7.668
+denoiseMilliseconds   155
+outsideSeconds        7.585

@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene newzealand_heightmap
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 6, OIDN
 instances             1
 triangles             8192
 blasBuilt             1
@@ -30,20 +30,20 @@ texturesLoaded        1
 textureBytes          6782400
 cameraRays            455081984
 tracedRays            643337381
-shadowRays            45380838
-rayHash               2421817824306443939
-hitHash               8312836917712358876
+shadowRays            45380842
+rayHash               8846169681121130719
+hitHash               4247952758776244340
 deviceBytesPeak       600702976
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           10.715
-traceMs               2716
+wallSeconds           11.610
+traceMs               3760
 ingestMs              0
-publishMs             667
+publishMs             385
 subdivideMs           1
-materialMs            187
+materialMs            179
 textureMs             0
-denoiseMilliseconds   146
-outsideSeconds        7.186
+denoiseMilliseconds   136
+outsideSeconds        7.329

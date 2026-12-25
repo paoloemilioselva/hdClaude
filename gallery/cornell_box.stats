@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene cornell_box
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             7
 triangles             44
 blasBuilt             7
@@ -29,21 +29,21 @@ materialsCompiled     3
 texturesLoaded        0
 textureBytes          0
 cameraRays            1073741824
-tracedRays            3090862193
-shadowRays            901890337
-rayHash               5073848993528335956
-hitHash               14417920974804050958
+tracedRays            3105689379
+shadowRays            906745103
+rayHash               8818209567650548849
+hitHash               12447484364288398219
 deviceBytesPeak       1001259008
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           21.808
-traceMs               13484
+wallSeconds           24.325
+traceMs               16367
 ingestMs              0
-publishMs             377
+publishMs             375
 subdivideMs           0
-materialMs            797
+materialMs            778
 textureMs             0
-denoiseMilliseconds   218
-outsideSeconds        7.729
+denoiseMilliseconds   206
+outsideSeconds        7.376

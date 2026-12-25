@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene underwater_below
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             8
 triangles             182962
 blasBuilt             3
@@ -29,21 +29,21 @@ materialsCompiled     5
 texturesLoaded        0
 textureBytes          0
 cameraRays            603979776
-tracedRays            1286480937
-shadowRays            31217016
-rayHash               12522429967619415887
-hitHash               12106269831128024692
+tracedRays            1286582143
+shadowRays            31219020
+rayHash               1303684785897888114
+hitHash               2192627500203797865
 deviceBytesPeak       674103296
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           18.835
-traceMs               10421
+wallSeconds           21.124
+traceMs               13047
 ingestMs              11
-publishMs             695
-subdivideMs           4
-materialMs            2265
+publishMs             391
+subdivideMs           5
+materialMs            2200
 textureMs             0
-denoiseMilliseconds   167
-outsideSeconds        7.540
+denoiseMilliseconds   157
+outsideSeconds        7.518

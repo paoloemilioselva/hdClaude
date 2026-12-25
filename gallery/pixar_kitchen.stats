@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene pixar_kitchen
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             1788
 triangles             8706088
 blasBuilt             1440
@@ -29,21 +29,21 @@ materialsCompiled     0
 texturesLoaded        0
 textureBytes          0
 cameraRays            640679936
-tracedRays            1770415706
-shadowRays            754840330
-rayHash               4952038313752952888
-hitHash               5952547571629687508
+tracedRays            1778176561
+shadowRays            758460816
+rayHash               7965082560903249045
+hitHash               15994893660832480240
 deviceBytesPeak       1215561728
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           18.637
-traceMs               7289
+wallSeconds           20.417
+traceMs               9426
 ingestMs              1
-publishMs             3511
-subdivideMs           2087
+publishMs             3520
+subdivideMs           2009
 materialMs            0
 textureMs             0
 denoiseMilliseconds   166
-outsideSeconds        7.669
+outsideSeconds        7.304

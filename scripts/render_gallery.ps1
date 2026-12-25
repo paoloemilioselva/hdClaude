@@ -88,13 +88,15 @@ $scenes = @(
     [pscustomobject]@{ Key = 'underwater_below';       Title = 'Underwater, Below';            Camera = 'below';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
     [pscustomobject]@{ Key = 'underwater_split';       Title = 'Underwater, Split';            Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
     [pscustomobject]@{ Key = 'caustics_pool';          Title = 'Caustics Pool';                Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' },
-    # The scene has no camera of its own, so the stage named adds one to it.
-    [pscustomobject]@{ Key = 'pixar_kitchen_flooded';  Title = 'Flooded KitchenSet';           Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Z'; Stage = (Join-Path $galleryRoot 'pixar_kitchen_flooded_camera.usda') },
-    # Lamp, lid, air, water, glass: eight bounces end inside the tank. And all the
-    # light there is comes through the lid as photons, which takes more samples.
-    [pscustomobject]@{ Key = 'terrarium';              Title = 'Terrarium';                    Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096 },
-    [pscustomobject]@{ Key = 'terrarium_shore';        Title = 'Terrarium, Shore';             Camera = 'shore';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') },
-    [pscustomobject]@{ Key = 'terrarium_leaves';       Title = 'Terrarium, Leaves';            Camera = 'leaves';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') }
+    # The scene has no camera of its own, so the stage named adds one to it. The
+    # water crosses that camera's near plane, 20 cm away, and climbs it by what it
+    # climbs clean glass, in millimetres. Its film is the noisiest at 1024 samples.
+    [pscustomobject]@{ Key = 'pixar_kitchen_flooded';  Title = 'Flooded KitchenSet';           Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Z'; Stage = (Join-Path $galleryRoot 'pixar_kitchen_flooded_camera.usda'); Samples = 2048; Meniscus = 3.9 },
+    # All the light there is comes through the lid as photons, which takes more
+    # samples.
+    [pscustomobject]@{ Key = 'terrarium';              Title = 'Terrarium';                    Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Samples = 4096 },
+    [pscustomobject]@{ Key = 'terrarium_shore';        Title = 'Terrarium, Shore';             Camera = 'shore';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') },
+    [pscustomobject]@{ Key = 'terrarium_leaves';       Title = 'Terrarium, Leaves';            Camera = 'leaves';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') }
 )
 
 function Read-Timings {
@@ -310,6 +312,7 @@ function Update-GalleryMarkdown($timings) {
             $settings = "$($measurement.width) px wide, " +
                 "$($measurement.samples) spp, $($measurement.samplesPerFrame)/update, " +
                 "$($measurement.bounces) bounces, subdiv $($measurement.subdivision)"
+            if ($measurement.meniscus) { $settings += ", meniscus $($measurement.meniscus) mm" }
             if ($measurement.denoiser -eq 'oidn') { $settings += ', OIDN' }
             # A dash where the renderer did not say, which is every row measured
             # before it could. Zero would read as a scene that costs nothing.
@@ -382,12 +385,13 @@ $imageDiff = Resolve-Tool 'hdClaudeImageDiff'
 $device = Get-SelectedDevice
 
 # Render settings, by the names the delegate actually reads
-# (src/hydra/render_delegate.cpp). Bounces are left at the delegate's default of
-# eight, which is what a transmissive material needs; it is recorded in the
-# table so a later change to the default is visible rather than silent.
+# (src/hydra/render_delegate.cpp). Thirty-two bounces against the delegate's
+# default of eight: glass in glass, water behind panes and bright interiors still
+# gain light after eight. A path that has died costs nothing, so an open scene
+# hardly notices.
 $env:HDCLAUDE_SAMPLES_PER_PIXEL = [string]$samplesPerPixel
 $env:HDCLAUDE_SAMPLES_PER_FRAME = [string]$samplesPerFrame
-if (!$env:HDCLAUDE_MAX_BOUNCES) { $env:HDCLAUDE_MAX_BOUNCES = '8' }
+if (!$env:HDCLAUDE_MAX_BOUNCES) { $env:HDCLAUDE_MAX_BOUNCES = '32' }
 $defaultBounces = $env:HDCLAUDE_MAX_BOUNCES
 # Light geometry on, deliberately, against a renderer that ships it off.
 #
@@ -438,6 +442,11 @@ foreach ($item in $selected) {
         $env:HDCLAUDE_ADAPTIVE_SUBDIVISION = '1'
     } else {
         Remove-Item Env:HDCLAUDE_ADAPTIVE_SUBDIVISION -ErrorAction SilentlyContinue
+    }
+    if ($item.PSObject.Properties['Meniscus'] -and $item.Meniscus) {
+        $env:HDCLAUDE_MENISCUS_HEIGHT = $item.Meniscus.ToString($invariant)
+    } else {
+        Remove-Item Env:HDCLAUDE_MENISCUS_HEIGHT -ErrorAction SilentlyContinue
     }
     if ($item.PSObject.Properties['PerFace'] -and $item.PerFace) {
         $env:HDCLAUDE_PER_FACE_SUBDIVISION = '1'
@@ -657,6 +666,7 @@ foreach ($item in $selected) {
         settingsText = "$imageWidth px wide, $sceneSamples spp, " +
             "$samplesPerFrame/update, $($env:HDCLAUDE_MAX_BOUNCES) bounces, " +
             "subdiv $($item.Subdivision)" +
+            $(if ($env:HDCLAUDE_MENISCUS_HEIGHT) { ", meniscus $($env:HDCLAUDE_MENISCUS_HEIGHT) mm" } else { '' }) +
             $(if ($denoiser -eq 'oidn') { ', OIDN' } else { '' })
         date = Get-Date -Format 'yyyy-MM-dd'
         device = $device
@@ -666,6 +676,7 @@ foreach ($item in $selected) {
         bounces = [int]$env:HDCLAUDE_MAX_BOUNCES
         subdivision = $item.Subdivision
         denoiser = $denoiser
+        meniscus = $env:HDCLAUDE_MENISCUS_HEIGHT
     }
 
     if ($stages.Count -gt 0) {

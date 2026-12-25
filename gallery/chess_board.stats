@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene chess_board
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             49
 triangles             23023360
 blasBuilt             8
@@ -29,21 +29,21 @@ materialsCompiled     15
 texturesLoaded        42
 textureBytes          465567744
 cameraRays            640679936
-tracedRays            993061982
-shadowRays            186069427
-rayHash               11045535786191747752
-hitHash               10146138769092240737
+tracedRays            994353021
+shadowRays            186644831
+rayHash               12801003127702865744
+hitHash               14014338375886315681
 deviceBytesPeak       1597112320
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           20.924
-traceMs               9701
-ingestMs              2
-publishMs             1546
-subdivideMs           4278
-materialMs            32821
+wallSeconds           26.864
+traceMs               15776
+ingestMs              1
+publishMs             1225
+subdivideMs           4109
+materialMs            28625
 textureMs             0
-denoiseMilliseconds   162
-outsideSeconds        9.513
+denoiseMilliseconds   159
+outsideSeconds        9.704

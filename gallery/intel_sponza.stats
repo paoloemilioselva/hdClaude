@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene intel_sponza
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             115
 triangles             3747022
 blasBuilt             95
@@ -29,21 +29,21 @@ materialsCompiled     28
 texturesLoaded        73
 textureBytes          2533359616
 cameraRays            603979776
-tracedRays            1800865515
-shadowRays            836038051
-rayHash               8776762223257318835
-hitHash               11558460740113361026
+tracedRays            1800881453
+shadowRays            836046064
+rayHash               17725798003970936460
+hitHash               8254170112920879985
 deviceBytesPeak       3605528576
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           34.300
-traceMs               17741
-ingestMs              110
-publishMs             2442
+wallSeconds           38.127
+traceMs               21587
+ingestMs              109
+publishMs             2351
 subdivideMs           0
-materialMs            59338
+materialMs            57213
 textureMs             0
-denoiseMilliseconds   198
-outsideSeconds        13.810
+denoiseMilliseconds   168
+outsideSeconds        13.913

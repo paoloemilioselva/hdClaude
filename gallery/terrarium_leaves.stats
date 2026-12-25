@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene terrarium_leaves
 
 [scene]
-settings              1024 px wide, 4096 spp, 32/update, 16 bounces, subdiv 2, OIDN
+settings              1024 px wide, 4096 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             67046
 triangles             257953494
 blasBuilt             68
@@ -29,21 +29,21 @@ materialsCompiled     33
 texturesLoaded        6
 textureBytes          14155776
 cameraRays            2415919104
-tracedRays            10927684264
-shadowRays            1274519646
-rayHash               17727958205354801874
-hitHash               8192591401017638927
+tracedRays            10931994678
+shadowRays            1274647108
+rayHash               4275553423415026146
+hitHash               301875868733795968
 deviceBytesPeak       953024512
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           151.467
-traceMs               128994
+wallSeconds           172.910
+traceMs               150521
 ingestMs              15
-publishMs             1024
+publishMs             1027
 subdivideMs           0
-materialMs            90204
+materialMs            85775
 textureMs             0
-denoiseMilliseconds   158
-outsideSeconds        21.276
+denoiseMilliseconds   156
+outsideSeconds        21.190

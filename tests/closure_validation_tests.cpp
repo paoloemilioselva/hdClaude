@@ -1448,6 +1448,14 @@ int main()
                      return n;
                  },
                  true, 1.0},
+                // An albedo above one is a surface that makes light.
+                {"oren_nayar (colour of four)", 0.6f,
+                 [&](mx::DocumentPtr doc) {
+                     mx::NodePtr n = diffuse(doc, "xOf", 4.0f);
+                     SetValue(n, "roughness", 0.0f);
+                     return n;
+                 },
+                 true, 1.0},
                 {"oren_nayar (rough 0.5)", 0.6f,
                  [&](mx::DocumentPtr doc) {
                      mx::NodePtr n = diffuse(doc, "xOn", 1.0f);
@@ -1638,7 +1646,10 @@ int main()
                 // albedo of one, and an even mix of a conductor with white
                 // diffuse has half of it.
                 const double closedDiffuse =
-                    label == "oren_nayar (smooth)" || label == "translucent" ? 1.0
+                    label == "oren_nayar (smooth)" ||
+                            label == "oren_nayar (colour of four)" ||
+                            label == "translucent"
+                        ? 1.0
                     : label == "mix(conductor, diffuse)"                     ? 0.5
                                                                               : -1.0;
                 CheckGuides(c.label, h, kind, closedDiffuse);

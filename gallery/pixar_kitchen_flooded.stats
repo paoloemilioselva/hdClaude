@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene pixar_kitchen_flooded
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 2048 spp, 32/update, 32 bounces, subdiv 2, meniscus 3.9 mm, OIDN
 instances             1871
 triangles             178685994
 blasBuilt             1443
@@ -28,22 +28,22 @@ subdivideOutputPoints 10934865
 materialsCompiled     2
 texturesLoaded        0
 textureBytes          0
-cameraRays            603979776
-tracedRays            2382478261
-shadowRays            410157490
-rayHash               5470755762542929190
-hitHash               14702434547092977387
+cameraRays            1207959552
+tracedRays            4783282965
+shadowRays            797367805
+rayHash               9619516247915937288
+hitHash               11885904498631760676
 deviceBytesPeak       1246494720
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           166.351
-traceMs               154644
+wallSeconds           357.302
+traceMs               342145
 ingestMs              2
-publishMs             3606
-subdivideMs           2036
+publishMs             3946
+subdivideMs           2190
 materialMs            359
 textureMs             0
-denoiseMilliseconds   155
-outsideSeconds        7.945
+denoiseMilliseconds   156
+outsideSeconds        11.053

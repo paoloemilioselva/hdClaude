@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene sphere_refinement
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 6, OIDN
 instances             7
 triangles             704508
 blasBuilt             7
@@ -29,21 +29,21 @@ materialsCompiled     2
 texturesLoaded        1
 textureBytes          6782400
 cameraRays            737476608
-tracedRays            1212437970
-shadowRays            339536930
-rayHash               16703995455397380900
-hitHash               907721971772568398
+tracedRays            1212585245
+shadowRays            339607197
+rayHash               15446754730694007701
+hitHash               4865882213642207535
 deviceBytesPeak       705822720
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           12.848
-traceMs               4709
+wallSeconds           15.051
+traceMs               6403
 ingestMs              1
-publishMs             469
-subdivideMs           358
-materialMs            449
+publishMs             739
+subdivideMs           368
+materialMs            436
 textureMs             0
-denoiseMilliseconds   169
-outsideSeconds        7.500
+denoiseMilliseconds   168
+outsideSeconds        7.740

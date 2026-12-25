@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene openpbr_playground
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             331
 triangles             41935263
 blasBuilt             223
@@ -29,21 +29,21 @@ materialsCompiled     50
 texturesLoaded        152
 textureBytes          6161334272
 cameraRays            805306368
-tracedRays            3078004155
-shadowRays            1416380393
-rayHash               7747072515621478129
-hitHash               10054604691322106399
+tracedRays            3085458836
+shadowRays            1416768898
+rayHash               8080882949489338136
+hitHash               12604260835037881603
 deviceBytesPeak       9028960256
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           102.937
-traceMs               80875
-ingestMs              188
-publishMs             6607
-subdivideMs           18245
-materialMs            127544
+wallSeconds           234.302
+traceMs               208221
+ingestMs              191
+publishMs             9537
+subdivideMs           17979
+materialMs            131969
 textureMs             0
-denoiseMilliseconds   189
-outsideSeconds        15.078
+denoiseMilliseconds   218
+outsideSeconds        16.135

@@ -17,7 +17,7 @@
 # Regenerate with: render_gallery.bat -Scene shader_ball_gold
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
+settings              1024 px wide, 1024 spp, 32/update, 32 bounces, subdiv 2, OIDN
 instances             12
 triangles             255440
 blasBuilt             12
@@ -29,21 +29,21 @@ materialsCompiled     4
 texturesLoaded        8
 textureBytes          659715200
 cameraRays            1073741824
-tracedRays            3836095745
-shadowRays            2227862070
-rayHash               15124768792269895210
-hitHash               13960838674086812602
+tracedRays            3866625528
+shadowRays            2244075090
+rayHash               13605430137535201244
+hitHash               3437790845736921986
 deviceBytesPeak       1655963648
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           33.341
-traceMs               23242
+wallSeconds           40.773
+traceMs               30703
 ingestMs              1
-publishMs             1860
-subdivideMs           33
-materialMs            2854
+publishMs             2107
+subdivideMs           36
+materialMs            3341
 textureMs             0
-denoiseMilliseconds   203
-outsideSeconds        8.036
+denoiseMilliseconds   204
+outsideSeconds        7.758

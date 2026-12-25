@@ -9858,3 +9858,27 @@ What would have said so sooner:
 
 The tests that are not about caustics now leave lamps' photons out
 (`PathSettings`), since what they measure is what the camera's paths find.
+
+## 2026-12-26 -- The other half of the albedo of four
+
+Taking the gallery to 32 bounces brightened the Playground by 7.9%, with its
+brightest pixel up from 75 to 448. The ladder said it was not light the image had
+been missing: 0.187, 0.195, 0.205 and 1.03 at 8, 16, 32 and 64 bounces, each step
+larger than the one before.
+
+**What it was.** The defect of 2026-09-16 ("An albedo of four"), in the lobe that
+fix left out. Casting a ray through the pixel that burned named two sheets of
+`paperPlans`, 0.04 units apart. OpenPBR's thin-walled subsurface is
+`oren_nayar_diffuse_bsdf` on the near side and `translucent_bsdf` on the far one,
+both given `subsurface_color`, and only the second clamped it. The ladder of
+September, 0.159, 0.164, 0.168, already had steps that did not shrink; it stopped
+at 32 and was read as converging. **Go one doubling past the depth in question, and
+compare the steps, not the values.**
+
+**What cost time.** The first two renders with the fix, and the experiment built on
+them, used the installed plugin's shaders, which were the old ones, and seemed to
+show a second leak in the medium walk. `render_claude.bat` reads the install; ctest
+reads the build tree. Look for the edit in the installed file first.
+
+`tests/closure_validation_tests.cpp` has a white lobe with a colour of four: albedo
+4.0 before, 1.0 after.
