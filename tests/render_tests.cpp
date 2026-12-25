@@ -1340,6 +1340,13 @@ Transform3x4 Transform(float sx, float sy, float sz, float tx, float ty, float t
     return t;
 }
 
+/// The settings of every test but the caustics' own: camera paths alone, which is
+/// what these measure. Photons from a lamp would deliver part of it, and they are
+/// slow in pictures this small, which trace them a few at a time.
+struct PathSettings : RenderSettings {
+    PathSettings() { causticLamps = false; }
+};
+
 /// Camera looking down -Z from +Z, USD convention.
 RenderCamera LookDownZ(float distance)
 {
@@ -1477,6 +1484,15 @@ void SavePpm(const std::vector<float>& image, const std::string& name)
     std::printf("  wrote %s\n", path.string().c_str());
 }
 
+/// Whether to run a section: all of them, or with `HDCLAUDE_RENDER_TESTS` set the
+/// ones whose title has that text in it. For working on one of them; the whole
+/// file takes minutes. What several sections share is always set up.
+bool Selected(const char* title)
+{
+    static const char* const only = std::getenv("HDCLAUDE_RENDER_TESTS");
+    return only == nullptr || std::strstr(title, only) != nullptr;
+}
+
 }  // namespace
 
 int main()
@@ -1484,6 +1500,9 @@ int main()
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     std::printf("hdClaudeRenderTests\n");
+    if (const char* only = std::getenv("HDCLAUDE_RENDER_TESTS")) {
+        std::printf("  NOT THE WHOLE TEST: only sections named like \"%s\"\n", only);
+    }
 
     // NGX names instance and device extensions it will not initialise without,
     // and they have to be enabled when the instance and the device are created
@@ -1549,7 +1568,7 @@ int main()
             return hdclaude_test::Summarize("hdClaudeRenderTests");
         }
 
-        RenderSettings settings;
+        PathSettings settings;
         // Lights are probed through their geometry here, and read through a
         // mirror in several of these; the render default is off.
         settings.lightGeometry = true;
@@ -1557,7 +1576,7 @@ int main()
         settings.maxBounces = 3;
 
         // --- A lit quad ------------------------------------------------------
-        {
+        if (Selected("A lit quad")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -1601,7 +1620,7 @@ int main()
         // spectrum, and in acescg it goes through the ACEScg table whole. Seen
         // directly, its colour must come back closer to what was authored --
         // measured in XYZ, which is independent of either space.
-        {
+        if (Selected("Working colour space")) {
             const WorkingColorSpace* acescg = FindWorkingColorSpace("acescg");
             CHECK(acescg != nullptr);
 
@@ -1686,7 +1705,7 @@ int main()
         // above the camera. An ordinary reflection sends the light off to the
         // side, so the card is dark; a retroreflective one sends it back where
         // it came from, which is the camera, so the card is bright.
-        {
+        if (Selected("Retroreflection (MaterialX 1.39.5)")) {
             mx::DocumentPtr probe = mx::createDocument();
             probe->importLibrary(libraries);
             const mx::NodeDefPtr conductorDef = probe->getNodeDef("ND_conductor_bsdf");
@@ -1766,7 +1785,7 @@ int main()
         //
         // Then the same scene with one light in it, which takes the fallback
         // away: the background is the black environment again, not the grey.
-        {
+        if (Selected("No lights: facing ratio")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -1832,7 +1851,7 @@ int main()
         // placement naming a prototype that does not exist sits between the
         // others: it is an inactive entry in the instance array, and the red
         // placement after it is only red if indices still line up past it.
-        {
+        if (Selected("The instance array reads the same from either memory")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             Transform3x4 turned = Transform(1.0f, 1.0f, 1.0f, 1.4f, 0.0f, 0.0f);
@@ -1899,7 +1918,7 @@ int main()
         // one keeps 32-bit indices. The same quad with 70,000 unused vertices
         // appended crosses the line without changing a triangle, so the two
         // must render to the bit.
-        {
+        if (Selected("16-bit and 32-bit indices shade the same triangles")) {
             Scene narrow;
             narrow.prototypes.push_back(MakeQuad());
             narrow.instances.push_back({0, Transform3x4{}, 0, true});
@@ -1934,7 +1953,7 @@ int main()
         }
 
         // --- Material identity is per instance -------------------------------
-        {
+        if (Selected("Material identity is per instance")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back(
@@ -1972,7 +1991,7 @@ int main()
         //
         // One sample and one bounce, so the counts left on the device describe
         // the camera rays and nothing else.
-        {
+        if (Selected("The material sort covers each material's paths and no others")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back(
@@ -1981,7 +2000,7 @@ int main()
                 {0, Transform(0.8f, 0.8f, 1.0f, 1.0f, 0.0f, 0.0f), 1, true});
             tracer.SetScene(scene, materials);
 
-            RenderSettings single;
+            PathSettings single;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             single.lightGeometry = true;
@@ -2046,7 +2065,7 @@ int main()
         // per material, the one-heavy frame costs about half of what the
         // both-heavy frame adds; if every pipeline ran over every path it would
         // cost nearly all of it.
-        {
+        if (Selected("Per-material dispatch scales with the object, not the frame")) {
             const CompiledMaterial heavyWhite = MakeDiffuseMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(),
                 mx::Color3(0.8f, 0.8f, 0.8f), "white_heavy", kHeavyOctaves);
@@ -2069,7 +2088,7 @@ int main()
             scene.instances.push_back(
                 {0, Transform(1.0f, 2.0f, 1.0f, 1.0f, 0.0f, 0.0f), 1, true});
 
-            RenderSettings timed;
+            PathSettings timed;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             timed.lightGeometry = true;
@@ -2138,7 +2157,7 @@ int main()
         //
         // Every image node in MaterialX reads through `texcoord`, so this is
         // the assertion standing behind every textured material.
-        {
+        if (Selected("Texture coordinates reach the material")) {
             const CompiledMaterial uvMaterial = MakeTexcoordMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(), "texcoord");
             CHECK(!uvMaterial.spirv.empty());
@@ -2182,7 +2201,7 @@ int main()
         // tangent must therefore render *green*. The edge-derived tangent this
         // replaced rendered it red, and every chess piece and every OpenPBR
         // Playground surface read its normal map through that frame.
-        {
+        if (Selected("The tangent follows the UVs, not the triangle's first edge")) {
             const CompiledMaterial tangentMaterial = MakeTangentMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(), "tangent");
             CHECK(!tangentMaterial.spirv.empty());
@@ -2224,7 +2243,7 @@ int main()
         // channel the albedo shows directly: the lower-right half leans in x
         // and the upper-left half in y. Indexed by vertex, both halves would
         // read the same three entries and neither lean would appear.
-        {
+        if (Selected("Per-corner normals belong to a triangle, not to a vertex")) {
             const CompiledMaterial normalMaterial = MakeNormalMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(), "normal");
             CHECK(!normalMaterial.spirv.empty());
@@ -2271,13 +2290,13 @@ int main()
         // sampled by next-event estimation and weighted against BSDF sampling
         // -- or merely something a lucky ray runs into. The second answer also
         // converges, eventually, to a much noisier version of this number.
-        {
+        if (Selected("A furnace: a diffuse surface under a uniform sky")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
             tracer.SetScene(scene, {materials[0]});   // albedo 0.8, grey
 
-            RenderSettings furnace;
+            PathSettings furnace;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             furnace.lightGeometry = true;
@@ -2318,7 +2337,7 @@ int main()
         // twentieth of gold's strength looks, to the eye, a great deal like
         // glass not reflecting it at all, and the difference between 4 per cent
         // and 8 per cent is invisible without a number to check against.
-        {
+        if (Selected("A dielectric reflects exactly its Fresnel share")) {
             struct Case { float ior; const char* name; };
             const Case cases[] = {
                 {1.5f, "n=1.50"},
@@ -2341,7 +2360,7 @@ int main()
                 scene.instances.push_back({0, Transform3x4{}, 0, true});
                 tracer.SetScene(scene, {dielectric});
 
-                RenderSettings mirror;
+                PathSettings mirror;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 mirror.lightGeometry = true;
@@ -2386,7 +2405,7 @@ int main()
         // straight back at the camera, must read `R(0) * L` whether the surface
         // is a delta mirror -- which takes it entirely by hitting the light --
         // or a narrow gloss, which splits it between the two strategies.
-        {
+        if (Selected("A sharp gloss under a light must not lose what MIS splits")) {
             const float ior = 1.5f;
             const float emitted = 2.0f;
             const double reflectance =
@@ -2454,7 +2473,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {mirror});
 
-                RenderSettings glossy;
+                PathSettings glossy;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 glossy.lightGeometry = true;
@@ -2504,7 +2523,7 @@ int main()
         // around, so the first must read far brighter than the second. Both
         // directions are measured rather than one against a remembered number,
         // because it is their *ratio* that carries the sign.
-        {
+        if (Selected("Forward scattering goes forward")) {
             const float emitted = 6.0f;
             struct Case { float g; const char* name; };
             const Case cases[] = {{0.9f, "forward"}, {-0.9f, "backward"}};
@@ -2543,7 +2562,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {medium});
 
-                RenderSettings beam;
+                PathSettings beam;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 beam.lightGeometry = true;
@@ -2578,7 +2597,7 @@ int main()
         //
         // The slab is two quads a unit apart with a rect light halfway, all
         // inside the medium, and the camera looks through the front quad.
-        {
+        if (Selected("A light inside a medium, seen through a rough interface")) {
             const auto slabWithLight = [&](const CompiledMaterial& medium,
                                            float lightZ, float facing,
                                            float halfExtent, float radiance,
@@ -2605,7 +2624,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {medium});
 
-                RenderSettings settings;
+                PathSettings settings;
                 settings.lightGeometry = true;
                 settings.samplesPerPixel = samples;
                 settings.maxBounces = 8;
@@ -2722,7 +2741,7 @@ int main()
         // its cosine, or an estimate weighed against the wrong density, moves
         // this number; the reflection tests cannot, because they never look
         // through anything.
-        {
+        if (Selected("And what it transmits is estimated too")) {
             const float ior = 1.5f;
             const float emitted = 2.0f;
             const double reflectance =
@@ -2770,7 +2789,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {glass});
 
-                RenderSettings through;
+                PathSettings through;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 through.lightGeometry = true;
@@ -2809,7 +2828,7 @@ int main()
         // instead of over the flight would be independent of `d`; applied with
         // the wrong sign or base it would not match at three different
         // coefficients at once.
-        {
+        if (Selected("An interior medium absorbs over the distance travelled")) {
             const float ior = 1.5f;
             const float emitted = 2.0f;
             const float distance = 2.0f;   // quad at the origin, light at -2
@@ -2859,7 +2878,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {material});
 
-                RenderSettings tinted;
+                PathSettings tinted;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 tinted.lightGeometry = true;
@@ -2907,7 +2926,7 @@ int main()
         // one is lossless by construction. Anything but one here is energy the
         // closure invented or dropped, and it compounds: a path crosses this
         // slab twice, and a medium inside it many more times.
-        {
+        if (Selected("A lossless slab in a furnace renders the furnace")) {
             const auto furnace = [&](const CompiledMaterial& material,
                                      const char* label) {
                 if (material.spirv.empty()) {
@@ -2922,7 +2941,7 @@ int main()
                 scene.instances.push_back({1, back, 0, true});
                 tracer.SetScene(scene, {material});
 
-                RenderSettings box;
+                PathSettings box;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 box.lightGeometry = true;
@@ -2960,7 +2979,7 @@ int main()
                 scene.instances.push_back({0, Transform3x4{}, 0, true});
                 tracer.SetScene(scene, {material});
 
-                RenderSettings box;
+                PathSettings box;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 box.lightGeometry = true;
@@ -3279,7 +3298,7 @@ int main()
                             scene.instances.push_back({1, behind, 1, true});
                         }
                         tracer.SetScene(scene, {material, black});
-                        RenderSettings settings;
+                        PathSettings settings;
                         settings.samplesPerPixel = 256;
                         settings.maxBounces = 8;
                         for (int i = 0; i < 3; ++i) {
@@ -3502,7 +3521,7 @@ int main()
         // So this is the reproduction attempt, built from what the shader ball
         // has and the furnaces do not: glass, an emitter a ray can hit, and a
         // path long enough to find the awkward parts of both.
-        {
+        if (Selected("No pixel is ever non-finite, however long the path")) {
             const auto anyNonFinite = [](const std::vector<float>& image) {
                 std::size_t count = 0;
                 for (std::size_t i = 0; i < image.size(); i += 4) {
@@ -3542,7 +3561,7 @@ int main()
                 tracer.SetScene(scene, {glass});
 
                 for (const std::uint32_t bounces : {8u, 16u, 32u, 64u}) {
-                    RenderSettings deep;
+                    PathSettings deep;
                     // Lights are probed through their geometry here, and read through a
                     // mirror in several of these; the render default is off.
                     deep.lightGeometry = true;
@@ -3600,7 +3619,7 @@ int main()
         // So an OpenPBR glass refracts a spectrum and reflects a highlight that
         // is only partly tinted -- 1.04 blue over red where the interface itself
         // gives 1.15. It is recorded in docs/implementation-notes.md.
-        {
+        if (Selected("Dispersion refracts each wavelength by its own index")) {
             const float ior = 1.5f;
             // Authored as scale 1 at Abbe 20; the reader resolves the two to one
             // effective number and only that reaches the integrator.
@@ -3649,7 +3668,7 @@ int main()
                 scene.lights.push_back(rect);
                 tracer.SetScene(scene, {material});
 
-                RenderSettings settings;
+                PathSettings settings;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 settings.lightGeometry = true;
@@ -3790,7 +3809,7 @@ int main()
         // 0.96. Roughness is ignored on the transmitted side by decision, so a
         // rough sheet transmits exactly what a smooth one does. Each is
         // measured at normal incidence, where R is the closed form's.
-        {
+        if (Selected("A thin-walled sheet transmits without refracting")) {
             const float ior = 1.5f;
             const float emitted = 2.0f;
             const double R = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
@@ -3818,7 +3837,7 @@ int main()
                 }
                 tracer.SetScene(scene, {material});
 
-                RenderSettings settings;
+                PathSettings settings;
                 settings.lightGeometry = true;
                 settings.samplesPerPixel = 256;
                 settings.maxBounces = bounces;
@@ -3990,7 +4009,7 @@ int main()
                     scene.instances.push_back({0, Transform3x4{}, 0, true});
                     tracer.SetScene(scene, {material});
 
-                    RenderSettings settings;
+                    PathSettings settings;
                     settings.samplesPerPixel = 256;
                     settings.maxBounces = bounces;
                     for (int i = 0; i < 3; ++i) {
@@ -4059,7 +4078,7 @@ int main()
         // weight because it is a *total*: counting the light twice overshoots
         // it, weighting a strategy that has no partner undershoots it, and only
         // a partition that sums to one lands on it.
-        {
+        if (Selected("A rect light is an emitter a ray can hit, and MIS splits it")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -4089,7 +4108,7 @@ int main()
 
             tracer.SetScene(scene, {materials[0]});   // albedo 0.8, grey
 
-            RenderSettings lit;
+            PathSettings lit;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             lit.lightGeometry = true;
@@ -4134,7 +4153,7 @@ int main()
         // produced it -- so the light arrives unweighted and the pixel reads the
         // radiance the light was given. Before the lights were hittable this
         // pixel was the empty environment.
-        {
+        if (Selected("And the light itself is visible")) {
             Scene scene;   // no geometry at all; only the light is in view
 
             const float emitted = 0.5f;
@@ -4157,7 +4176,7 @@ int main()
 
             tracer.SetScene(scene, {materials[0]});
 
-            RenderSettings lit;
+            PathSettings lit;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             lit.lightGeometry = true;
@@ -4192,7 +4211,7 @@ int main()
         // near a pole cover little solid angle, so a distribution built over
         // (u, v) has to carry sin(theta) to describe a uniform sky. A missing
         // Jacobian therefore shows up in this test, not only in a peaky map.
-        {
+        if (Selected("A furnace under a *textured* dome")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -4202,7 +4221,7 @@ int main()
             scene.hasDomeLight = true;
             tracer.SetScene(scene, {materials[0]});   // albedo 0.8, grey
 
-            RenderSettings furnace;
+            PathSettings furnace;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             furnace.lightGeometry = true;
@@ -4260,7 +4279,7 @@ int main()
         // sky lit only above the horizon, must receive the same light from the
         // map stored either way; and more than from the same sky lit only
         // below, which is what says the test can tell up from down at all.
-        {
+        if (Selected("A dome stored top row first")) {
             const float tilt = -0.25f * 3.14159265f;
             Transform3x4 upward;
             upward.m[5] = std::cos(tilt);  upward.m[6] = -std::sin(tilt);
@@ -4318,7 +4337,7 @@ int main()
         // weight is symmetric in x, so the lit part is exactly half of it. A
         // reconstruction rotated a quarter turn would light z > 0 or z < 0
         // instead, and answer 0.8 or 0.0.
-        {
+        if (Selected("Half a sky, and which half")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -4328,7 +4347,7 @@ int main()
             scene.hasDomeLight = true;
             tracer.SetScene(scene, {materials[0]});
 
-            RenderSettings half;
+            PathSettings half;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             half.lightGeometry = true;
@@ -4405,7 +4424,7 @@ int main()
         // luminous integral would pass the first and fail the second badly: a
         // 2700 K blackbody peaks well outside the visible range, so peak
         // normalisation would render this scene dark as well as warm.
-        {
+        if (Selected("A colour temperature tints and does not brighten")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -4431,7 +4450,7 @@ int main()
             distant.radiance[2] = kDistantRadiance;
             distant.castsShadows = 0;
 
-            RenderSettings lit;
+            PathSettings lit;
             // Lights are probed through their geometry here, and read through a
             // mirror in several of these; the render default is off.
             lit.lightGeometry = true;
@@ -4502,7 +4521,7 @@ int main()
         // environment itself. A shadow-linked emitter is estimated by next-event
         // estimation alone (shade.comp.glsl), so these renders are also the
         // check that doing so neither drops nor doubles the light.
-        {
+        if (Selected("Light linking and shadow linking")) {
             const CompiledMaterial black = MakeDiffuseMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(),
                 mx::Color3(0.0f, 0.0f, 0.0f), "black");
@@ -4534,7 +4553,7 @@ int main()
                 distant.radiance[i] = kDistantRadiance;
             }
 
-            RenderSettings linkSettings;
+            PathSettings linkSettings;
             linkSettings.lightGeometry = true;
             linkSettings.samplesPerPixel = 256;
             linkSettings.maxBounces = 3;
@@ -4651,7 +4670,7 @@ int main()
         // the same, which went unseen for as long as every test rendered with
         // geometry on and every sun was half a degree wide. At 40 degrees it
         // was 19 per cent.
-        {
+        if (Selected("A wide distant light, with its geometry out of the frame")) {
             constexpr float kHalfAngle = 20.0f * 3.14159265f / 180.0f;
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
@@ -4671,7 +4690,7 @@ int main()
             const double expected =
                 0.8 * std::sin(kHalfAngle) * std::sin(kHalfAngle);
             for (const bool geometry : {false, true}) {
-                RenderSettings wide;
+                PathSettings wide;
                 wide.lightGeometry = geometry;
                 wide.samplesPerPixel = 256;
                 wide.maxBounces = 3;
@@ -4697,7 +4716,7 @@ int main()
         // was uploaded upside down: a noise or a gradient map looks equally
         // plausible flipped, and it took a backdrop with printed numbers on it
         // for anyone to notice.
-        {
+        if (Selected("A texture arrives the way round it was decoded")) {
             const CompiledMaterial imageMaterial = MakeImageMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(), "orientation");
             CHECK(!imageMaterial.spirv.empty());
@@ -4895,7 +4914,7 @@ int main()
         // not ship must read the image node's `default`, which is black here:
         // an absent tile has no image, and reading a neighbour's would be the
         // same class of mistake as reading tile 1001 for everything.
-        {
+        if (Selected("A UDIM set is one image per tile, chosen per sample")) {
             const CompiledMaterial udimMaterial = MakeUdimMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(), "udim");
             CHECK(!udimMaterial.spirv.empty());
@@ -5007,7 +5026,7 @@ int main()
         // can reach the quad, so the pixel is exactly 0.25 of the opaque quad
         // plus 0.75 of the empty frame -- a closed form that needs no estimate
         // of how the quad is lit.
-        {
+        if (Selected("Cut-out opacity: camera rays meet a surface with its opacity")) {
             RenderSettings lit = settings;
             lit.samplesPerPixel = 256;
             for (int i = 0; i < 3; ++i) {
@@ -5071,7 +5090,7 @@ int main()
         // camera sees it. Direct light only, so every light sample crosses the
         // occluder at most once: a half-present occluder lets exactly half the
         // light through, and an opaque one none.
-        {
+        if (Selected("Cut-out opacity: shadow rays are stopped with its opacity")) {
             RenderSettings direct = settings;
             direct.samplesPerPixel = 256;
             direct.maxBounces = 1;
@@ -5141,7 +5160,7 @@ int main()
         // the mask's edge the camera sees the sky, right of it the surface.
         // The library holds a second, unused cut-out material too, so each
         // material's graph has to stay in its own case.
-        {
+        if (Selected("Cut-out opacity from a texture, at a threshold")) {
             RenderSettings lit = settings;
             lit.samplesPerPixel = 64;
             for (int i = 0; i < 3; ++i) {
@@ -5214,7 +5233,7 @@ int main()
         // nothing. Upstream inverts the authored normal as given -- right for a
         // rasteriser, which only shades front faces -- and with the normal
         // facing the light that sent the camera's ray back to its own side.
-        {
+        if (Selected("Diffuse transmission goes to the far side of the viewer")) {
             RenderSettings direct = settings;
             direct.samplesPerPixel = 64;
             direct.maxBounces = 1;
@@ -5273,7 +5292,7 @@ int main()
         // for a reset still gets one whenever the renderer knows the
         // accumulation cannot continue. Each case below asks for
         // `resetAccumulation = false` and is right to be overruled.
-        {
+        if (Selected("A frame decides its own invalidation, and says what it is of")) {
             Scene scene;
             scene.prototypes.push_back(MakeQuad());
             scene.instances.push_back({0, Transform3x4{}, 0, true});
@@ -5795,7 +5814,7 @@ int main()
         // This exists because the implicit curve path drew a crescent at every
         // joint (roadmap open question 5), and the argument about whether that
         // was geometry or shading needed an instrument rather than a picture.
-        {
+        if (Selected("A chain of segments is the capsule it describes")) {
             constexpr std::uint32_t kSize = 192;
             constexpr float kRadius = 0.25f;
 
@@ -5878,7 +5897,7 @@ int main()
         // are placed at a scale of 0.93, and their fronds' leaflets grew until
         // each crown rendered as one solid, flat shell
         // (docs/implementation-notes.md, 2026-11-12).
-        {
+        if (Selected("A scaled curve is the curve it describes")) {
             constexpr std::uint32_t kSize = 192;
             constexpr float kRadius = 0.25f;
 
@@ -5945,7 +5964,7 @@ int main()
         // holds NVIDIA's sky defaults. One bounce, deliberately: that is the
         // render in which the scattering pass never runs, so a guide read from
         // it would be missing.
-        {
+        if (Selected("The primary surface's reconstruction guides")) {
             constexpr std::uint32_t kSize = 64;
             const float angle = 0.6f;
             const float c = std::cos(angle);
@@ -6036,7 +6055,7 @@ int main()
         // so it cannot be the primary surface of that pixel. A pixel that
         // misses everything holds FP16_MAX, and a surface whose reflection
         // meets nothing does too.
-        {
+        if (Selected("The specular hit distance guide")) {
             constexpr std::uint32_t kSize = 64;
             constexpr float kWall = 1.5f;
             const float quarter = 0.25f * 3.14159265f;
@@ -6112,7 +6131,7 @@ int main()
         // so a renderer whose curves cast no shadow at all fails here. Both
         // are outside the camera's view, which at z >= 1.2 is under a unit
         // wide, so only the quad's lighting is measured.
-        {
+        if (Selected("A shadow ray is not stopped by a curve beyond its light")) {
             constexpr std::uint32_t kSize = 64;
             constexpr float kTooth = 0.015f;
 
@@ -6149,7 +6168,7 @@ int main()
                 lit.environmentColor[2] = 0.0f;
                 tracer.SetScene(lit, {materials[1]});
 
-                RenderSettings settings;
+                PathSettings settings;
                 settings.samplesPerPixel = 64;
                 settings.maxBounces = 1;
                 settings.environmentColor[0] = 0.0f;
@@ -6214,7 +6233,7 @@ int main()
         // side-on covers exactly 2r of a view 2 * distance * tanHalfFov wide.
         // An intersector with the radius squared, halved or ignored lands
         // nowhere near it.
-        {
+        if (Selected("A curve is intersected, not tessellated")) {
             constexpr std::uint32_t kSize = 128;
             constexpr float kRadius = 0.25f;
             constexpr float kDistance = 4.0f;
@@ -6289,7 +6308,7 @@ int main()
         // only strategy left and must take the contribution whole; weighting it
         // against a ray that can no longer arrive would make every hidden light
         // too dark by exactly the share it gave away.
-        {
+        if (Selected("Light geometry, and what turning it off may not cost")) {
             constexpr std::uint32_t kSize = 96;
 
             // A rect light square to the camera, four units ahead of it.
@@ -6330,7 +6349,7 @@ int main()
                 empty.environmentColor[2] = 0.0f;
                 tracer.SetScene(empty, {});
 
-                RenderSettings shown;
+                PathSettings shown;
                 shown.samplesPerPixel = 8;
                 shown.maxBounces = 1;
                 shown.environmentColor[0] = 0.0f;
@@ -6386,7 +6405,7 @@ int main()
                 lit.environmentColor[2] = 0.0f;
                 tracer.SetScene(lit, {materials[1]});
 
-                RenderSettings shown;
+                PathSettings shown;
                 shown.samplesPerPixel = 256;
                 shown.maxBounces = 2;
                 shown.environmentColor[0] = 0.0f;
@@ -6441,7 +6460,7 @@ int main()
         // without making the renderer worse.
         //
         // Skipped, loudly, on a build or a machine without DLSS.
-        {
+        if (Selected("DLAA against the converged reference")) {
             Scene scene;
             scene.prototypes.push_back(MakeSphere());
             scene.prototypes.push_back(MakeQuad());
@@ -6788,7 +6807,7 @@ int main()
         // And it repeats, because one identical pair proves nothing about
         // something that is usually identical. The height map compared clean
         // twice in a row while being demonstrably not reproducible.
-        {
+        if (Selected("The renderer reproduces its own output")) {
             Scene scene;
             scene.prototypes.push_back(MakeSphere());
             scene.prototypes.push_back(MakeQuad());
@@ -6829,7 +6848,7 @@ int main()
             constexpr int kRepeats = 6;
 
             const auto renderProgressively = [&]() {
-                RenderSettings chunk;
+                PathSettings chunk;
                 // Lights are probed through their geometry here, and read through a
                 // mirror in several of these; the render default is off.
                 chunk.lightGeometry = true;
@@ -6939,7 +6958,7 @@ int main()
         // only the shading is off, by an amount that looks like a lighting
         // choice until it is compared against the same surface built the other
         // way.
-        {
+        if (Selected("An instance transform is the same as baking it")) {
             const float angle = 0.6f;   // radians about Y
             const float c = std::cos(angle);
             const float s = std::sin(angle);
@@ -7013,8 +7032,8 @@ int main()
         // Each probe is placed so that the identity lands on the other side of
         // its threshold from the true answer, and the albedo says which side:
         // red right, green wrong. Read in a furnace, so the pixel is the albedo.
-        {
-            RenderSettings furnace;
+        if (Selected("MaterialX space transforms use the placement and the camera")) {
+            PathSettings furnace;
             furnace.lightGeometry = true;
             furnace.samplesPerPixel = 16;
             furnace.maxBounces = 2;
@@ -7131,8 +7150,8 @@ int main()
         // under reflection: a camera that knows it is in the water sees a ray
         // that can never leave, and reads black; one that does not sees the
         // walls as air-side glass and the furnace through them.
-        {
-            RenderSettings furnace;
+        if (Selected("A camera inside a closed transmissive body is in its medium")) {
+            PathSettings furnace;
             furnace.lightGeometry = true;
             furnace.samplesPerPixel = 16;
             furnace.maxBounces = 8;
@@ -7353,7 +7372,7 @@ int main()
         // where the water is clear, the plane being glass with air behind it,
         // and exp(-sigma d) through the d from the *plane* to the far wall
         // where it absorbs. Taken from the eye it would be a unit more.
-        {
+        if (Selected("A water surface across the near plane")) {
             const float sigma = 0.3f;
             const float farWall = 3.0f;   // from the near plane
             const CompiledMaterial clearWater = MakeScatteringMedium(
@@ -7370,7 +7389,7 @@ int main()
             CHECK(!clearWater.spirv.empty() && !absorbingWater.spirv.empty() &&
                   !wall.spirv.empty());
 
-            RenderSettings split;
+            PathSettings split;
             split.samplesPerPixel = 64;
             split.maxBounces = 8;
             split.cameraNearClip = true;
@@ -7465,7 +7484,7 @@ int main()
         // the lower half of it is black at a contact angle of 0, and all of it
         // at 60. Above it nothing changes, and in clear water in a furnace no
         // light is lost but what goes back through the glass.
-        {
+        if (Selected("The meniscus on the near plane")) {
             const float rise = 0.02f;
             const CompiledMaterial blackWater = MakeScatteringMedium(
                 libraries, compiler, tracer.ShadeKernelSource(),
@@ -7477,7 +7496,7 @@ int main()
                 0.0f, "meniscus clear water", 1.33f);
             CHECK(!blackWater.spirv.empty() && !clearWater.spirv.empty());
 
-            RenderSettings settings;
+            PathSettings settings;
             settings.samplesPerPixel = 64;
             settings.maxBounces = 8;
             for (int i = 0; i < 3; ++i) {
@@ -7605,7 +7624,7 @@ int main()
         // index of 1.33, seen from straight above. No camera path finds that sun
         // through the surface, so all of this light is photons
         // (docs/caustics.md).
-        {
+        if (Selected("Caustics")) {
             const CompiledMaterial grey = MakeDiffuseMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(),
                 mx::Color3(0.5f, 0.5f, 0.5f), "caustic floor");
@@ -7816,6 +7835,138 @@ int main()
                 settings.causticRadius = 0.7f;
             }
 
+            // Lamps. One small enough and far enough above the pool is a point,
+            // and the floor under it has a closed form: a ring of directions
+            // around the vertical lands in a ring on the floor, and what it
+            // carries over that ring's area is what falls there. The floor reads
+            // rho / pi of it, over n^2 and less the view's own crossing. It lies
+            // half way down, one unit under the surface, and the lamp 7 above
+            // that.
+            const auto lampPool = [&](const CompiledMaterial& medium, LightType type,
+                                      float size, float height, float cone) {
+                Scene scene;
+                scene.prototypes.push_back(MakeQuad());
+                scene.prototypes.push_back(MakeBoxFaces(0x3Fu, "pool"));
+                scene.instances.push_back(
+                    {0, Transform(5.0f, 5.0f, 1.0f, 0.0f, 0.0f, 0.0f), 0, true});
+                scene.instances.push_back(
+                    {1, Transform(6.0f, 6.0f, 1.0f, 0.0f, 0.0f, 0.0f), 1, true});
+                Light lamp;
+                lamp.type = static_cast<std::uint32_t>(type);
+                // Beside the camera's axis, so that its mirror image in the
+                // surface is out of the windows.
+                lamp.position[0] = 0.0f;
+                lamp.position[1] = 0.0f;
+                lamp.position[2] = 1.0f + height;
+                lamp.direction[0] = 0.0f;
+                lamp.direction[1] = 0.0f;
+                lamp.direction[2] = -1.0f;
+                const float pi = static_cast<float>(kPi);
+                // A unit of intensity straight down, whatever the shape: the
+                // radiance over the area seen from below.
+                float seen = pi * size * size;
+                lamp.radius = size;
+                lamp.area = seen;
+                if (type == LightType::Sphere) {
+                    lamp.area = 4.0f * seen;
+                } else if (type == LightType::Rect) {
+                    lamp.radius = 0.0f;
+                    lamp.uAxis[0] = size;
+                    lamp.vAxis[1] = size;
+                    seen = lamp.area = 4.0f * size * size;
+                } else if (type == LightType::Cylinder) {
+                    lamp.uAxis[0] = size;
+                    lamp.area = 2.0f * pi * size * 2.0f * size;
+                    seen = 2.0f * size * 2.0f * size;
+                }
+                for (float& channel : lamp.radiance) {
+                    channel = 49.0f / seen;
+                }
+                lamp.coneCosAngle = cone;
+                lamp.visibleGeometry = 1;
+                scene.lights.push_back(lamp);
+                tracer.SetScene(scene, {grey, medium});
+            };
+            settings.caustics = true;
+            settings.maxBounces = 2;
+            settings.causticRadius = 1.5f;
+            settings.samplesPerPixel = 64;
+            struct Shape {
+                LightType type;
+                const char* name;
+            };
+            for (const Shape shape : {Shape{LightType::Sphere, "sphere"},
+                                      Shape{LightType::Disk, "disk"},
+                                      Shape{LightType::Rect, "rectangle"},
+                                      Shape{LightType::Cylinder, "cylinder"}}) {
+                for (const float cone : {-1.0f, 0.93f}) {
+                    if (shape.type == LightType::Cylinder && cone > 0.0f) {
+                        continue;
+                    }
+                    // Seen from the lamp's own axis, the floor's distance from
+                    // it follows from the camera's line of sight.
+                    const auto landing = [&](double sine, double height) {
+                        const double inWater = sine / 1.33;
+                        return height * sine / std::sqrt(1.0 - sine * sine) +
+                               inWater / std::sqrt(1.0 - inWater * inWater);
+                    };
+                    const auto expected = [&](double view) {
+                        const double at = landing(view, 5.0);
+                        double low = 0.0;
+                        double high = 0.9;
+                        for (int i = 0; i < 60; ++i) {
+                            const double middle = 0.5 * (low + high);
+                            (landing(middle, 7.0) < at ? low : high) = middle;
+                        }
+                        const double sine = 0.5 * (low + high);
+                        const double cosine = std::sqrt(1.0 - sine * sine);
+                        // d(solid angle) over d(area), both over 2 pi.
+                        const double step = 1.0e-5;
+                        const double spread =
+                            (landing(sine + step, 7.0) - landing(sine - step, 7.0)) /
+                            (2.0 * step);
+                        // A flat lamp's intensity falls as the cosine off its axis.
+                        const bool flat = shape.type == LightType::Rect ||
+                                          shape.type == LightType::Disk;
+                        const double falling =
+                            49.0 * (flat ? cosine : 1.0) * (sine / cosine) /
+                            (at * spread) * through(sine);
+                        return 0.5 / kPi * falling * through(view) / (1.33 * 1.33);
+                    };
+                    lampPool(clear, shape.type, 0.02f, 7.0f, cone);
+                    const double ratio = mean(render("caustic-lamp"), expected);
+                    std::printf("  a small %s lamp over the pool%s: %.4f of expected "
+                                "(%u photons)\n",
+                                shape.name, cone > 0.0f ? ", in a cone" : "", ratio,
+                                tracer.CausticPhotonsStored());
+                    CHECK(tracer.CausticPhotonsStored() > 0u);
+                    // A cylinder lies along x, so it is dimmer that way.
+                    CHECK_NEAR(ratio, 1.0,
+                               shape.type == LightType::Cylinder ? 0.06 : 0.025);
+                }
+            }
+
+            // A large lamp near the water, which chance finds as well.
+            settings.maxBounces = 8;
+            settings.causticRadius = 0.7f;
+            for (const bool scatters : {false, true}) {
+                lampPool(scatters ? murky : clear, LightType::Disk, 0.8f, 1.5f, 0.5f);
+                settings.lightGeometry = true;
+                settings.causticLamps = false;
+                settings.samplesPerPixel = 512;
+                const double found = mean(render("caustic-lamp-paths"), one);
+                CHECK(tracer.CausticPhotonsStored() == 0u);
+                settings.causticLamps = true;
+                settings.samplesPerPixel = 48;
+                const double sent = mean(render("caustic-lamp-photons"), one);
+                settings.lightGeometry = false;
+                const double hidden = mean(render("caustic-lamp-hidden"), one);
+                std::printf("  a wide lamp over %s water: %.4f by chance, %.4f by "
+                            "photons, %.4f with its shape hidden\n",
+                            scatters ? "murky" : "clear", found, sent, hidden);
+                CHECK_NEAR(sent, found, (scatters ? 0.05 : 0.03) * found);
+            }
+
             // With nothing smooth in the scene there is nothing for photons to
             // do, and they change nothing: not one bit.
             {
@@ -7840,7 +7991,7 @@ int main()
         }
 
         // --- A cast shadow ---------------------------------------------------
-        {
+        if (Selected("A cast shadow")) {
             // A large backdrop with a smaller quad in front of it, both facing
             // the camera, and the sun off to one side. Everything stays in the
             // camera's own plane because a translation-only matrix looks
@@ -7913,7 +8064,7 @@ int main()
         // one is half a unit in front of the white one and hides it. Which
         // colour comes back is the assertion, and the two cases differ by
         // nothing but the displacement.
-        {
+        if (Selected("A displaced prototype is what gets traced")) {
             CompiledMaterial displacing = MakeDisplacingMaterial(
                 libraries, compiler, tracer.ShadeKernelSource(),
                 tracer.DisplaceKernelSource(), mx::Color3(0.8f, 0.1f, 0.1f),
@@ -7997,7 +8148,7 @@ int main()
         // displaced by an amount known in closed form, so the assertion is the
         // arithmetic itself rather than a picture of it: every vertex must
         // land exactly where the authored number puts it.
-        {
+        if (Selected("Displacement")) {
             CHECK(!tracer.DisplaceKernelSource().empty());
 
             // The quad spans [-1, 1] in x and y with normals along +z, and a
@@ -8240,13 +8391,13 @@ int main()
         // Its timestamps are twelve to a bounce, in a pool made by the first
         // call to be profiled. A later one with more bounces wrote past the end
         // of it, which the count of validation errors below sees.
-        {
+        if (Selected("The kernel profile holds a deeper render than its first")) {
 #ifdef _WIN32
             _putenv_s("HDCLAUDE_PROFILE_KERNELS", "1");
 #else
             setenv("HDCLAUDE_PROFILE_KERNELS", "1", 1);
 #endif
-            RenderSettings profiled;
+            PathSettings profiled;
             for (const std::uint32_t bounces : {2u, 12u, 3u}) {
                 profiled.maxBounces = bounces;
                 tracer.Render(kWidth, kHeight, LookDownZ(4.0f), profiled);

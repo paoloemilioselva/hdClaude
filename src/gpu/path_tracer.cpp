@@ -2839,27 +2839,49 @@ void PathTracer::SetScene(const Scene& publishedScene,
     }
 
     // --- Lights that send caustic photons ------------------------------------
-    // The distant ones that cast shadows. One that does not already passes
-    // through every surface, and one with a shadow link is blocked by some of
-    // them and not others, which only its shadow rays can ask.
+    // The ones that cast shadows. One that does not already passes through every
+    // surface, and one with a shadow link is blocked by some of them and not
+    // others, which only its shadow rays can ask. Distant ones first, as the
+    // scene lists them, then the lamps, the most powerful first.
     _causticLights.clear();
+    _causticDistantLights = 0;
+    _causticLightCount = 0;
     _causticGuided = false;
     _causticIdleCalls = 0;
     _causticFoundNone = false;
-    for (std::size_t i = 0;
-         i < scene.lights.size() && _causticLights.size() < kCausticLights; ++i) {
+    std::vector<std::pair<float, std::uint32_t>> lamps;
+    for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const Light& light = scene.lights[i];
-        if (light.type == static_cast<std::uint32_t>(LightType::Distant) &&
-            light.castsShadows != 0 && light.shadowLink < 0 &&
-            std::max({light.radiance[0], light.radiance[1], light.radiance[2]}) >
-                0.0f) {
-            _causticLights.push_back(static_cast<std::uint32_t>(i));
+        const float brightest =
+            std::max({light.radiance[0], light.radiance[1], light.radiance[2]});
+        if (light.castsShadows == 0 || light.shadowLink >= 0 || !(brightest > 0.0f)) {
+            continue;
+        }
+        if (light.type == static_cast<std::uint32_t>(LightType::Distant)) {
+            if (_causticLights.size() < kCausticLights) {
+                _causticLights.push_back(static_cast<std::uint32_t>(i));
+            }
+        } else if (light.area > 0.0f) {
+            // Its power but for the cone's share: a cone's angle says how much of
+            // the light is let out.
+            lamps.emplace_back(brightest * light.area *
+                                   std::min(1.0f, 1.0f - light.coneCosAngle),
+                               static_cast<std::uint32_t>(i));
+        }
+    }
+    _causticDistantLights = static_cast<std::uint32_t>(_causticLights.size());
+    std::stable_sort(lamps.begin(), lamps.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& lamp : lamps) {
+        if (_causticLights.size() < kCausticLights) {
+            _causticLights.push_back(lamp.second);
         }
     }
     if (!_causticLights.empty()) {
         SceneSphere(scene, _causticScene);
         if (!(_causticScene[3] > 0.0f)) {
             _causticLights.clear();
+            _causticDistantLights = 0;
         }
     }
 
@@ -4297,11 +4319,20 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         _denoiseGuidesPixels = paths;
         ++_resourceGeneration;
     }
-    // Caustic photons, where a distant light can send any and the last call
-    // that tried stored some.
+    // Caustic photons, where a light can send any and the last call that tried
+    // stored some. The guide's requests name lights by their place in the list,
+    // so they are dropped when its length changes.
     std::uint32_t causticPhotons = 0;
+    const std::uint32_t causticLightCount =
+        settings.causticLamps ? static_cast<std::uint32_t>(_causticLights.size())
+                              : _causticDistantLights;
+    if (causticLightCount != _causticLightCount) {
+        _causticLightCount = causticLightCount;
+        _causticGuided = false;
+        _causticIdleCalls = 0;
+    }
     if (settings.caustics && settings.causticPhotons > 0 &&
-        settings.causticRadius > 0.0f && !_causticLights.empty()) {
+        settings.causticRadius > 0.0f && causticLightCount > 0) {
         if (_causticIdleCalls > 0) {
             --_causticIdleCalls;
         } else {
@@ -4500,8 +4531,9 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     }
     if (causticPhotons > 0) {
         block.causticPhotons = causticPhotons;
-        block.causticLightCount = static_cast<std::uint32_t>(_causticLights.size());
-        std::copy(_causticLights.begin(), _causticLights.end(), block.causticLights);
+        block.causticLightCount = causticLightCount;
+        std::copy(_causticLights.begin(), _causticLights.begin() + causticLightCount,
+                  block.causticLights);
         std::memcpy(block.causticScene, _causticScene, sizeof(block.causticScene));
         // A pixel's size: per unit of distance for a perspective camera, and
         // the same everywhere for an orthographic one.

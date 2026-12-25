@@ -362,6 +362,16 @@
         parmtag { "usdvaluetype" "bool" }
     }
     parm {
+        name    "causticLamps"
+        label   "Caustics from lamps"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+    parm {
         name    "causticPhotons"
         label   "Caustic photons per sample"
         type    int

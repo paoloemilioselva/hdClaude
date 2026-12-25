@@ -332,15 +332,20 @@ struct RenderSettings {
     float meniscusContactAngle = 0.0f;
     static constexpr float kMaxMeniscusContactAngle = 80.0f;
 
-    /// Whether distant lights shine through and off mirror-smooth surfaces onto
+    /// Whether lights shine through and off mirror-smooth surfaces onto
     /// everything else: the bright net on the floor of a pool, the light a
     /// water surface throws on a ceiling, the shafts under it.
     ///
     /// Those are paths no camera path finds (docs/caustics.md), so without this
-    /// a distant light puts nothing at all behind water or glass. Photons are
-    /// traced from the light for each sample and gathered where camera paths
-    /// land. Costs nothing in a scene with no distant light.
+    /// a light puts nothing at all behind water or glass. Photons are traced
+    /// from up to four lights for each sample and gathered where camera paths
+    /// land. Costs nothing in a scene with no light that can send any.
     bool caustics = true;
+
+    /// Whether lamps -- sphere, disk, rectangle and cylinder lights -- do so as
+    /// well as distant lights. Off, a lamp's are left to chance, which needs its
+    /// geometry in the scene (`lightGeometry`) and a large lamp.
+    bool causticLamps = true;
 
     /// Photons traced for each sample.
     std::uint32_t causticPhotons = 262144;
@@ -1192,8 +1197,12 @@ class PathTracer {
     VulkanBuffer _causticHeads;
     VulkanBuffer _causticGuide;
     std::uint32_t _causticCapacity = 0;
-    /// The distant lights that send photons, at most four.
+    /// The lights that can send photons, at most four: the distant ones, how
+    /// many those are, then the lamps. And how many the last call used, which
+    /// is without the lamps when RenderSettings::causticLamps is off.
     std::vector<std::uint32_t> _causticLights;
+    std::uint32_t _causticDistantLights = 0;
+    std::uint32_t _causticLightCount = 0;
     /// A sphere around everything in the scene.
     float _causticScene[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     /// Whether the guide holds requests from this scene.

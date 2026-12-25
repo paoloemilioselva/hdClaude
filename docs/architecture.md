@@ -18,7 +18,7 @@ Related documents:
 - [Cull volumes](cull-volumes.md) -- culling geometry per ray kind inside a region, by clipping rays rather than the BVH.
 - [Fog volumes](fog-volumes.md) -- a volume-only MaterialX material on a mesh, walked through during traversal.
 - [A camera inside a medium](camera-medium.md) -- how a camera under water starts in the water, and what a closed water mesh (a tiled ocean included) has to look like.
-- [Caustics](caustics.md) -- sunlight through and off water, glass and mirrors, traced from the light, and what it does not cover.
+- [Caustics](caustics.md) -- light through and off water, glass and mirrors, traced from the sun or the lamp it comes from, and what it does not cover.
 - [Lessons from hdCodex](lessons-from-hdcodex.md) — defects inherited as rules.
 - [Debugging a render](debugging-a-render.md) — how a reported image is turned into a measurement.
 - [Implementation notes](implementation-notes.md) — findings that corrected this design.

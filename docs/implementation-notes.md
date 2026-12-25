@@ -9838,3 +9838,23 @@ change to this kernel, or another driver, can bring it back. What to know then:
   not in the repository, and a render that hangs costs a minute and the device,
   with everything else that is using it. Render the Playground after a change to
   `shade.comp.glsl`, which nothing did after the caustics.
+
+## 2026-12-25 -- Photons from lamps, and a test that looked stuck
+
+`causticLamps` made every test in `render_tests.cpp` with a lamp and a smooth
+surface send photons, most of them in pictures 128 pixels across. The file ran for
+fourteen minutes without finishing, always after the same line, with the device
+busy and the processor idle, which is also what a kernel the driver has got wrong
+looks like. It was neither: sixteen passes of photons for each of 512 samples.
+
+What would have said so sooner:
+
+- The section alone, with the setting on and off: 6 s against more than five
+  minutes. `HDCLAUDE_RENDER_TESTS=<text>` now runs only the sections of
+  `hdClaudeRenderTests` whose title has the text in it, and says that it did.
+- Making sure that the binary is the one just built. A build given the wrong
+  arguments had failed, its message was filtered out, and the old binary "showed"
+  that turning the setting off made no difference.
+
+The tests that are not about caustics now leave lamps' photons out
+(`PathSettings`), since what they measure is what the camera's paths find.

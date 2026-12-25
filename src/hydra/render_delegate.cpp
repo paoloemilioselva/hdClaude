@@ -60,6 +60,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (meniscusHeight)
                          (meniscusContactAngle)
                          (caustics)
+                         (causticLamps)
                          (causticPhotons)
                          (causticRadius)
                          (cullVolumes)
@@ -134,6 +135,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->meniscusHeight, "HDCLAUDE_MENISCUS_HEIGHT"},
         {_tokens->meniscusContactAngle, "HDCLAUDE_MENISCUS_CONTACT_ANGLE"},
         {_tokens->caustics, "HDCLAUDE_CAUSTICS"},
+        {_tokens->causticLamps, "HDCLAUDE_CAUSTIC_LAMPS"},
         {_tokens->causticPhotons, "HDCLAUDE_CAUSTIC_PHOTONS"},
         {_tokens->causticRadius, "HDCLAUDE_CAUSTIC_RADIUS"},
         {_tokens->cullVolumes, "HDCLAUDE_CULL_VOLUMES"},
@@ -1263,14 +1265,16 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
          VtValue(float(TfGetenvDouble("HDCLAUDE_MENISCUS_HEIGHT", 0.0)))},
         {"Meniscus contact angle (degrees)", _tokens->meniscusContactAngle,
          VtValue(float(TfGetenvDouble("HDCLAUDE_MENISCUS_CONTACT_ANGLE", 0.0)))},
-        // Distant lights through and off mirror-smooth surfaces: the net of
-        // light under water, and what a water surface throws on a ceiling
+        // Lights through and off mirror-smooth surfaces: the net of light under
+        // water, and what a water surface throws on a ceiling
         // (docs/caustics.md). Off, a sun puts nothing behind water or glass.
-        // Photons a sample, and the pixels each one is spread over: more
+        // The second leaves it to distant lights alone. Photons a sample, and the pixels each one is spread over: more
         // photons settle sooner and cost more, a smaller radius is sharper and
         // noisier.
         {"Caustics", _tokens->caustics,
          VtValue(TfGetenvBool("HDCLAUDE_CAUSTICS", true))},
+        {"Caustics from lamps", _tokens->causticLamps,
+         VtValue(TfGetenvBool("HDCLAUDE_CAUSTIC_LAMPS", true))},
         {"Caustic photons per sample", _tokens->causticPhotons,
          VtValue(TfGetenvInt("HDCLAUDE_CAUSTIC_PHOTONS", 262144))},
         {"Caustic radius (pixels)", _tokens->causticRadius,

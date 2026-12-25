@@ -142,7 +142,10 @@ void main()
         vec3 normal;
         float distance = hdclaude_intersect_light(
             light, pathOrigin.values[path], direction, normal);
+        // Not a caustic of a lamp that sends photons, which have delivered it.
         if (distance > 0.0 &&
+            !((pathFlags.values[path] & HDCLAUDE_PATH_CAUSTIC) != 0u &&
+              hdclaude_sends_photons(index)) &&
             delivers(light.lightLink, light.shadowLink, lastInstance, scatterPdf))
         {
             // The light is a surface the path met, in the medium it is in.

@@ -1,9 +1,9 @@
 # Caustics
 
-Sunlight that water, glass or a mirror focuses onto something else: the net of
+Light that water, glass or a mirror focuses onto something else: the net of
 light on the floor of a pool, the bright pattern a sea throws on a ceiling.
-`gallery/caustics_pool.usda` is the example, and
-`gallery/pixar_kitchen_flooded.usda` a larger one.
+`gallery/caustics_pool.usda` is the example, `gallery/pixar_kitchen_flooded.usda`
+a larger one, and `gallery/terrarium.usda` one lit by a lamp instead of a sun.
 
 ## 1. The problem
 
@@ -18,13 +18,14 @@ for a sun seen through water:
   to be hit at all.
 
 So a sun lit nothing behind a smooth surface, and with `lightGeometry` on it left
-a few white dots.
+a few white dots. A lamp is the same problem, only less extreme: the smaller it is
+and the further away, the closer it comes to the sun's.
 
 ## 2. What the renderer does
 
 It traces that light from the light. Each sample goes in this order:
 
-1. **Send photons.** `causticPhotons` rays leave the distant lights and go through
+1. **Send photons.** `causticPhotons` rays leave the lights and go through
    the same `extend` and `shade` kernels as the camera's paths, so they meet the
    same geometry, cut-outs, media and MaterialX closures.
 2. **Store them.** Once a photon has crossed or bounced off at least one smooth
@@ -46,6 +47,7 @@ before, and a scene with nothing smooth in it renders the same to the last bit.
 | setting | variable | meaning |
 |---|---|---|
 | `caustics` | `HDCLAUDE_CAUSTICS` | on by default |
+| `causticLamps` | `HDCLAUDE_CAUSTIC_LAMPS` | on by default. Off, only distant lights send photons, and a lamp's caustics are left to chance |
 | `causticPhotons` | `HDCLAUDE_CAUSTIC_PHOTONS` | photons a sample, 262,144 by default. More settle sooner and cost more |
 | `causticRadius` | `HDCLAUDE_CAUSTIC_RADIUS` | how far around a point they are collected, in **pixels**, 3 by default. Smaller is sharper and noisier |
 
@@ -69,6 +71,12 @@ sent: 17 MB by default.
   262,144 requests decide where the next sample's photons go: 60% to the cells
   asked for and those next to them, 25% within six cells, and 15% anywhere. The
   first sample is preceded by one that only asks.
+- **From a lamp.** A sphere, disk, rectangle or cylinder light's photons are aimed
+  at a sphere around it, which all of its light crosses once on the way out. Its
+  grid is over that sphere, or over the part the light's shape and cone let it
+  reach, by Lambert's equal-area map. A photon goes from a point on the lamp to a
+  point in the cell asked for. What the cone and the focus leave of the light is in
+  what it carries.
 - **Finding them.** Photons are filed in a hash grid whose cell follows the
   collecting radius, which grows with the distance from the camera. In a medium
   the radius is four times as large, because the light there is smoother and far
@@ -76,11 +84,12 @@ sent: 17 MB by default.
 
 ## 4. Limits
 
-- **Distant lights only.** Not a dome: a sun painted into a sky picture is still
-  only found by chance. Use an overcast or sunless picture and a `DistantLight`.
-  Not lamps either.
-- **At most four of them**, the first four that cast shadows and have no shadow
-  link.
+- **Not a dome.** A sun painted into a sky picture is still only found by chance.
+  Use an overcast or sunless picture and a `DistantLight`. Nor a mesh that emits.
+- **At most four lights**, of those that cast shadows and have no shadow link: the
+  distant ones first, then the most powerful lamps.
+- **A lamp shines in air.** Its photons start outside every medium, so one put
+  inside a solid piece of glass or under water sends them as if it were not.
 - **Smooth surfaces only**, meaning a roughness of 0. Slightly rough water or glass
   is left to the camera's paths, which find a small sun through it slowly.
 - **Not in fog volumes.** Fog neither stores nor collects photons, so a photon that
@@ -92,6 +101,18 @@ sent: 17 MB by default.
 - **Dispersion is softened** by the 29 nm above: a prism's spectrum is a little less
   pure.
 - **A photon ends after eight surfaces.**
+- **A lamp's cost what a sun's do.** Over a lamp and a lot of clear glass the photons
+  are most of the work: at 1024 samples the honey shader ball traces for 80 s instead
+  of 28, and the OpenPBR Playground for 81 instead of 40. The gold and the glass balls
+  take a sixth longer, and a scene with nothing smooth in it the same. Set
+  `causticLamps` off to have the old time and the old noise.
+- **Two runs do not agree to the bit,** since photons are filed in whatever order the
+  device finishes them. The grain of the pool differs by an rms of 0.0115 from run to
+  run, over the gallery's limit of 0.01, so its gate can fail with nothing wrong.
+- **A small picture pays more for them.** Photons are traced as many at a time as the
+  picture has pixels, so the 262,144 of a sample are sixteen passes at 128 by 128
+  and one from about 512 by 512 up. A lit slab of a scattering medium at 128 pixels
+  took 6 s without them and more than five minutes with. Send fewer there.
 - **The grid that aims photons spans the whole scene**, 256 cells across. Next to a
   ground plane many kilometres wide, a pool is less than one cell, most photons miss
   it, and its caustics take longer to settle.
@@ -115,6 +136,11 @@ sent: 17 MB by default.
   with the light's disc in the scene. Within 1% in clear water, and 4% in murky
   water, where the collecting radius accounts for it.
 - **The same with the disc hidden:** no different, since photons do not need it.
+- **Small lamps**, a sphere, a disk, a rectangle and a cylinder, with and without a
+  cone: the pool's floor against the closed form for a point, within 2.5%, and 6%
+  for the cylinder, whose ends the closed form leaves out.
+- **A large lamp near the water**, which chance finds: photons against ordinary
+  paths, as for the wide sun. Within 3% in clear water and 5% in murky.
 - **Nothing smooth in the scene:** the same image, bit for bit, with caustics on and
   off.
 - **The pool after the sky:** a scene first seen from a camera on the sky, which

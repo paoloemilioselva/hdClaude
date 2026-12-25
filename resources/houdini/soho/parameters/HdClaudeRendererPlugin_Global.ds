@@ -758,6 +758,28 @@
         disablewhen "{ caustics_control == block } { caustics_control == none }"
     }
     parm {
+        name    "causticLamps_control"
+        label   "Caustics from lamps"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "causticLamps"
+        label   "Caustics from lamps"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ causticLamps_control == block } { causticLamps_control == none }"
+    }
+    parm {
         name    "causticPhotons_control"
         label   "Caustic photons per sample"
         type    string

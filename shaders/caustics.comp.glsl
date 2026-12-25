@@ -126,27 +126,70 @@ void main()
             cell = (slot * HDCLAUDE_CAUSTIC_GRID + uint(at.y)) *
                        HDCLAUDE_CAUSTIC_GRID + uint(at.x);
             uint light = frame.causticLights[slot];
-            LightSample toLight =
-                hdclaude_sample_light(light, frame.causticScene.xyz, coneU);
-            vec3 axis = normalize(-lights.values[light].direction);
+            Light source = lights.values[light];
+            vec2 square = (vec2(at) + within) / float(HDCLAUDE_CAUSTIC_GRID) * 2.0 -
+                          1.0;
             vec3 t, b;
-            hdclaude_light_basis(axis, t, b);
-
-            // A point on the plane through the scene's centre facing the light,
-            // backed off along the ray's own direction to outside the scene.
-            float extent = frame.causticScene.w;
-            vec2 plane = ((vec2(at) + within) / float(HDCLAUDE_CAUSTIC_GRID) * 2.0 -
-                          1.0) * extent;
-            origin = frame.causticScene.xyz + t * plane.x + b * plane.y +
-                     toLight.direction * (2.0 * extent);
-            direction = -toLight.direction;
-
-            float cellSide = 2.0 * extent / float(HDCLAUDE_CAUSTIC_GRID);
-            float perArea = causticGuide.density[cell] / (cellSide * cellSide);
-            if (perArea > 0.0 && toLight.pdf > 0.0)
+            if (source.type != HDCLAUDE_LIGHT_DISTANT)
             {
-                flux = vec4(dot(toLight.direction, axis) /
-                            (toLight.pdf * perArea * float(frame.causticPhotons)));
+                // A point on the sphere around the lamp, and one on the lamp as
+                // that point sees it.
+                vec2 cap = hdclaude_caustic_cap(source);
+                float sine = length(square) * cap.y;
+                if (length(square) < 1.0)
+                {
+                    vec3 forward = normalize(source.direction);
+                    hdclaude_light_basis(forward, t, b);
+                    vec2 around = square / max(length(square), 1.0e-20);
+                    vec3 outward = normalize(
+                        (t * around.x + b * around.y) *
+                            (2.0 * sine * sqrt(max(1.0 - sine * sine, 0.0))) +
+                        forward * (1.0 - 2.0 * sine * sine));
+                    vec3 target = source.position + outward * cap.x;
+                    LightSample toLamp = hdclaude_sample_light(light, target, coneU);
+
+                    float side = 4.0 * cap.x * cap.y / float(HDCLAUDE_CAUSTIC_GRID);
+                    float perArea = causticGuide.density[cell] / (side * side);
+                    float whole = max(max(source.radiance.x, source.radiance.y),
+                                      source.radiance.z);
+                    if (perArea > 0.0 && toLamp.pdf > 0.0 && whole > 0.0)
+                    {
+                        // Its cone's share of it, as a number: the light's
+                        // colour is put in when the photon is collected.
+                        float shaped = max(max(toLamp.radiance.x, toLamp.radiance.y),
+                                           toLamp.radiance.z) / whole;
+                        flux = vec4(shaped * abs(dot(toLamp.direction, outward)) /
+                                    (toLamp.pdf * perArea *
+                                     float(frame.causticPhotons)));
+                        // Where a shadow ray towards it would have stopped.
+                        origin = target +
+                                 toLamp.direction * (toLamp.distance * 0.9999);
+                        direction = -toLamp.direction;
+                    }
+                }
+            }
+            else
+            {
+                LightSample toLight =
+                    hdclaude_sample_light(light, frame.causticScene.xyz, coneU);
+                vec3 axis = normalize(-source.direction);
+                hdclaude_light_basis(axis, t, b);
+
+                // A point on the plane through the scene's centre facing the light,
+                // backed off along the ray's own direction to outside the scene.
+                float extent = frame.causticScene.w;
+                vec2 plane = square * extent;
+                origin = frame.causticScene.xyz + t * plane.x + b * plane.y +
+                         toLight.direction * (2.0 * extent);
+                direction = -toLight.direction;
+
+                float cellSide = 2.0 * extent / float(HDCLAUDE_CAUSTIC_GRID);
+                float perArea = causticGuide.density[cell] / (cellSide * cellSide);
+                if (perArea > 0.0 && toLight.pdf > 0.0)
+                {
+                    flux = vec4(dot(toLight.direction, axis) /
+                                (toLight.pdf * perArea * float(frame.causticPhotons)));
+                }
             }
         }
     }

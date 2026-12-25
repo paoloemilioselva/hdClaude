@@ -71,6 +71,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (meniscusHeight)
                          (meniscusContactAngle)
                          (caustics)
+                         (causticLamps)
                          (causticPhotons)
                          (causticRadius)
                          (cullVolumes)
@@ -491,6 +492,8 @@ void HdClaudeRenderPass::ResolveCaustics(hdclaude::RenderSettings& settings)
     const hdclaude::RenderSettings defaults;
     settings.caustics =
         _renderDelegate->GetRenderSetting<bool>(_tokens->caustics, defaults.caustics);
+    settings.causticLamps = _renderDelegate->GetRenderSetting<bool>(
+        _tokens->causticLamps, defaults.causticLamps);
     const int photons = _renderDelegate->GetRenderSetting<int>(
         _tokens->causticPhotons, static_cast<int>(defaults.causticPhotons));
     const float radius = _renderDelegate->GetRenderSetting<float>(

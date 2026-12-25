@@ -1,6 +1,7 @@
-// Caustics: sunlight that a mirror-smooth surface focuses onto something else.
+// Caustics: light that a mirror-smooth surface focuses onto something else.
 //
-// A path from the camera cannot find a distant light through water. Next-event
+// A path from the camera cannot find a distant light through water, or a small
+// lamp. Next-event
 // estimation is stopped by the surface, and a scattered ray refracts into half
 // a degree of sky about once in a hundred thousand tries. So that light is
 // traced from the light instead (docs/caustics.md): each sample first sends
@@ -58,8 +59,9 @@ layout(set = 0, binding = 45, scalar) buffer CausticHeads {
     uint values[];
 } causticHeads;
 
-// Where the light should be sent. Each light has a square grid across the
-// scene, seen along the light; `ring` lists the cells the last few samples'
+// Where the light should be sent. Each light has a square grid: a distant one
+// across the scene, seen along the light, and a lamp over the directions it
+// shines in. `ring` lists the cells the last few samples'
 // camera paths wanted light from, `counts` is its histogram, and `density` the
 // histogram blurred, which is the density photons are emitted with. A few
 // samples rather than one, because a cell that is seldom asked for and then
@@ -74,18 +76,71 @@ layout(set = 0, binding = 46, scalar) buffer CausticGuide {
     float density[HDCLAUDE_CAUSTIC_CELLS];
 } causticGuide;
 
-// --- The grid across the scene ------------------------------------------------
+// --- The grid of a light -------------------------------------------------------
+
+/// The sphere around a lamp that its photons are aimed at: its radius, and the
+/// sine of half the angle of the cap of it the lamp's light goes through.
+///
+/// All of a lamp's light crosses a sphere around it once, on the way out, so
+/// points on that sphere stand for all of it as points on the plane across the
+/// scene do for a distant light. Its size is free. This one passes through the
+/// scene's middle, where the two directions, from the lamp's centre and from the
+/// point of it a photon leaves, agree best.
+vec2 hdclaude_caustic_cap(Light light)
+{
+    float bound = light.type == HDCLAUDE_LIGHT_RECT ||
+                          light.type == HDCLAUDE_LIGHT_CYLINDER
+                      ? length(vec3(length(light.uAxis), length(light.vAxis),
+                                    light.radius))
+                      : light.radius;
+    float reach = max(4.0 * bound, distance(light.position, frame.causticScene.xyz));
+    // A rectangle and a disk shine from one face, and a cone cuts off sooner. A
+    // photon that leaves the lamp's edge meets the sphere a little further
+    // round than it is headed, by no more than the lamp's size in it.
+    float widest = light.type == HDCLAUDE_LIGHT_RECT ||
+                           light.type == HDCLAUDE_LIGHT_DISK
+                       ? 1.57079632679
+                       : 3.14159265359;
+    if (light.coneCosAngle > -1.0)
+    {
+        widest = min(widest, acos(clamp(light.coneCosAngle, -1.0, 1.0)));
+    }
+    widest = min(widest + asin(clamp(bound / max(reach, 1.0e-20), 0.0, 1.0)) + 1.0e-3,
+                 3.14159265359);
+    return vec2(reach, sin(0.5 * widest));
+}
 
 /// The cell of `slot`'s grid whose light would pass through `position` if
 /// nothing bent it, or HDCLAUDE_CAUSTIC_NONE outside the grid.
 uint hdclaude_caustic_cell(uint slot, vec3 position)
 {
+    Light light = lights.values[frame.causticLights[slot]];
     vec3 t, b;
-    hdclaude_light_basis(
-        normalize(-lights.values[frame.causticLights[slot]].direction), t, b);
-    vec3 offset = (position - frame.causticScene.xyz) / frame.causticScene.w;
-    vec2 at = (vec2(dot(offset, t), dot(offset, b)) * 0.5 + 0.5) *
-              float(HDCLAUDE_CAUSTIC_GRID);
+    vec2 at;
+    if (light.type == HDCLAUDE_LIGHT_DISTANT)
+    {
+        hdclaude_light_basis(normalize(-light.direction), t, b);
+        vec3 offset = (position - frame.causticScene.xyz) / frame.causticScene.w;
+        at = vec2(dot(offset, t), dot(offset, b));
+    }
+    else
+    {
+        // Lambert's azimuthal map, which keeps areas: the distance from the
+        // middle goes as the sine of half the angle off the lamp's axis.
+        vec3 axis = normalize(light.direction);
+        vec3 towards = normalize(position - light.position);
+        hdclaude_light_basis(axis, t, b);
+        float sine = sqrt(max(0.5 - 0.5 * dot(towards, axis), 0.0)) /
+                     hdclaude_caustic_cap(light).y;
+        vec2 around = vec2(dot(towards, t), dot(towards, b));
+        at = around * (sine / max(length(around), 1.0e-20));
+        // The square's corners are off the cap.
+        if (!(sine < 1.0))
+        {
+            return HDCLAUDE_CAUSTIC_NONE;
+        }
+    }
+    at = (at * 0.5 + 0.5) * float(HDCLAUDE_CAUSTIC_GRID);
     if (any(lessThan(at, vec2(0.0))) ||
         any(greaterThanEqual(at, vec2(float(HDCLAUDE_CAUSTIC_GRID)))))
     {
@@ -244,8 +299,8 @@ void hdclaude_caustic_spectra(vec4 lambda,
         spectra[slot] = vec4(0.0);
         if (slot < frame.causticLightCount)
         {
-            LightSample light = hdclaude_sample_light(
-                frame.causticLights[slot], frame.causticScene.xyz, vec2(0.5));
+            // Unshaped: what a lamp's cone leaves of it is in its photons.
+            Light light = lights.values[frame.causticLights[slot]];
             spectra[slot] = hdclaude_upsample_emission(
                 light.radiance, lambda, light.colorTemperature,
                 light.temperatureScale);
