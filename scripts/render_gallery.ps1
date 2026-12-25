@@ -82,7 +82,14 @@ $scenes = @(
     [pscustomobject]@{ Key = 'newzealand_heightmap';  Title = 'New Zealand Height Map';       Camera = 'camera';            Purposes = $null;   Subdivision = 6; UpAxis = 'Y' },
     [pscustomobject]@{ Key = 'sphere_refinement';      Title = 'Sphere Refinement';            Camera = 'camera';            Purposes = $null;   Subdivision = 6; UpAxis = 'Y'; Adaptive = $true; PerFace = $true; SphereRadial = 24; SphereAxial = 16 },
     [pscustomobject]@{ Key = 'cull_volumes';           Title = 'Cull Volumes';                 Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' },
-    [pscustomobject]@{ Key = 'cornell_box';            Title = 'Cornell Box';                  Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' }
+    [pscustomobject]@{ Key = 'cornell_box';            Title = 'Cornell Box';                  Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' },
+    # One stage, three cameras: over the water, under it, and half in it.
+    [pscustomobject]@{ Key = 'underwater_above';       Title = 'Underwater, Above';            Camera = 'above';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
+    [pscustomobject]@{ Key = 'underwater_below';       Title = 'Underwater, Below';            Camera = 'below';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
+    [pscustomobject]@{ Key = 'underwater_split';       Title = 'Underwater, Split';            Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
+    [pscustomobject]@{ Key = 'caustics_pool';          Title = 'Caustics Pool';                Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' },
+    # The scene has no camera of its own, so the stage named adds one to it.
+    [pscustomobject]@{ Key = 'pixar_kitchen_flooded';  Title = 'Flooded KitchenSet';           Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Z'; Stage = (Join-Path $galleryRoot 'pixar_kitchen_flooded_camera.usda') }
 )
 
 function Read-Timings {
@@ -164,7 +171,13 @@ function Write-SceneStats($item, $stages, $seconds, $device, $settings) {
         }
     }
     $out = [Collections.Generic.List[string]]::new()
-    $out.Add("# hdClaude render stats -- $($item.Key).usda")
+    # A stage with several cameras has a file for each, named for the entry.
+    $stage = Join-Path $galleryRoot ($item.Key + '.usda')
+    $subject = if (!(Test-Path -LiteralPath $stage) -and $item.PSObject.Properties['Stage'] -and
+                   (Split-Path -Parent $item.Stage) -eq $galleryRoot) {
+        "$(Split-Path -Leaf $item.Stage), camera $($item.Camera)"
+    } else { "$($item.Key).usda" }
+    $out.Add("# hdClaude render stats -- $subject")
     $out.Add('#')
     $out.Add('# Reported by the renderer through GetRenderStats(), not measured')
     $out.Add('# from outside: only it knows what it is holding, and only it knows')

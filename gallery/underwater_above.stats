@@ -1,0 +1,48 @@
+# hdClaude render stats -- underwater.usda, camera above
+#
+# Reported by the renderer through GetRenderStats(), not measured
+# from outside: only it knows what it is holding, and only it knows
+# the moment a frame holds all of it at once.
+#
+# Times are total work summed across Hydra's worker threads, so a
+# stage can exceed the frame's wall time -- that is threads working
+# at once, not an error.
+#
+# traceMs is the path tracing itself, summed over the progressive
+# calls. outsideSeconds is the wall time that trace, ingest and
+# publish do not claim: opening the stage, plugin discovery, the
+# scene index, writing the EXR and
+# tearing the device down, none of which the renderer can see.
+#
+# Regenerate with: render_gallery.bat -Scene underwater_above
+
+[scene]
+settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
+instances             8
+triangles             182962
+blasBuilt             3
+blasReused            5
+meshesRefined         6
+subdivideInputPoints  1656
+subdivideOutputPoints 27396
+materialsCompiled     5
+texturesLoaded        0
+textureBytes          0
+cameraRays            603979776
+tracedRays            1580235432
+shadowRays            397247602
+rayHash               13784594966468398915
+hitHash               1459467090165286988
+deviceBytesPeak       674103296
+
+[cost]
+device                NVIDIA GeForce RTX 5060 Ti
+measured              2026-12-25
+wallSeconds           16.665
+traceMs               9070
+ingestMs              11
+publishMs             349
+subdivideMs           6
+materialMs            2205
+textureMs             0
+outsideSeconds        7.235

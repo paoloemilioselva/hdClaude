@@ -69,6 +69,11 @@ GALLERY = [
      "Collective Project 001 interior lit by a shaped spot light"),
     ("g-h", "Cull Volumes", "cull_volumes.jpg", "per-ray-kind culling",
      "Cull volumes cutting a column into rings and slicing it on a slant"),
+    ("g-i", "Flooded KitchenSet", "pixar_kitchen_flooded.jpg", "camera half under water",
+     "Pixar's Kitchen Set half under water, with refracted sunlight crossing the "
+     "furniture below the line"),
+    ("g-j", "Caustics Pool", "caustics_pool.jpg", "photons from the sun",
+     "A rippled pool with a net of bright caustics over its floor and a red ball"),
 ]
 
 STATE_CLASS = {

@@ -1,0 +1,48 @@
+# hdClaude render stats -- pixar_kitchen_flooded.usda
+#
+# Reported by the renderer through GetRenderStats(), not measured
+# from outside: only it knows what it is holding, and only it knows
+# the moment a frame holds all of it at once.
+#
+# Times are total work summed across Hydra's worker threads, so a
+# stage can exceed the frame's wall time -- that is threads working
+# at once, not an error.
+#
+# traceMs is the path tracing itself, summed over the progressive
+# calls. outsideSeconds is the wall time that trace, ingest and
+# publish do not claim: opening the stage, plugin discovery, the
+# scene index, writing the EXR and
+# tearing the device down, none of which the renderer can see.
+#
+# Regenerate with: render_gallery.bat -Scene pixar_kitchen_flooded
+
+[scene]
+settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
+instances             1871
+triangles             178685994
+blasBuilt             1443
+blasReused            22
+meshesRefined         1462
+subdivideInputPoints  683883
+subdivideOutputPoints 10934865
+materialsCompiled     2
+texturesLoaded        0
+textureBytes          0
+cameraRays            603979776
+tracedRays            2382494434
+shadowRays            410157010
+rayHash               855919748261395434
+hitHash               16300838539202510700
+deviceBytesPeak       1246494720
+
+[cost]
+device                NVIDIA GeForce RTX 5060 Ti
+measured              2026-12-25
+wallSeconds           157.235
+traceMs               146049
+ingestMs              2
+publishMs             3840
+subdivideMs           2081
+materialMs            362
+textureMs             0
+outsideSeconds        7.345

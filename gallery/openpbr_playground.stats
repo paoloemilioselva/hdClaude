@@ -19,30 +19,30 @@
 [scene]
 settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
 instances             331
-triangles             49028799
-blasBuilt             224
-blasReused            107
+triangles             41935263
+blasBuilt             223
+blasReused            108
 meshesRefined         339
 subdivideInputPoints  4558935
-subdivideOutputPoints 77636880
-materialsCompiled     54
-texturesLoaded        154
-textureBytes          8900214784
+subdivideOutputPoints 66996576
+materialsCompiled     50
+texturesLoaded        152
+textureBytes          6161334272
 cameraRays            805306368
-tracedRays            2818390214
-shadowRays            1412036739
-rayHash               17393253211989884367
-hitHash               5611553005867570829
-deviceBytesPeak       13616887584
+tracedRays            2793225599
+shadowRays            1415000588
+rayHash               13822598205543342794
+hitHash               8558079754202824240
+deviceBytesPeak       9028108288
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-09-21
-wallSeconds           216.149
-traceMs               36175
-ingestMs              6964
-publishMs             123455
-subdivideMs           25872
-materialMs            7143
-textureMs             25385
-outsideSeconds        49.555
+measured              2026-12-25
+wallSeconds           60.530
+traceMs               40193
+ingestMs              188
+publishMs             5641
+subdivideMs           17979
+materialMs            125887
+textureMs             0
+outsideSeconds        14.508

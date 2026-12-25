@@ -25,24 +25,24 @@ blasReused            0
 meshesRefined         4
 subdivideInputPoints  24198
 subdivideOutputPoints 383388
-materialsCompiled     18
-texturesLoaded        10
-textureBytes          691715204
+materialsCompiled     4
+texturesLoaded        8
+textureBytes          659715200
 cameraRays            1073741824
-tracedRays            4363403079
-shadowRays            2182158326
-rayHash               6160552685802684553
-hitHash               16135377283805713389
-deviceBytesPeak       1527103488
+tracedRays            4363725335
+shadowRays            2150982760
+rayHash               11918095144324578949
+hitHash               17505518256264819526
+deviceBytesPeak       1622409216
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-09-21
-wallSeconds           39.213
-traceMs               23907
-ingestMs              175
-publishMs             2094
-subdivideMs           45
-materialMs            1992
-textureMs             1328
-outsideSeconds        13.036
+measured              2026-12-25
+wallSeconds           36.713
+traceMs               27532
+ingestMs              1
+publishMs             2006
+subdivideMs           33
+materialMs            2732
+textureMs             0
+outsideSeconds        7.174

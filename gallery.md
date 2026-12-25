@@ -4,7 +4,7 @@ These images are versioned visual baselines, not golden-reference renders. They
 exist so that an intentional improvement and an unintentional regression are
 both visible in a diff.
 
-**Status: all ten scenes render.** The renderer is under construction; see
+**Status: every scene renders.** The renderer is under construction; see
 [docs/roadmap.md](docs/roadmap.md). These images are what hdClaude produces
 today, and every scene below says what its baseline still gets wrong. Judging
 those images against the specifications -- USD, MaterialX, the spectral model,
@@ -37,7 +37,7 @@ the image. That has a visible cost at a fixed sample count, and it is worth
 knowing before reading these images: a pixel's colour comes from four
 wavelengths drawn at random, so a grey surface is neutral only in the mean and
 every image is speckled with colour where an RGB renderer's would be smooth. It
-also costs time -- between fifteen and forty per cent across these ten scenes.
+also costs time -- between fifteen and forty per cent across the ten scenes there were when it was measured.
 What is not yet spectral: a MaterialX graph's own colour arithmetic, since the
 upsampling happens where a closure hands back its response. Dispersion is
 transported, and a path meeting a dispersive interface keeps its hero lane and
@@ -50,7 +50,7 @@ still meet: the renderer measures that and reports the worst disagreement per
 mesh, which on the one scene using it is 6.7e-08 on a sphere of radius one.
 Only `sphere_refinement` renders this way.
 
-**Refinement is uniform in the other ten.** `Adaptive subdivision` gives each
+**Refinement is uniform in all the others.** `Adaptive subdivision` gives each
 mesh the level its projected size earns, with the level above as a ceiling, and
 it is off here so that every baseline is the same picture it was. What it buys,
 measured on Pixar's Kitchen Set at these settings: 2,109,620 triangles against
@@ -84,7 +84,7 @@ weigh, and the camera rays traced. The figures come from the renderer through
 `GetRenderStats()`, because only it knows what it is holding -- including the
 rays, which are counted on the device and read back once after the frame. The
 ratio of traced rays to camera rays is how far paths actually get in a scene, and
-it ranges from 1.14 on the subdivision matrix to 4.16 on the glass ball at
+it ranges from 1.16 on the subdivision matrix to 4.15 on the glass ball at
 identical settings.
 
 Two of the figures in that group are not costs but identities. `hitHash` is a
@@ -106,9 +106,9 @@ index before the delegate is asked for anything, writing the EXR, and tearing
 the device down. It is not a fixed startup tax: it runs from 9.1 s on the height
 map to 65.7 s on the Kitchen Set, scaling with the stage rather than with the
 render, while the four shader balls share one asset and sit between 12.3 and
-13.1 s however long they trace. Four fifths of the height map's eleven seconds
-are not rendering; nor are two fifths of the Kitchen Set's two and a half
-minutes. Read `traceMs` for what the renderer cost and the table's wall time for
+13.1 s however long they trace. (Those are September's figures. On 2026-12-25 it
+is about 7 s for most scenes, 13.4 s for Sponza and 14.5 s for the Playground.)
+Read `traceMs` for what the renderer cost and the table's wall time for
 what a person waits.
 
 It is also where a startup regression shows up, and it did: `IsSupported` built
@@ -162,7 +162,7 @@ and a device-loss investigation cannot start without it. hdCodex spent days on a
 | Field | Value |
 |---|---|
 | GPU | NVIDIA GeForce RTX 5060 Ti |
-| Driver | 32.0.16.1664 |
+| Driver | 32.0.16.1692 (616.92) |
 | `TdrDelay` | 60 |
 | `TdrLevel` | unset (default) |
 | `TdrDdiDelay` | unset (default) |
@@ -172,20 +172,25 @@ and a device-loss investigation cannot start without it. hdCodex spent days on a
 <!-- gallery-timings:start -->
 | Scene | Measured | Wall time | Device memory | SHA-256 | Device | Settings |
 |---|---:|---:|---:|---|---|---|
-| Intel Sponza | 2026-09-21 | 53.958 s (0m 53.958s) | 5.5 GiB | `96556c37922865701069f3571c91d51ad1530b01d6200c8f7c94430ade4954e6` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| OpenChessSet | 2026-09-17 | 28.735 s (0m 28.735s) | 1.7 GiB | `ec81fcdbfed5bc02ce5ea932559440b417236eda25d1a0b05e78eb9bc91130e9` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| StandardShaderBall Gold | 2026-09-21 | 31.641 s (0m 31.641s) | 1.4 GiB | `9187c371a81ca307a9ab8518bd5d719d2932dd29c5c8bbec2d02aafefa0e269c` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| StandardShaderBall Glass | 2026-09-21 | 35.391 s (0m 35.391s) | 1.4 GiB | `de14ffe541dae22c4c94b29f6057ee38169b33bf1ca094d65bb171d123918ba3` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| StandardShaderBall BubbleGum | 2026-09-21 | 79.980 s (1m 19.980s) | 1.4 GiB | `399cb9aeb5537de51c713177ad508c4989955e06b3e0ef073d785cd9c60cf266` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| StandardShaderBall Honey | 2026-09-21 | 39.213 s (0m 39.213s) | 1.4 GiB | `5df354f3977772083e47bfefeac9b70579b7ca9ad51a5dfb438b25118b0a9a67` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| Pixar's KitchenSet | 2026-09-21 | 177.299 s (2m 57.299s) | 1.3 GiB | `00b231edeea1963a6330dc4334268fcf15aa2c1ef9d7d0b7105969923d2d0508` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| Collective Project 001 | 2026-11-15 | 14.625 s (0m 14.625s) | 1.1 GiB | `e7d8556e0aca39ce0a746cc9cd1344a4afb5941ecda150f8721ea2bdf16a03a6` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| OpenPBR Playground | 2026-09-21 | 216.149 s (3m 36.149s) | 12.7 GiB | `37af1840a9a5f061f9fc8ebb34e5bcbef5087cf5ae52e2a7429611db138fdef2` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| Subdivision Feature Matrix | 2026-09-21 | 14.818 s (0m 14.818s) | 832.0 MiB | `5027c7a8b083f04ddd18f927de952bc2fbcf907bce7348346912b3a61854acb2` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| New Zealand Height Map | 2026-09-21 | 11.812 s (0m 11.812s) | 480.0 MiB | `e1801d60c65f221bbbc27bec010774632b2fbc62447498566a69e6e2f886afb6` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6 |
-| Sphere Refinement | 2026-09-21 | 15.602 s (0m 15.602s) | 602.4 MiB | `75102b4e2842547d4f867063b451e7da1b52df2c4c449e94533bdbe931a70abc` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6 |
-| Cull Volumes | 2026-10-22 | 8.897 s (0m 8.897s) | 565.3 MiB | `ea1bb5b8a40561b61f3cc84366300f930bf865d11ed910adfa8677870f76e266` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
-| Cornell Box | 2026-11-15 | 18.122 s (0m 18.122s) | 832.0 MiB | `ba9d50df2043f1e88ca19e7e41400325a30e76b6cbaa695a931f93e7e9ad8bdf` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Intel Sponza | 2026-12-25 | 33.712 s (0m 33.712s) | 3.4 GiB | `c08e13c4fee743c80fdb60da69fedc7daaa4f872c1541f42930b6898369a5eba` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| OpenChessSet | 2026-12-25 | 20.260 s (0m 20.260s) | 1.5 GiB | `10c2b6c4268d4c5008f9eab3b40327472bb659a1996ecac21e21912860a67e43` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| StandardShaderBall Gold | 2026-12-25 | 28.677 s (0m 28.677s) | 1.5 GiB | `de43fb249b57026969d16e4e9d4c43a230d6db51f312fc45de5afd9ebf290c89` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| StandardShaderBall Glass | 2026-12-25 | 33.058 s (0m 33.058s) | 1.5 GiB | `6000070fcf3ac139a3ede77c4c27054d783608665c61983ee3313730755561ed` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| StandardShaderBall BubbleGum | 2026-12-25 | 150.625 s (2m 30.625s) | 1.5 GiB | `7b035912256fe29ddd847db133e246128c020f3fe3715b398b6dfb747ddd9b54` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| StandardShaderBall Honey | 2026-12-25 | 36.713 s (0m 36.713s) | 1.5 GiB | `1dddbb1e1f1878cb05350beba9b15fb3bf79e7bbb8119ec9c29a09a1822eb332` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Pixar's KitchenSet | 2026-12-25 | 17.583 s (0m 17.583s) | 903.3 MiB | `c3b5b7aa1523a7f6bbe28af9df0d5905d1e2c10d9003f88186c6f3e03be97b4a` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Collective Project 001 | 2026-12-25 | 18.109 s (0m 18.109s) | 1.1 GiB | `feef80db116399c6986bae92fc305f967a4c1557f2adf9e6b82937130bd58d1a` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| OpenPBR Playground | 2026-12-25 | 60.530 s (1m 0.530s) | 8.4 GiB | `3bff8cc0a9a34b606f159e0708dc6c97657b339aa3b15606a6555b214f46fe23` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Subdivision Feature Matrix | 2026-12-25 | 12.671 s (0m 12.671s) | 924.9 MiB | `88edc61c445ba89060764cfcac8a94ba3bca10ea47574ba1cdbcb8987407eeb3` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| New Zealand Height Map | 2026-12-25 | 9.794 s (0m 9.794s) | 572.9 MiB | `946b08974d08184c95b74a0c1bda4dba1401921ff71b6cde97be01427bdd840b` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6 |
+| Sphere Refinement | 2026-12-25 | 12.088 s (0m 12.088s) | 673.1 MiB | `0c8d92d1efd967b8167558741395134b1b843a8f4e86aefb7ca66c70fc067008` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 6 |
+| Cull Volumes | 2026-12-25 | 12.410 s (0m 12.410s) | 656.1 MiB | `2066606372603263608b49e5ba03f6bb3c1199b1bca9e5304fa2c62cbda6fcfe` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Cornell Box | 2026-12-25 | 20.481 s (0m 20.481s) | 924.9 MiB | `b6c8ff782e0b2068252634b338fb96cf25a4a11248396f5af6d259e45e90cc9b` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Underwater, Above | 2026-12-25 | 16.665 s (0m 16.665s) | 642.9 MiB | `ec4af1a3cd2b61d79fcc7b4772a06ce57e467db19b4bf44cf191ffee2ede3467` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Underwater, Below | 2026-12-25 | 17.981 s (0m 17.981s) | 642.9 MiB | `89ab7c6aeeac6c97336df3fb8e388fa2d2d17303568c9eac3c0fafe73b6d52b8` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Underwater, Split | 2026-12-25 | 14.335 s (0m 14.335s) | 642.9 MiB | `0cb6ef38fb7eee8ff93721aa9db92854a353f155e144907708a27e71e193d0c6` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Caustics Pool | 2026-12-25 | 50.454 s (0m 50.454s) | 642.9 MiB | `2089f5563c2a11b81b1362f63c0dfb58fb27f5eb0559436f9370d7c1363ec1ea` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
+| Flooded KitchenSet | 2026-12-25 | 157.235 s (2m 37.235s) | 1.2 GiB | `d6487236a4712aa0038f250ae148a511cf1cce65e77a4b69f4181400eda2abb5` | NVIDIA GeForce RTX 5060 Ti | 1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2 |
 <!-- gallery-timings:end -->
 
 ## Against hdCodex
@@ -241,7 +246,7 @@ relocate an asset.
 
 ### Intel Sponza
 
-![The Sponza arcade, almost entirely black -- a faint suggestion of columns and arches is all that is above the noise floor](gallery/intel_sponza.jpg)
+![The Sponza courtyard in stand-in sun and sky: arcades of worn stone on both sides, sunlight falling across the left columns and the paving, the vaults in shade](gallery/intel_sponza.jpg)
 
 **Source:** [Intel Graphics Research Samples](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html)
 
@@ -256,7 +261,12 @@ set "HDCLAUDE_SAMPLES_PER_FRAME=32"
 render_claude.bat --imageWidth 1024 --colorCorrectionMode disabled --camera PhysCamera001 gallery\intel_sponza.usda build\gallery-linear\intel_sponza.exr
 ```
 
-**Current state.** Renders its authored materials -- 137 of them, and 25
+**Current state.** The baseline was replaced on 2026-12-25. The one before was
+nearly black and had been out of date for some time: a build from before
+2026-11-14 already rendered this courtyard. The comparison below was made with
+the dark image.
+
+Renders its authored materials -- 137 of them, and 25
 textures where there were none -- and is still much darker than hdCodex's
 baseline of the same stage. The difference is now understood rather than
 suspected, and it is two things.
@@ -509,8 +519,8 @@ Authored Z-up coordinates, deep instancing, and unbound meshes that fall back to
 render_claude.bat --imageWidth 1024 --colorCorrectionMode disabled --camera renderCam gallery\pixar_kitchen.usda build\gallery-linear\pixar_kitchen.exr
 ```
 
-**Current state.** Renders, and is the most expensive scene in the gallery at
-about two minutes. It used to lose the Vulkan device inside scene publication;
+**Current state.** Renders, in 17.6 s where it was once the most expensive scene
+in the gallery at about two minutes. It used to lose the Vulkan device inside scene publication;
 the cause was an acceleration-structure scratch address that did not meet
 `minAccelerationStructureScratchOffsetAlignment`, which is a build requirement
 no allocator enforces. Its unbound meshes fall back to `displayColor` as the
@@ -554,6 +564,12 @@ every transmissive material of that kind with the default subsurface medium --
 a dense scattering interior nobody authored. The concentric rings behind the
 lens are what the fix looks like.
 
+The eye's glow is dimmer than it was until 2026-12-24, by 2.23. The glowing disc
+is seen through the lens and nothing closes the glass off before it, so its light
+counts as given off inside the glass, where radiance is larger by the square of
+the index, 1.5 here. What an emitter authors is its radiance outside
+([docs/implementation-notes.md](docs/implementation-notes.md), 2026-12-24).
+
 The spotlight is softer and dimmer than it was until 2026-11-15, and so is
 everything its bounce lights. It is a rect light shaped to a 45-degree cone
 at softness 0.75, and hdClaude read the softness backwards: its pool had a
@@ -580,7 +596,16 @@ Recorded here so the first hdClaude run of it is treated as evidence.
 render_claude.bat --imageWidth 1024 --colorCorrectionMode disabled --purposes render --camera renderCam_mainCU gallery\openpbr_playground.usda build\gallery-linear\openpbr_playground.exr
 ```
 
-**Current state.** Its green jar and the purple toy on the shelf transport
+**Current state.** Daylight falls through the windows, on the wall behind the
+table, on the cloth and under the chair. The asset stands two cards in the walls
+(`window` and `window_scrnRT`) whose opacity is a picture of a window, and since
+2026-10-28 light passes where that picture is clear. The baseline kept until
+2026-12-25 had them solid. The scene also hung the GPU between 2026-12-24 and
+2026-12-25
+([docs/implementation-notes.md](docs/implementation-notes.md), "The Playground
+hung the GPU").
+
+Its green jar and the purple toy on the shelf transport
 subsurface as of 2026-09-08; both read as opaque diffuse before that.
 
 Its 85 UDIM textures also find the tile they belong to as of the same day. Every
@@ -673,7 +698,7 @@ and an earlier note here saying it has none was wrong. On its own that dome
 accounts for 0.0878 of the frame's 0.160.
 
 It is also the scene on which hdCodex reproducibly lost the Vulkan device.
-hdClaude renders it in 55 seconds.
+hdClaude renders it in a minute.
 
 ### Subdivision Feature Matrix
 
@@ -830,7 +855,7 @@ set "HDCLAUDE_SAMPLES_PER_FRAME=32"
 render_claude.bat --imageWidth 1024 --colorCorrectionMode disabled --camera camera gallery\cull_volumes.usda build\gallery-linear\cull_volumes.exr
 ```
 
-**Current state.** Renders as the schema's rules describe, at 4.4 s of
+**Current state.** Renders as the schema's rules describe, at 5.3 s of
 tracing.
 
 The inside of the primary-only sphere is black, and should be. For every ray
@@ -920,3 +945,81 @@ outside, and the rest wherever a channel is truly near zero, such as the red
 wall's blue at 0.0007. There a single hero-wavelength sample taken through the
 XYZ-to-sRGB matrix can land below zero. Every window's mean is positive and
 agrees with the reference.
+
+### Underwater
+
+![Seen from above a calm green sea under an overcast sky: a glowing cream sphere, a chrome one and a red one hang in the air, with their reflections in the water and three more spheres faintly below it](gallery/underwater_above.jpg)
+
+![Seen from under the water, looking up: the same three spheres, muted to green and brown by the water, and above them the bright window of the sky with the spheres in the air bent into it](gallery/underwater_below.jpg)
+
+![Half in the water: a water line crosses the picture, with bright sky and three spheres above it and dark green water with three larger, dimmer ones below](gallery/underwater_split.jpg)
+
+A renderer-owned scene for a camera in a medium
+([docs/camera-medium.md](docs/camera-medium.md)). The same three spheres, an
+emitter, a chrome and a plastic, are in the air and under water that absorbs and
+scatters as measured for Jerlov's ocean type II. Everything is in physical units,
+and each camera has its own exposure. The three images are three cameras of one
+stage: `above`, `below`, and `split`, whose near plane the water crosses.
+
+```cmd
+set "HDCLAUDE_SAMPLES_PER_PIXEL=1024"
+set "HDCLAUDE_SAMPLES_PER_FRAME=32"
+set "HDCLAUDE_LIGHT_GEOMETRY=1"
+render_claude.bat --imageWidth 1024 --camera above gallery\underwater.usda build\gallery-linear\underwater_above.exr
+render_claude.bat --imageWidth 1024 --camera below gallery\underwater.usda build\gallery-linear\underwater_below.exr
+render_claude.bat --imageWidth 1024 --camera split gallery\underwater.usda build\gallery-linear\underwater_split.exr
+```
+
+**Current state.** What refraction should do is there to see. From below, the
+whole sky is inside one bright window overhead, and outside it the surface
+mirrors the water. The water keeps a fine grain at this sample count, since the sky is only
+found by scattering or refracting into it. The sky is overcast for that reason.
+
+### Caustics Pool
+
+![A pool of clear blue-green water seen from above one corner, with a net of bright lines over its floor, a red ball half broken up by the waves, and faint light thrown on the white walls](gallery/caustics_pool.jpg)
+
+A renderer-owned scene for caustics ([docs/caustics.md](docs/caustics.md)). A sun
+shines on a rippled pool a metre deep. The waves gather it into a net of light on
+the floor and the ball, and reflect more of it up the two white walls. No path
+from the camera finds a sun this small through moving water, so photons are sent
+from it.
+
+```cmd
+set "HDCLAUDE_SAMPLES_PER_PIXEL=1024"
+set "HDCLAUDE_SAMPLES_PER_FRAME=32"
+set "HDCLAUDE_LIGHT_GEOMETRY=1"
+render_claude.bat --imageWidth 1024 --camera camera gallery\caustics_pool.usda build\gallery-linear\caustics_pool.exr
+```
+
+**Current state.** Renders the net sharp and nearly free of noise. Two runs of
+this scene do not agree to the bit, as those of most scenes here do, so its ray
+and hit hashes move from run to run.
+
+### Flooded KitchenSet
+
+![Pixar's Kitchen Set half under water: above the line the walls, cabinets, pans and blue refrigerator in low sun; below it the table, a red chair and drawers in green water, crossed by bright lines of refracted sunlight](gallery/pixar_kitchen_flooded.jpg)
+
+**Source:** [OpenUSD Kitchen Set](https://openusd.org/release/dl_kitchen_set.html),
+in 1.1 m of open water.
+
+The larger example of both of the above: a water surface made of instanced tiles
+of an FFT sea, a camera half in it, and a low sun whose caustics cross everything
+under water and, off the surface, the ceiling. The scene has no camera, being one
+to walk around in, so
+[gallery/pixar_kitchen_flooded_camera.usda](gallery/pixar_kitchen_flooded_camera.usda)
+adds the one used here. The water's mesh is too large for git; write it once with
+`python scripts/generate_flooded_kitchen.py`.
+
+```cmd
+set "HDCLAUDE_SAMPLES_PER_PIXEL=1024"
+set "HDCLAUDE_SAMPLES_PER_FRAME=32"
+set "HDCLAUDE_LIGHT_GEOMETRY=1"
+set "HDCLAUDE_UP_AXIS=Z"
+render_claude.bat --imageWidth 1024 --camera split gallery\pixar_kitchen_flooded_camera.usda build\gallery-linear\pixar_kitchen_flooded.exr
+```
+
+**Current state.** Renders, and is the noisiest of the water scenes: coloured
+specks remain on the ceiling and walls after 1024 samples, where light arrives by
+way of the water. A final-frame denoiser removes them; none is used here, as in
+every image of this gallery. Like the pool, it does not repeat to the bit.

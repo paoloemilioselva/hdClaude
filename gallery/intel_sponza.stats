@@ -27,22 +27,22 @@ subdivideInputPoints  0
 subdivideOutputPoints 0
 materialsCompiled     28
 texturesLoaded        73
-textureBytes          4831838212
+textureBytes          2533359616
 cameraRays            603979776
-tracedRays            1804733001
-shadowRays            840891367
-rayHash               9127572626113566094
-hitHash               4456431332195606293
-deviceBytesPeak       5947523072
+tracedRays            1800865515
+shadowRays            836038051
+rayHash               8776762223257318835
+hitHash               11558460740113361026
+deviceBytesPeak       3601334272
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-09-21
-wallSeconds           53.958
-traceMs               16256
-ingestMs              1422
-publishMs             1738
+measured              2026-12-25
+wallSeconds           33.712
+traceMs               17886
+ingestMs              110
+publishMs             2265
 subdivideMs           0
-materialMs            3522
-textureMs             13418
-outsideSeconds        34.542
+materialMs            60646
+textureMs             0
+outsideSeconds        13.450

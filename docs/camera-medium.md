@@ -173,6 +173,8 @@ point every centimetre, instanced 9 by 9 over 92 m and closed by a hull.
 git, and stops if the tiles' edges do not meet bit for bit. It has no camera, so
 in usdview give the free camera a near distance (Camera, Free Camera Settings, Override
 Near; 20 is a glass of about 20 cm) to see a frame split by the water.
+`gallery/pixar_kitchen_flooded_camera.usda` adds the one the gallery's picture is
+taken with.
 
 The underwater camera is exposed one and a quarter stops above the one in the
 air, for the light the water absorbs. With `cameraNearClip` off it would need

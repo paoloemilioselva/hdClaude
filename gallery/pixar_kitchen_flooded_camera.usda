@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Z"
+    subLayers = [
+        @./pixar_kitchen_flooded.usda@
+    ]
+)
+
+# The camera the gallery's picture of pixar_kitchen_flooded.usda is taken with.
+# The scene has none of its own, on purpose, so it is kept apart here.
+#
+# It is half in the water. The near distance, 20 cm, is the size of the glass the
+# water line crosses (docs/camera-medium.md). No exposure is authored, because the
+# scene's lights are in plain units.
+
+def Camera "split"
+{
+    float2 clippingRange = (20, 100000)
+    float focalLength = 20
+    float horizontalAperture = 36
+    float verticalAperture = 20.25
+    matrix4d xformOp:transform = ( (0.5762717610695614, 0.817258133880469, -8.673617379884035e-19, 0.0), (-0.006850127126778063, 0.004830217845805044, 0.9999648717599579, -0.0), (0.8172294250405655, -0.576251517656809, 0.008381840256826313, 0.0), (330.0, -215.0, 112.00000000000001, 1.0) )
+    uniform token[] xformOpOrder = ["xformOp:transform"]
+}
