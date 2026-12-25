@@ -139,6 +139,9 @@ struct HdClaudeStageStats {
     /// cleaned included. See docs/denoising.md.
     std::atomic<std::uint64_t> denoisedFrames{0};
     std::atomic<double> denoiseMilliseconds{0.0};
+    /// Non-finite samples in the film the last denoise was given. OIDN reads
+    /// one as zero, so the image written no longer shows that it was there.
+    std::atomic<std::uint64_t> denoiseNonFinite{0};
 
     std::atomic<std::uint64_t> cameraRays{0};
     /// One per active path per bounce, and one per shadow ray shading asked
@@ -277,6 +280,7 @@ struct HdClaudeStageStats {
         texturesAuthoredCompressed.store(0, std::memory_order_relaxed);
         denoisedFrames.store(0, std::memory_order_relaxed);
         denoiseMilliseconds.store(0.0, std::memory_order_relaxed);
+        denoiseNonFinite.store(0, std::memory_order_relaxed);
         cameraRays.store(0, std::memory_order_relaxed);
         tracedRays.store(0, std::memory_order_relaxed);
         shadowRays.store(0, std::memory_order_relaxed);

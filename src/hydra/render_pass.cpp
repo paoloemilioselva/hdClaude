@@ -1883,6 +1883,12 @@ void HdClaudeRenderPass::_Execute(
                     HdClaudeStageStats& stages = _renderDelegate->StageStats();
                     stages.denoisedFrames.fetch_add(1, std::memory_order_relaxed);
                     HdClaudeAddMilliseconds(stages.denoiseMilliseconds, denoiseMs);
+                    std::uint64_t nonFinite = 0;
+                    for (std::size_t i = 0; i < image.size(); ++i) {
+                        nonFinite += i % 4 != 3 && !std::isfinite(image[i]);
+                    }
+                    stages.denoiseNonFinite.store(nonFinite,
+                                                  std::memory_order_relaxed);
                     HdClaudeTrace("denoised %ux%u at %u samples in %.1f ms", width,
                                   height, samplesAfter, denoiseMs);
                 } else {

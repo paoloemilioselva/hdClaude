@@ -9,15 +9,15 @@
 # at once, not an error.
 #
 # traceMs is the path tracing itself, summed over the progressive
-# calls. outsideSeconds is the wall time that trace, ingest and
-# publish do not claim: opening the stage, plugin discovery, the
+# calls. outsideSeconds is the wall time that trace, ingest, denoise
+# and publish do not claim: opening the stage, plugin discovery, the
 # scene index, writing the EXR and
 # tearing the device down, none of which the renderer can see.
 #
 # Regenerate with: render_gallery.bat -Scene pixar_kitchen_flooded
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
+settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
 instances             1871
 triangles             178685994
 blasBuilt             1443
@@ -29,20 +29,21 @@ materialsCompiled     2
 texturesLoaded        0
 textureBytes          0
 cameraRays            603979776
-tracedRays            2382494434
-shadowRays            410157010
-rayHash               855919748261395434
-hitHash               16300838539202510700
+tracedRays            2382478261
+shadowRays            410157490
+rayHash               5470755762542929190
+hitHash               14702434547092977387
 deviceBytesPeak       1246494720
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-12-25
-wallSeconds           157.235
-traceMs               146049
+measured              2026-12-26
+wallSeconds           166.351
+traceMs               154644
 ingestMs              2
-publishMs             3840
-subdivideMs           2081
-materialMs            362
+publishMs             3606
+subdivideMs           2036
+materialMs            359
 textureMs             0
-outsideSeconds        7.345
+denoiseMilliseconds   155
+outsideSeconds        7.945

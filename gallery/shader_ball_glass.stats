@@ -9,15 +9,15 @@
 # at once, not an error.
 #
 # traceMs is the path tracing itself, summed over the progressive
-# calls. outsideSeconds is the wall time that trace, ingest and
-# publish do not claim: opening the stage, plugin discovery, the
+# calls. outsideSeconds is the wall time that trace, ingest, denoise
+# and publish do not claim: opening the stage, plugin discovery, the
 # scene index, writing the EXR and
 # tearing the device down, none of which the renderer can see.
 #
 # Regenerate with: render_gallery.bat -Scene shader_ball_glass
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
+settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
 instances             12
 triangles             255440
 blasBuilt             12
@@ -29,20 +29,21 @@ materialsCompiled     4
 texturesLoaded        8
 textureBytes          659715200
 cameraRays            1073741824
-tracedRays            4700234566
-shadowRays            2642451934
-rayHash               11711524327336875727
-hitHash               46235521785573929
-deviceBytesPeak       1622409216
+tracedRays            4700237300
+shadowRays            2642451742
+rayHash               3107301988129435016
+hitHash               8864143980204033115
+deviceBytesPeak       1655963648
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-12-25
-wallSeconds           36.916
-traceMs               27339
+measured              2026-12-26
+wallSeconds           37.104
+traceMs               27334
 ingestMs              1
-publishMs             2130
-subdivideMs           33
-materialMs            2672
+publishMs             1845
+subdivideMs           35
+materialMs            2818
 textureMs             0
-outsideSeconds        7.447
+denoiseMilliseconds   207
+outsideSeconds        7.717

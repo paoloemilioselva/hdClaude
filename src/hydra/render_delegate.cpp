@@ -365,6 +365,9 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << "denoiseMilliseconds "
                 << stages.denoiseMilliseconds.load(std::memory_order_relaxed)
                 << '\n'
+                << "denoiseNonFinite "
+                << stages.denoiseNonFinite.load(std::memory_order_relaxed)
+                << '\n'
                 << "cameraRays "
                 << stages.cameraRays.load(std::memory_order_relaxed) << '\n'
                 << "tracedRays "
@@ -1549,6 +1552,8 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         double(_stageStats.denoisedFrames.load(std::memory_order_relaxed)));
     stats["denoiseMilliseconds"] = VtValue(
         _stageStats.denoiseMilliseconds.load(std::memory_order_relaxed));
+    stats["denoiseNonFinite"] = VtValue(
+        double(_stageStats.denoiseNonFinite.load(std::memory_order_relaxed)));
     stats["cameraRays"] =
         VtValue(double(_stageStats.cameraRays.load(std::memory_order_relaxed)));
     stats["tracedRays"] =

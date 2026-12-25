@@ -193,8 +193,8 @@ function Write-SceneStats($item, $stages, $seconds, $device, $settings) {
     $out.Add('# at once, not an error.')
     $out.Add('#')
     $out.Add('# traceMs is the path tracing itself, summed over the progressive')
-    $out.Add('# calls. outsideSeconds is the wall time that trace, ingest and')
-    $out.Add('# publish do not claim: opening the stage, plugin discovery, the')
+    $out.Add('# calls. outsideSeconds is the wall time that trace, ingest, denoise')
+    $out.Add('# and publish do not claim: opening the stage, plugin discovery, the')
     $out.Add('# scene index, writing the EXR and')
     $out.Add('# tearing the device down, none of which the renderer can see.')
     $out.Add('#')
@@ -218,7 +218,7 @@ function Write-SceneStats($item, $stages, $seconds, $device, $settings) {
     $out.Add(('{0,-22}{1}' -f 'measured', (Get-Date -Format 'yyyy-MM-dd')))
     $out.Add(('{0,-22}{1:F3}' -f 'wallSeconds', $seconds))
     foreach ($key in @('traceMs', 'ingestMs', 'publishMs', 'subdivideMs',
-                       'materialMs', 'textureMs')) {
+                       'materialMs', 'textureMs', 'denoiseMilliseconds')) {
         if ($stages.ContainsKey($key)) {
             $out.Add(('{0,-22}{1:F0}' -f $key, [double]$stages[$key]))
         }
@@ -239,7 +239,8 @@ function Write-SceneStats($item, $stages, $seconds, $device, $settings) {
     if ($stages.ContainsKey('traceMs')) {
         $accounted = ([double]$stages['traceMs'] +
                       [double]$stages['ingestMs'] +
-                      [double]$stages['publishMs']) / 1000.0
+                      [double]$stages['publishMs'] +
+                      [double]$stages['denoiseMilliseconds']) / 1000.0
         $out.Add(('{0,-22}{1:F3}' -f 'outsideSeconds',
                   [Math]::Max(0.0, $seconds - $accounted)))
     }
@@ -309,6 +310,7 @@ function Update-GalleryMarkdown($timings) {
             $settings = "$($measurement.width) px wide, " +
                 "$($measurement.samples) spp, $($measurement.samplesPerFrame)/update, " +
                 "$($measurement.bounces) bounces, subdiv $($measurement.subdivision)"
+            if ($measurement.denoiser -eq 'oidn') { $settings += ', OIDN' }
             # A dash where the renderer did not say, which is every row measured
             # before it could. Zero would read as a scene that costs nothing.
             $peak = $null
@@ -407,6 +409,13 @@ if (!$env:HDCLAUDE_GALLERY_EXPOSURE) { $env:HDCLAUDE_GALLERY_EXPOSURE = '0' }
 # for a stage with no lights. Several gallery scenes author none -- the shader
 # balls, Sponza, the Kitchen -- and record how they render lit.
 if (!$env:HDCLAUDE_FALLBACK_LIGHTING) { $env:HDCLAUDE_FALLBACK_LIGHTING = 'sunSky' }
+# Denoised by Open Image Denoise, against a renderer that ships it off. Only the
+# finished frame: nobody sees a preview here. HDCLAUDE_DENOISER=off renders the
+# film as traced, which is what to compare when a change to transport is in
+# question.
+if (!$env:HDCLAUDE_DENOISER) { $env:HDCLAUDE_DENOISER = 'oidn' }
+if (!$env:HDCLAUDE_DENOISER_START) { $env:HDCLAUDE_DENOISER_START = '0' }
+$denoiser = $env:HDCLAUDE_DENOISER.ToLowerInvariant()
 
 foreach ($item in $selected) {
     $env:HDCLAUDE_SUBDIVISION_LEVEL = [string]$item.Subdivision
@@ -578,6 +587,25 @@ foreach ($item in $selected) {
         }
     }
 
+    # A denoiser that cannot run leaves the film as traced and warns, which a
+    # gallery that says its images are denoised cannot accept. And a non-finite
+    # sample has to be asked of the renderer: OIDN reads one as zero, so the
+    # scan below would pass the image it came from.
+    if ($denoiser -eq 'oidn') {
+        if (!$stages.ContainsKey('denoisedFrames') -or [uint64]$stages['denoisedFrames'] -lt 1) {
+            throw "$($item.Title) was not denoised; the render's log says why."
+        }
+        if (!$stages.ContainsKey('denoiseNonFinite')) {
+            throw 'The installed renderer does not report denoiseNonFinite. Run compile.bat first.'
+        }
+        Write-Host ("  denoise:  {0:F0} ms, {1} non-finite samples in the film" -f
+                    [double]$stages['denoiseMilliseconds'], $stages['denoiseNonFinite'])
+        if ([uint64]$stages['denoiseNonFinite'] -gt 0 -and !$Accept) {
+            throw ("$($item.Title) traced $($stages['denoiseNonFinite']) non-finite " +
+                   'samples. Render it with HDCLAUDE_DENOISER=off to see where.')
+        }
+    }
+
     # Scan the *linear* render, which is the actual rendered data, before
     # anything transforms it. The display transform below sanitises non-finite
     # values and clamps everything outside [0, 1], so the comparison that
@@ -628,7 +656,8 @@ foreach ($item in $selected) {
         # detail a reader takes on trust and should not have to.
         settingsText = "$imageWidth px wide, $sceneSamples spp, " +
             "$samplesPerFrame/update, $($env:HDCLAUDE_MAX_BOUNCES) bounces, " +
-            "subdiv $($item.Subdivision)"
+            "subdiv $($item.Subdivision)" +
+            $(if ($denoiser -eq 'oidn') { ', OIDN' } else { '' })
         date = Get-Date -Format 'yyyy-MM-dd'
         device = $device
         width = $imageWidth
@@ -636,6 +665,7 @@ foreach ($item in $selected) {
         samplesPerFrame = $samplesPerFrame
         bounces = [int]$env:HDCLAUDE_MAX_BOUNCES
         subdivision = $item.Subdivision
+        denoiser = $denoiser
     }
 
     if ($stages.Count -gt 0) {

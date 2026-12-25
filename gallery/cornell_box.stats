@@ -9,15 +9,15 @@
 # at once, not an error.
 #
 # traceMs is the path tracing itself, summed over the progressive
-# calls. outsideSeconds is the wall time that trace, ingest and
-# publish do not claim: opening the stage, plugin discovery, the
+# calls. outsideSeconds is the wall time that trace, ingest, denoise
+# and publish do not claim: opening the stage, plugin discovery, the
 # scene index, writing the EXR and
 # tearing the device down, none of which the renderer can see.
 #
 # Regenerate with: render_gallery.bat -Scene cornell_box
 
 [scene]
-settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2
+settings              1024 px wide, 1024 spp, 32/update, 8 bounces, subdiv 2, OIDN
 instances             7
 triangles             44
 blasBuilt             7
@@ -29,20 +29,21 @@ materialsCompiled     3
 texturesLoaded        0
 textureBytes          0
 cameraRays            1073741824
-tracedRays            3090861159
+tracedRays            3090862193
 shadowRays            901890337
 rayHash               5073848993528335956
 hitHash               14417920974804050958
-deviceBytesPeak       967704576
+deviceBytesPeak       1001259008
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
-measured              2026-12-25
-wallSeconds           21.297
-traceMs               13401
+measured              2026-12-26
+wallSeconds           21.808
+traceMs               13484
 ingestMs              0
-publishMs             655
+publishMs             377
 subdivideMs           0
-materialMs            812
+materialMs            797
 textureMs             0
-outsideSeconds        7.241
+denoiseMilliseconds   218
+outsideSeconds        7.729

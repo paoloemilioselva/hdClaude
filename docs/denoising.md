@@ -37,7 +37,12 @@ than going back to the noisy film. A batch render keeps only the finished
 frame, so `0` saves it the previews.
 
 The stats report counts `denoisedFrames` and `denoiseMilliseconds`, and the
-first denoised frame says which OIDN, on which device, from which file.
+first denoised frame says which OIDN, on which device, from which file. It also
+gives `denoiseNonFinite`, the non-finite samples in the film the last denoise was
+given: OIDN reads one as zero, so the denoised image does not show it.
+
+The gallery is rendered with `oidn` and `0`. `HDCLAUDE_DENOISER=off` before
+`render_gallery.bat` renders the films as traced.
 
 ## 2. Which OIDN is loaded
 
