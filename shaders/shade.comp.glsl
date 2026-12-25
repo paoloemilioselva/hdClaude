@@ -196,7 +196,30 @@ void shade_camera_medium()
     }
 }
 
-void main()
+/// What the material's lobes that are not smooth return towards `L`, for the
+/// caustics below.
+vec4 shade_rough_response(vec3 L, vec3 V, SurfacePoint point, vec4 lambda)
+{
+    hdclaude_rough_only = true;
+    hdclaude_sample_u = vec3(0.5);
+    ClosureData data = ClosureData(dot(L, point.frontGeometricNormal) > 0.0
+                                       ? CLOSURE_TYPE_REFLECTION
+                                       : CLOSURE_TYPE_TRANSMISSION,
+                                   L, V, point.shadingNormal, point.position, 1.0);
+    vec3 offset = hdclaude_spectral_offset(data);
+    hdclaude_material_shade(data);
+    hdclaude_rough_only = false;
+    return hdclaude_response_spectrum(offset, lambda);
+}
+
+/// One path, or in mode 1 the camera's medium.
+///
+/// Kept out of main(), and the caustics below ask the material about a second
+/// side without a loop. With either put back, NVIDIA's 616.92 driver makes of
+/// some materials a program that never ends, and the device is lost. No loop of
+/// ours is what runs away (docs/implementation-notes.md, 2026-12-25, "The
+/// Playground hung the GPU").
+void shade()
 {
     if (shadeParams.mode == 1u)
     {
@@ -803,28 +826,16 @@ void main()
         {
             // Towards the photon's light, or with none to ask about, whether
             // the surface scatters light from either of its sides at all.
-            vec4 response = vec4(0.0);
-            hdclaude_rough_only = true;
-            hdclaude_sample_u = vec3(0.5);
-            for (int side = 0; side < (lit ? 1 : 2); ++side)
+            //
+            // Written out and not as a loop over the sides, for the reason
+            // given at shade().
+            vec4 response = shade_rough_response(
+                lit ? incoming : point.frontGeometricNormal, V, point, lambda);
+            if (!lit && !(dot(response, response) > 0.0))
             {
-                vec3 L = lit ? incoming
-                             : (side == 0 ? point.frontGeometricNormal
-                                          : -point.frontGeometricNormal);
-                ClosureData causticData = ClosureData(
-                    dot(L, point.frontGeometricNormal) > 0.0
-                        ? CLOSURE_TYPE_REFLECTION
-                        : CLOSURE_TYPE_TRANSMISSION,
-                    L, V, point.shadingNormal, point.position, 1.0);
-                vec3 causticOffset = hdclaude_spectral_offset(causticData);
-                hdclaude_material_shade(causticData);
-                response = hdclaude_response_spectrum(causticOffset, lambda);
-                if (dot(response, response) > 0.0)
-                {
-                    break;
-                }
+                response = shade_rough_response(-point.frontGeometricNormal, V,
+                                                point, lambda);
             }
-            hdclaude_rough_only = false;
 
             if (dot(response, response) > 0.0)
             {
@@ -1058,4 +1069,9 @@ void main()
     // dispatch is sized to them rather than to the original pixel count.
     uint next = atomicAdd(counters.nextActiveCount, 1u);
     nextActiveQueue.values[next] = path;
+}
+
+void main()
+{
+    shade();
 }

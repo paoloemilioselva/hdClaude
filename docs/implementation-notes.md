@@ -9798,3 +9798,43 @@ The distance comes out of the host's projection in doubles and travels by itself
 (`RenderCamera::farDistance`): in single precision a range of 0.1 to a million is
 the same matrix as an endless one. `usd_depth` compares colour, depth and picks
 on three cameras.
+
+## 2026-12-25 -- The Playground hung the GPU
+
+The OpenPBR Playground lost the device a minute after its first dispatch, at one
+sample and one bounce as well. Sixty seconds is this machine's `TdrDelay`, so it
+was a hang and not a fault, and Vulkan validation had nothing to say.
+
+**Where.** A marker written into a host-visible buffer between dispatches
+(`vkCmdFillBuffer`, read by a thread once a second, since a hung device answers
+no query) stopped at the shading of one material, `ceramicMug`, and with that one
+deactivated at `lamp`. A stage with the mug as its only material hung too, which
+made a test of twenty seconds out of one of minutes.
+
+**Since when.** Builds of 28 October and of the morning of 24 December render the
+same stage on the same driver, 616.92. The one of that evening does not. In
+between is the caustics' part of the shading kernel, which asks the material a
+question about each side of the surface, in a loop. The stage had not been
+rendered since, and whether an older driver compiles the kernel properly is not
+known.
+
+**Not a loop of ours.** Every loop in the kernel was given a count to stop at,
+and none came near it. The kernel finished, and it still did with the counts
+taken out of every loop and only their frame left: `main()` had become a function
+that a new `main()` called. That with the caustics' loop written out as two calls
+is what `shade.comp.glsl` does now. Each was tried alone, and hangs. So the
+program the driver makes is at fault. Compiling it with
+`VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT`, or with an empty pipeline cache,
+hangs as well.
+
+**What this is not.** It is a form that works and not an explanation, so another
+change to this kernel, or another driver, can bring it back. What to know then:
+
+- A pass at one bounce and one sample means nothing. The loop written out was
+  enough for that, and hung at two bounces or at sixteen samples.
+- Cutting the kernel short with an early return moves the fault about. Several
+  such cuts pointed at the emission, which has nothing to do with it.
+- The gallery is the test. It has the only stage known to hang, whose assets are
+  not in the repository, and a render that hangs costs a minute and the device,
+  with everything else that is using it. Render the Playground after a change to
+  `shade.comp.glsl`, which nothing did after the caustics.
