@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "glass"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "glass"
+{
+    token outputs:mtlx:surface.connect = </glass/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color = (1, 1, 1)
+        float inputs:specular_ior = 1.52
+        float inputs:specular_roughness = 0
+        color3f inputs:transmission_color = (0.7, 0.91, 0.84)
+        float inputs:transmission_depth = 9
+        float inputs:transmission_weight = 1
+        token outputs:out
+    }
+}
+

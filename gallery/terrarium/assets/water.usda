@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "water"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "water" (
+    assetInfo = {
+        asset identifier = @./water.usda@
+        string name = "water"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/water.usdc@
+    )
+    {
+        over "body" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </water/looks/water>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "water" (
+            prepend references = @./looks/water.usda@
+        )
+        {
+        }
+    }
+}
+

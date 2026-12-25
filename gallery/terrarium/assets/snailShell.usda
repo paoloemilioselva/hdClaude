@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "snailShell"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "snailShell" (
+    assetInfo = {
+        asset identifier = @./snailShell.usda@
+        string name = "snailShell"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/snailShell.usdc@
+    )
+    {
+        over "shell" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </snailShell/looks/shell>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "shell" (
+            prepend references = @./looks/shell.usda@
+        )
+        {
+        }
+    }
+}
+

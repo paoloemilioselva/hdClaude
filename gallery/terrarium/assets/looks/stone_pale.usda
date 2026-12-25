@@ -1,0 +1,129 @@
+#usda 1.0
+(
+    defaultPrim = "stone_pale"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "stone_pale"
+{
+    token outputs:mtlx:surface.connect = </stone_pale/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </stone_pale/n01.outputs:out>
+        float3 inputs:in2 = (1.4, 1.4, 1.4)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 5
+        float3 inputs:position.connect = </stone_pale/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </stone_pale/n03.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.22, 0.19, 0.15)
+        color3f inputs:fg = (0.46, 0.41, 0.34)
+        float inputs:mix.connect = </stone_pale/n04.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </stone_pale/n01.outputs:out>
+        float3 inputs:in2 = (8, 8, 8)
+        float3 outputs:out
+    }
+
+    def Shader "n07"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </stone_pale/n06.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n08"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </stone_pale/n07.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n09"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.8
+        float inputs:in.connect = </stone_pale/n08.outputs:out>
+        float inputs:low = 0.68
+        float outputs:out
+    }
+
+    def Shader "n10"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </stone_pale/n05.outputs:out>
+        color3f inputs:fg = (0.15, 0.125, 0.1)
+        float inputs:mix.connect = </stone_pale/n09.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n11"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </stone_pale/n01.outputs:out>
+        float3 inputs:in2 = (2.5, 2.5, 2.5)
+        float3 outputs:out
+    }
+
+    def Shader "n12"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.28
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </stone_pale/n11.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n13"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </stone_pale/n12.outputs:out>
+        float inputs:in2 = 0.425
+        float outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </stone_pale/n10.outputs:out>
+        float inputs:specular_roughness.connect = </stone_pale/n13.outputs:out>
+        token outputs:out
+    }
+}
+

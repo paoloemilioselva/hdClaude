@@ -199,6 +199,8 @@ td.mono { font-family: var(--mono); font-size: 0.78rem; white-space: nowrap; }
 .g-d { grid-column: span 6; } .g-e { grid-column: span 6; }
 .g-f { grid-column: span 4; } .g-g { grid-column: span 4; } .g-h { grid-column: span 4; }
 .g-i { grid-column: span 6; } .g-j { grid-column: span 6; }
+.g-k { grid-column: span 12; }
+.g-k img { aspect-ratio: 16 / 9; }
 
 /* roadmap */
 .phases { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -299,7 +301,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
 <!-- BEGIN GENERATED figures -->
 <div class="fig"><span class="v">0.57<small>%</small></span><span class="l">worst error against an independent radiosity solution of the measured Cornell box</span></div>
 <div class="fig"><span class="v">22</span><span class="l">MaterialX closure nodes with importance sampling, validated for energy on the GPU</span></div>
-<div class="fig"><span class="v">19</span><span class="l">gallery scenes rendered, timed and gated against baselines after every change</span></div>
+<div class="fig"><span class="v">22</span><span class="l">gallery scenes rendered, timed and gated against baselines after every change</span></div>
 <div class="fig"><span class="v">37</span><span class="l">test suites, from unit tests to end-to-end USD renders</span></div>
 <!-- END GENERATED figures -->
   </div>
@@ -747,7 +749,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
     <div class="group">
       <h3>Light and spectra</h3>
       <div class="row"><span class="f">UsdLux analytic lights<span class="muted">Rect, disk, sphere, cylinder and distant, sampled by next-event estimation</span></span><span class="pill ok">Shipped</span></div>
-      <div class="row"><span class="f">Caustics<span class="muted">Photons from distant lights, through and off smooth surfaces and into scattering water</span></span><span class="pill ok">Shipped</span></div>
+      <div class="row"><span class="f">Caustics<span class="muted">Photons from suns and lamps, through and off smooth surfaces and into scattering water</span></span><span class="pill ok">Shipped</span></div>
       <div class="row"><span class="f">Dome lights<span class="muted">HDR maps, importance-sampled where the light is</span></span><span class="pill ok">Shipped</span></div>
       <div class="row"><span class="f">Shaping and light linking<span class="muted">Cone and focus follow UsdLux's own formulas. lightLink and shadowLink collections are honoured</span></span><span class="pill ok">Shipped</span></div>
       <div class="row"><span class="f">Physical units<span class="muted">Lumens, watts and lux through the draft UsdLux photometric and radiometric APIs, delivered within 0.6%</span></span><span class="pill ok">Shipped</span></div>
@@ -810,16 +812,17 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
   </div>
   <div class="gallery">
 <!-- BEGIN GENERATED gallery -->
-<figure class="g-a"><img alt="The Cornell box, lit warm orange by its measured ceiling light, with red and green side walls and two white blocks" src="gallery/cornell_box.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>Cornell Box</b> · measured spectra · 20.5 s</figcaption></figure>
-<figure class="g-b"><img alt="A glass MaterialX shader ball holding the highlights of five rect lights" src="gallery/shader_ball_glass.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>StandardShaderBall Glass</b> · 33.1 s</figcaption></figure>
-<figure class="g-c"><img alt="A gold MaterialX shader ball reflecting its studio lights" src="gallery/shader_ball_gold.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>StandardShaderBall Gold</b> · 28.7 s</figcaption></figure>
-<figure class="g-d"><img alt="Pixar&#x27;s Kitchen Set interior with cabinets, table and clutter" src="gallery/pixar_kitchen.jpg" width="1024" height="611" loading="lazy" decoding="async"><figcaption><b>Pixar&#x27;s KitchenSet</b> · Z-up stage, instanced props · 17.6 s</figcaption></figure>
+<figure class="g-a"><img alt="The Cornell box, lit warm orange by its measured ceiling light, with red and green side walls and two white blocks" src="gallery/cornell_box.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>Cornell Box</b> · measured spectra · 21.3 s</figcaption></figure>
+<figure class="g-b"><img alt="A glass MaterialX shader ball holding the highlights of five rect lights" src="gallery/shader_ball_glass.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>StandardShaderBall Glass</b> · 36.9 s</figcaption></figure>
+<figure class="g-c"><img alt="A gold MaterialX shader ball reflecting its studio lights" src="gallery/shader_ball_gold.jpg" width="1024" height="1024" loading="lazy" decoding="async"><figcaption><b>StandardShaderBall Gold</b> · 32.6 s</figcaption></figure>
+<figure class="g-d"><img alt="Pixar&#x27;s Kitchen Set interior with cabinets, table and clutter" src="gallery/pixar_kitchen.jpg" width="1024" height="611" loading="lazy" decoding="async"><figcaption><b>Pixar&#x27;s KitchenSet</b> · Z-up stage, instanced props · 18.4 s</figcaption></figure>
 <figure class="g-e"><img alt="The OpenChessSet board and pieces lit by an HDR dome" src="gallery/chess_board.jpg" width="1024" height="611" loading="lazy" decoding="async"><figcaption><b>OpenChessSet</b> · lit by its dome alone · 20.3 s</figcaption></figure>
 <figure class="g-f"><img alt="The OpenPBR playground scene with many material variations" src="gallery/openpbr_playground.jpg" width="1024" height="768" loading="lazy" decoding="async"><figcaption><b>OpenPBR Playground</b> · 1 min 1 s</figcaption></figure>
-<figure class="g-g"><img alt="Collective Project 001 interior lit by a shaped spot light" src="gallery/collectiveproject001.jpg" width="1024" height="682" loading="lazy" decoding="async"><figcaption><b>Collective Project 001</b> · UsdLux spot shaping · 18.1 s</figcaption></figure>
-<figure class="g-h"><img alt="Cull volumes cutting a column into rings and slicing it on a slant" src="gallery/cull_volumes.jpg" width="1024" height="682" loading="lazy" decoding="async"><figcaption><b>Cull Volumes</b> · per-ray-kind culling · 12.4 s</figcaption></figure>
+<figure class="g-g"><img alt="Collective Project 001 interior lit by a shaped spot light" src="gallery/collectiveproject001.jpg" width="1024" height="682" loading="lazy" decoding="async"><figcaption><b>Collective Project 001</b> · UsdLux spot shaping · 18.7 s</figcaption></figure>
+<figure class="g-h"><img alt="Cull volumes cutting a column into rings and slicing it on a slant" src="gallery/cull_volumes.jpg" width="1024" height="682" loading="lazy" decoding="async"><figcaption><b>Cull Volumes</b> · per-ray-kind culling · 12.7 s</figcaption></figure>
 <figure class="g-i"><img alt="Pixar&#x27;s Kitchen Set half under water, with refracted sunlight crossing the furniture below the line" src="gallery/pixar_kitchen_flooded.jpg" width="1024" height="576" loading="lazy" decoding="async"><figcaption><b>Flooded KitchenSet</b> · camera half under water · 2 min 37 s</figcaption></figure>
 <figure class="g-j"><img alt="A rippled pool with a net of bright caustics over its floor and a red ball" src="gallery/caustics_pool.jpg" width="1024" height="576" loading="lazy" decoding="async"><figcaption><b>Caustics Pool</b> · photons from the sun · 50.5 s</figcaption></figure>
+<figure class="g-k"><img alt="A planted glass tank in a dark room, its shore sloping under clear water, lit by the lamp on its lid" src="gallery/terrarium.jpg" width="1024" height="682" loading="lazy" decoding="async"><figcaption><b>Terrarium</b> · one lamp, through its glass lid · 5 min 8 s</figcaption></figure>
 <!-- END GENERATED gallery -->
   </div>
 </section>

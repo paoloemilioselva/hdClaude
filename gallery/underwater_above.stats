@@ -38,11 +38,11 @@ deviceBytesPeak       674103296
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-25
-wallSeconds           16.665
-traceMs               9070
+wallSeconds           17.083
+traceMs               9078
 ingestMs              11
-publishMs             349
-subdivideMs           6
-materialMs            2205
+publishMs             399
+subdivideMs           12
+materialMs            2278
 textureMs             0
-outsideSeconds        7.235
+outsideSeconds        7.595

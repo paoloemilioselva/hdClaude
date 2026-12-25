@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "broadleafA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "broadleafA" (
+    assetInfo = {
+        asset identifier = @./broadleafA.usda@
+        string name = "broadleafA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/broadleafA.usdc@
+    )
+    {
+        over "leaves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </broadleafA/looks/leaf_broad>
+        }
+
+        over "stems" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </broadleafA/looks/stem>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_broad" (
+            prepend references = @./looks/leaf_broad.usda@
+        )
+        {
+        }
+
+        def "stem" (
+            prepend references = @./looks/stem.usda@
+        )
+        {
+        }
+    }
+}
+

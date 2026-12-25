@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "rockB"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "rockB" (
+    assetInfo = {
+        asset identifier = @./rockB.usda@
+        string name = "rockB"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/rockB.usdc@
+    )
+    {
+        over "rock" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </rockB/looks/stone_grey>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "stone_grey" (
+            prepend references = @./looks/stone_grey.usda@
+        )
+        {
+        }
+    }
+}
+

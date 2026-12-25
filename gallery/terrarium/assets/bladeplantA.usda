@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "bladeplantA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "bladeplantA" (
+    assetInfo = {
+        asset identifier = @./bladeplantA.usda@
+        string name = "bladeplantA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/bladeplantA.usdc@
+    )
+    {
+        over "leaves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </bladeplantA/looks/leaf_blade>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_blade" (
+            prepend references = @./looks/leaf_blade.usda@
+        )
+        {
+        }
+    }
+}
+

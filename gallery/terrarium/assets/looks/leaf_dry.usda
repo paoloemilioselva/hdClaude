@@ -1,0 +1,55 @@
+#usda 1.0
+(
+    defaultPrim = "leaf_dry"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "leaf_dry"
+{
+    token outputs:mtlx:surface.connect = </leaf_dry/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_texcoord_vector2"
+        float2 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_image_color3"
+        asset inputs:file = @../../textures/leaf_dry.jpg@ (
+            colorSpace = "srgb_texture"
+        )
+        float2 inputs:texcoord.connect = </leaf_dry/n01.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_constant_color3"
+        color3f inputs:value = (1, 1, 1)
+        color3f outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_multiply_color3"
+        color3f inputs:in1.connect = </leaf_dry/n02.outputs:out>
+        color3f inputs:in2.connect = </leaf_dry/n03.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </leaf_dry/n04.outputs:out>
+        bool inputs:geometry_thin_walled = 1
+        float inputs:specular_ior = 1.42
+        float inputs:specular_roughness = 0.55
+        color3f inputs:subsurface_color.connect = </leaf_dry/n04.outputs:out>
+        float inputs:subsurface_weight = 1
+        token outputs:out
+    }
+}
+

@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "mangroveLeafC"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "mangroveLeafC" (
+    assetInfo = {
+        asset identifier = @./mangroveLeafC.usda@
+        string name = "mangroveLeafC"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/mangroveLeafC.usdc@
+    )
+    {
+        over "blade" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </mangroveLeafC/looks/leaf_mangrove>
+        }
+
+        over "stalk" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </mangroveLeafC/looks/stem>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_mangrove" (
+            prepend references = @./looks/leaf_mangrove.usda@
+        )
+        {
+        }
+
+        def "stem" (
+            prepend references = @./looks/stem.usda@
+        )
+        {
+        }
+    }
+}
+

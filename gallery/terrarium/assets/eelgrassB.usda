@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "eelgrassB"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "eelgrassB" (
+    assetInfo = {
+        asset identifier = @./eelgrassB.usda@
+        string name = "eelgrassB"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/eelgrassB.usdc@
+    )
+    {
+        over "leaves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </eelgrassB/looks/leaf_water>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_water" (
+            prepend references = @./looks/leaf_water.usda@
+        )
+        {
+        }
+    }
+}
+

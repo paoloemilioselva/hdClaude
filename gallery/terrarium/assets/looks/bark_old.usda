@@ -1,0 +1,388 @@
+#usda 1.0
+(
+    defaultPrim = "bark_old"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "bark_old"
+{
+    token outputs:mtlx:surface.connect = </bark_old/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_texcoord_vector2"
+        float2 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_extract_vector2"
+        float2 inputs:in.connect = </bark_old/n01.outputs:out>
+        int inputs:index = 0
+        float outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.8
+        float inputs:in.connect = </bark_old/n02.outputs:out>
+        float inputs:low = 0.05
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.022, 0.013, 0.009)
+        color3f inputs:fg = (0.17, 0.115, 0.075)
+        float inputs:mix.connect = </bark_old/n03.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (0.7, 0.7, 0.7)
+        float3 outputs:out
+    }
+
+    def Shader "n07"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </bark_old/n06.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n08"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n07.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n09"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.85
+        float inputs:in.connect = </bark_old/n08.outputs:out>
+        float inputs:low = 0.55
+        float outputs:out
+    }
+
+    def Shader "n10"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </bark_old/n04.outputs:out>
+        color3f inputs:fg = (0.3, 0.13, 0.055)
+        float inputs:mix.connect = </bark_old/n09.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n11"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (1.6, 1.6, 1.6)
+        float3 outputs:out
+    }
+
+    def Shader "n12"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 5
+        float3 inputs:position.connect = </bark_old/n11.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n13"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n12.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n14"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.74
+        float inputs:in.connect = </bark_old/n13.outputs:out>
+        float inputs:low = 0.62
+        float outputs:out
+    }
+
+    def Shader "n15"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.8
+        float inputs:in.connect = </bark_old/n02.outputs:out>
+        float inputs:low = 0.35
+        float outputs:out
+    }
+
+    def Shader "n16"
+    {
+        uniform token info:id = "ND_multiply_float"
+        float inputs:in1.connect = </bark_old/n14.outputs:out>
+        float inputs:in2.connect = </bark_old/n15.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n17"
+    {
+        uniform token info:id = "ND_multiply_float"
+        float inputs:in1.connect = </bark_old/n16.outputs:out>
+        float inputs:in2 = 0.8
+        float outputs:out
+    }
+
+    def Shader "n18"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </bark_old/n10.outputs:out>
+        color3f inputs:fg = (0.3, 0.33, 0.24)
+        float inputs:mix.connect = </bark_old/n17.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n19"
+    {
+        uniform token info:id = "ND_extract_vector3"
+        float3 inputs:in.connect = </bark_old/n05.outputs:out>
+        int inputs:index = 1
+        float outputs:out
+    }
+
+    def Shader "n20"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (1.2, 1.2, 1.2)
+        float3 outputs:out
+    }
+
+    def Shader "n21"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 1.6
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </bark_old/n20.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n22"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n21.outputs:out>
+        float inputs:in2 = 0
+        float outputs:out
+    }
+
+    def Shader "n23"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n19.outputs:out>
+        float inputs:in2.connect = </bark_old/n22.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n24"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 11.3
+        float inputs:in.connect = </bark_old/n23.outputs:out>
+        float inputs:low = 9.5
+        float outputs:out
+    }
+
+    def Shader "n25"
+    {
+        uniform token info:id = "ND_subtract_float"
+        float inputs:in1 = 1
+        float inputs:in2.connect = </bark_old/n24.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n26"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (2.2, 2.2, 2.2)
+        float3 outputs:out
+    }
+
+    def Shader "n27"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </bark_old/n26.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n28"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n27.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n29"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.7
+        float inputs:in.connect = </bark_old/n28.outputs:out>
+        float inputs:low = 0.35
+        float outputs:out
+    }
+
+    def Shader "n30"
+    {
+        uniform token info:id = "ND_multiply_float"
+        float inputs:in1.connect = </bark_old/n25.outputs:out>
+        float inputs:in2.connect = </bark_old/n29.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n31"
+    {
+        uniform token info:id = "ND_multiply_float"
+        float inputs:in1.connect = </bark_old/n30.outputs:out>
+        float inputs:in2 = 0.75
+        float outputs:out
+    }
+
+    def Shader "n32"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </bark_old/n18.outputs:out>
+        color3f inputs:fg = (0.06, 0.085, 0.025)
+        float inputs:mix.connect = </bark_old/n31.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n33"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (9, 9, 9)
+        float3 outputs:out
+    }
+
+    def Shader "n34"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.4
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </bark_old/n33.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n35"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n34.outputs:out>
+        float inputs:in2 = 1
+        float outputs:out
+    }
+
+    def Shader "n36"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </bark_old/n32.outputs:out>
+        float inputs:in2.connect = </bark_old/n35.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n37"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </bark_old/n05.outputs:out>
+        float3 inputs:in2 = (0.9, 0.9, 0.9)
+        float3 outputs:out
+    }
+
+    def Shader "n38"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 1.28
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </bark_old/n37.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n39"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n38.outputs:out>
+        float inputs:in2 = 0
+        float outputs:out
+    }
+
+    def Shader "n40"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </bark_old/n19.outputs:out>
+        float inputs:in2.connect = </bark_old/n39.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n41"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 12.4
+        float inputs:in.connect = </bark_old/n40.outputs:out>
+        float inputs:low = 11.2
+        float outputs:out
+    }
+
+    def Shader "n42"
+    {
+        uniform token info:id = "ND_mix_float"
+        float inputs:bg = 0.55
+        float inputs:fg = 1
+        float inputs:mix.connect = </bark_old/n41.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n43"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </bark_old/n36.outputs:out>
+        float inputs:in2.connect = </bark_old/n42.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n44"
+    {
+        uniform token info:id = "ND_mix_float"
+        float inputs:bg = 0.18
+        float inputs:fg = 0.68
+        float inputs:mix.connect = </bark_old/n41.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </bark_old/n43.outputs:out>
+        float inputs:specular_roughness.connect = </bark_old/n44.outputs:out>
+        token outputs:out
+    }
+}
+

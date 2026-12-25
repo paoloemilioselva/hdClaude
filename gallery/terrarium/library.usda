@@ -1,0 +1,328 @@
+#usda 1.0
+(
+    "Every asset of the terrarium, once, as a class. Nothing here is drawn: what stands in the scene inherits from it, so an opinion on a class reaches every one of its placements."
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+class "_class_"
+{
+    class "tank" (
+        prepend references = @./assets/tank.usda@
+    )
+    {
+    }
+
+    class "water" (
+        prepend references = @./assets/water.usda@
+    )
+    {
+    }
+
+    class "ground" (
+        prepend references = @./assets/ground.usda@
+    )
+    {
+    }
+
+    class "lamp" (
+        prepend references = @./assets/lamp.usda@
+    )
+    {
+    }
+
+    class "table" (
+        prepend references = @./assets/table.usda@
+    )
+    {
+    }
+
+    class "mangrove" (
+        prepend references = @./assets/mangrove.usda@
+    )
+    {
+    }
+
+    class "oldTrunk" (
+        prepend references = @./assets/oldTrunk.usda@
+    )
+    {
+    }
+
+    class "driftwood" (
+        prepend references = @./assets/driftwood.usda@
+    )
+    {
+    }
+
+    class "mangroveLeafA" (
+        prepend references = @./assets/mangroveLeafA.usda@
+    )
+    {
+    }
+
+    class "mangroveLeafB" (
+        prepend references = @./assets/mangroveLeafB.usda@
+    )
+    {
+    }
+
+    class "mangroveLeafC" (
+        prepend references = @./assets/mangroveLeafC.usda@
+    )
+    {
+    }
+
+    class "seedlingA" (
+        prepend references = @./assets/seedlingA.usda@
+    )
+    {
+    }
+
+    class "seedlingB" (
+        prepend references = @./assets/seedlingB.usda@
+    )
+    {
+    }
+
+    class "broadleafA" (
+        prepend references = @./assets/broadleafA.usda@
+    )
+    {
+    }
+
+    class "broadleafB" (
+        prepend references = @./assets/broadleafB.usda@
+    )
+    {
+    }
+
+    class "bladeplantA" (
+        prepend references = @./assets/bladeplantA.usda@
+    )
+    {
+    }
+
+    class "bladeplantB" (
+        prepend references = @./assets/bladeplantB.usda@
+    )
+    {
+    }
+
+    class "bladeplantC" (
+        prepend references = @./assets/bladeplantC.usda@
+    )
+    {
+    }
+
+    class "trailerA" (
+        prepend references = @./assets/trailerA.usda@
+    )
+    {
+    }
+
+    class "trailerB" (
+        prepend references = @./assets/trailerB.usda@
+    )
+    {
+    }
+
+    class "fernA" (
+        prepend references = @./assets/fernA.usda@
+    )
+    {
+    }
+
+    class "fernB" (
+        prepend references = @./assets/fernB.usda@
+    )
+    {
+    }
+
+    class "creeperA" (
+        prepend references = @./assets/creeperA.usda@
+    )
+    {
+    }
+
+    class "creeperB" (
+        prepend references = @./assets/creeperB.usda@
+    )
+    {
+    }
+
+    class "grassA" (
+        prepend references = @./assets/grassA.usda@
+    )
+    {
+    }
+
+    class "grassB" (
+        prepend references = @./assets/grassB.usda@
+    )
+    {
+    }
+
+    class "mossA" (
+        prepend references = @./assets/mossA.usda@
+    )
+    {
+    }
+
+    class "mossB" (
+        prepend references = @./assets/mossB.usda@
+    )
+    {
+    }
+
+    class "eelgrassA" (
+        prepend references = @./assets/eelgrassA.usda@
+    )
+    {
+    }
+
+    class "eelgrassB" (
+        prepend references = @./assets/eelgrassB.usda@
+    )
+    {
+    }
+
+    class "duckweedA" (
+        prepend references = @./assets/duckweedA.usda@
+    )
+    {
+    }
+
+    class "duckweedB" (
+        prepend references = @./assets/duckweedB.usda@
+    )
+    {
+    }
+
+    class "lilyA" (
+        prepend references = @./assets/lilyA.usda@
+    )
+    {
+    }
+
+    class "lilyB" (
+        prepend references = @./assets/lilyB.usda@
+    )
+    {
+    }
+
+    class "mushroomA" (
+        prepend references = @./assets/mushroomA.usda@
+    )
+    {
+    }
+
+    class "pebbleA" (
+        prepend references = @./assets/pebbleA.usda@
+    )
+    {
+    }
+
+    class "pebbleB" (
+        prepend references = @./assets/pebbleB.usda@
+    )
+    {
+    }
+
+    class "pebbleC" (
+        prepend references = @./assets/pebbleC.usda@
+    )
+    {
+    }
+
+    class "pebbleD" (
+        prepend references = @./assets/pebbleD.usda@
+    )
+    {
+    }
+
+    class "rockA" (
+        prepend references = @./assets/rockA.usda@
+    )
+    {
+    }
+
+    class "rockB" (
+        prepend references = @./assets/rockB.usda@
+    )
+    {
+    }
+
+    class "crumbA" (
+        prepend references = @./assets/crumbA.usda@
+    )
+    {
+    }
+
+    class "crumbB" (
+        prepend references = @./assets/crumbB.usda@
+    )
+    {
+    }
+
+    class "chipA" (
+        prepend references = @./assets/chipA.usda@
+    )
+    {
+    }
+
+    class "chipB" (
+        prepend references = @./assets/chipB.usda@
+    )
+    {
+    }
+
+    class "chipC" (
+        prepend references = @./assets/chipC.usda@
+    )
+    {
+    }
+
+    class "deadLeafA" (
+        prepend references = @./assets/deadLeafA.usda@
+    )
+    {
+    }
+
+    class "deadLeafB" (
+        prepend references = @./assets/deadLeafB.usda@
+    )
+    {
+    }
+
+    class "deadLeafC" (
+        prepend references = @./assets/deadLeafC.usda@
+    )
+    {
+    }
+
+    class "twigA" (
+        prepend references = @./assets/twigA.usda@
+    )
+    {
+    }
+
+    class "snailShell" (
+        prepend references = @./assets/snailShell.usda@
+    )
+    {
+    }
+
+    class "dropletA" (
+        prepend references = @./assets/dropletA.usda@
+    )
+    {
+    }
+
+    class "dropletB" (
+        prepend references = @./assets/dropletB.usda@
+    )
+    {
+    }
+}
+

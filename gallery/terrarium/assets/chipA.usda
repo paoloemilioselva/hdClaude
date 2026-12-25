@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "chipA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "chipA" (
+    assetInfo = {
+        asset identifier = @./chipA.usda@
+        string name = "chipA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/chipA.usdc@
+    )
+    {
+        over "chip" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </chipA/looks/chip>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "chip" (
+            prepend references = @./looks/chip.usda@
+        )
+        {
+        }
+    }
+}
+

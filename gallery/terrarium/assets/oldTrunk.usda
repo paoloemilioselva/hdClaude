@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "oldTrunk"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "oldTrunk" (
+    assetInfo = {
+        asset identifier = @./oldTrunk.usda@
+        string name = "oldTrunk"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/oldTrunk.usdc@
+    )
+    {
+        over "wood" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </oldTrunk/looks/bark_old>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "bark_old" (
+            prepend references = @./looks/bark_old.usda@
+        )
+        {
+        }
+    }
+}
+

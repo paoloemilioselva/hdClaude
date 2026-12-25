@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "lamp_black"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "lamp_black"
+{
+    token outputs:mtlx:surface.connect = </lamp_black/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color = (0.018, 0.018, 0.02)
+        float inputs:specular_roughness = 0.38
+        token outputs:out
+    }
+}
+

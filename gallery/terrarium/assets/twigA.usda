@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "twigA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "twigA" (
+    assetInfo = {
+        asset identifier = @./twigA.usda@
+        string name = "twigA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/twigA.usdc@
+    )
+    {
+        over "twig" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </twigA/looks/bark_old>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "bark_old" (
+            prepend references = @./looks/bark_old.usda@
+        )
+        {
+        }
+    }
+}
+

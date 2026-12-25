@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "pebbleD"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "pebbleD" (
+    assetInfo = {
+        asset identifier = @./pebbleD.usda@
+        string name = "pebbleD"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/pebbleD.usdc@
+    )
+    {
+        over "stone" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </pebbleD/looks/stone_dark>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "stone_dark" (
+            prepend references = @./looks/stone_dark.usda@
+        )
+        {
+        }
+    }
+}
+

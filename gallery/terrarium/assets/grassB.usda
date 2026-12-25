@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "grassB"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "grassB" (
+    assetInfo = {
+        asset identifier = @./grassB.usda@
+        string name = "grassB"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/grassB.usdc@
+    )
+    {
+        over "blades" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </grassB/looks/grass>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "grass" (
+            prepend references = @./looks/grass.usda@
+        )
+        {
+        }
+    }
+}
+

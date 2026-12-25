@@ -1,0 +1,82 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+    subLayers = [
+        @./terrarium/layout.usdc@,
+        @./terrarium/library.usda@
+    ]
+)
+
+# A planted glass tank, 60 by 36 by 40 cm, whose ground slopes from a hand's depth
+# of water up to a small shore and a mangrove. One spot light, in the lamp on its
+# lid, is all the light there is.
+#
+# How it is put together:
+#   terrarium/assets/*.usda   one file an asset, its materials in assets/looks
+#   terrarium/library.usda    each of them once, as a class: /_class_/<asset>
+#   terrarium/layout.usdc     what stands where. /World/<asset>001 and so on are
+#                             instances that inherit from those classes, and so
+#                             are the prototypes of every PointInstancer
+# so an opinion on a class, here or in a layer over this one, reaches every
+# placement of it:
+#
+#   over "_class_" { over "lilyA" { ... } }
+#
+# All of terrarium/ is written by scripts/generate_terrarium.py.
+#
+# What the lamp does under the water, through the panes and off them are caustics
+# from a lamp (docs/caustics.md); HDCLAUDE_CAUSTIC_LAMPS=0 leaves them out. A path
+# through a pane, the water and a leaf is long: give it HDCLAUDE_MAX_BOUNCES=16.
+
+over "World"
+{
+    # The lamp's opening is 3.2 cm in radius, and the light fills it. It faces down.
+    def DiskLight "spot" (
+        prepend apiSchemas = ["ShapingAPI"]
+    )
+    {
+        float inputs:radius = 3
+        float inputs:intensity = 1250
+        color3f inputs:color = (1, 0.965, 0.92)
+        float inputs:shaping:cone:angle = 78
+        float inputs:shaping:cone:softness = 0.6
+        double3 xformOp:translate = (-2, 40.785, 5)
+        float3 xformOp:rotateXYZ = (-90, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    # From the corner, as the tank is seen in a dark room.
+    def Camera "camera"
+    {
+        float2 clippingRange = (1, 10000)
+        float focalLength = 39
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        matrix4d xformOp:transform = ( (0.843227, 0.000000, 0.537557, 0), (0.110884, 0.978494, -0.173935, 0), (-0.525997, 0.206273, 0.825093, 0), (-52.000000, 36.000000, 80.000000, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    # Close to the front pane, along the water's surface to the shore.
+    def Camera "shore"
+    {
+        float2 clippingRange = (1, 10000)
+        float focalLength = 40
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        matrix4d xformOp:transform = ( (0.907959, 0.000000, 0.419058, 0), (0.019491, 0.998918, -0.042231, 0), (-0.418605, 0.046512, 0.906977, 0), (-19.000000, 15.500000, 37.000000, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    # The large leaves with the lamp behind them.
+    def Camera "leaves"
+    {
+        float2 clippingRange = (1, 10000)
+        float focalLength = 60
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        matrix4d xformOp:transform = ( (0.894427, 0.000000, 0.447214, 0), (-0.007406, 0.999863, 0.014813, 0), (-0.447152, -0.016561, 0.894305, 0), (-4.000000, 20.000000, 33.000000, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

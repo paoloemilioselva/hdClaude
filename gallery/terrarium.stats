@@ -1,0 +1,48 @@
+# hdClaude render stats -- terrarium.usda
+#
+# Reported by the renderer through GetRenderStats(), not measured
+# from outside: only it knows what it is holding, and only it knows
+# the moment a frame holds all of it at once.
+#
+# Times are total work summed across Hydra's worker threads, so a
+# stage can exceed the frame's wall time -- that is threads working
+# at once, not an error.
+#
+# traceMs is the path tracing itself, summed over the progressive
+# calls. outsideSeconds is the wall time that trace, ingest and
+# publish do not claim: opening the stage, plugin discovery, the
+# scene index, writing the EXR and
+# tearing the device down, none of which the renderer can see.
+#
+# Regenerate with: render_gallery.bat -Scene terrarium
+
+[scene]
+settings              1024 px wide, 4096 spp, 32/update, 16 bounces, subdiv 2
+instances             67046
+triangles             257953494
+blasBuilt             68
+blasReused            18
+meshesRefined         0
+subdivideInputPoints  0
+subdivideOutputPoints 0
+materialsCompiled     33
+texturesLoaded        6
+textureBytes          14155776
+cameraRays            2860515328
+tracedRays            12790824575
+shadowRays            1630163016
+rayHash               226550147282660430
+hitHash               14332771243706339700
+deviceBytesPeak       966000640
+
+[cost]
+device                NVIDIA GeForce RTX 5060 Ti
+measured              2026-12-25
+wallSeconds           308.099
+traceMs               285487
+ingestMs              15
+publishMs             1295
+subdivideMs           0
+materialMs            91030
+textureMs             0
+outsideSeconds        21.302

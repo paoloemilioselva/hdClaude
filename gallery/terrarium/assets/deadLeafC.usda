@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "deadLeafC"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "deadLeafC" (
+    assetInfo = {
+        asset identifier = @./deadLeafC.usda@
+        string name = "deadLeafC"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/deadLeafC.usdc@
+    )
+    {
+        over "leaf" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </deadLeafC/looks/leaf_red>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_red" (
+            prepend references = @./looks/leaf_red.usda@
+        )
+        {
+        }
+    }
+}
+

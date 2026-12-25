@@ -1,0 +1,135 @@
+#usda 1.0
+(
+    defaultPrim = "driftwood"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "driftwood"
+{
+    token outputs:mtlx:surface.connect = </driftwood/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_texcoord_vector2"
+        float2 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_extract_vector2"
+        float2 inputs:in.connect = </driftwood/n01.outputs:out>
+        int inputs:index = 0
+        float outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.7
+        float inputs:in.connect = </driftwood/n02.outputs:out>
+        float inputs:low = 0
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.13, 0.05, 0.02)
+        color3f inputs:fg = (0.52, 0.27, 0.12)
+        float inputs:mix.connect = </driftwood/n03.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </driftwood/n05.outputs:out>
+        float3 inputs:in2 = (0.9, 0.9, 0.9)
+        float3 outputs:out
+    }
+
+    def Shader "n07"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </driftwood/n06.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n08"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </driftwood/n07.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n09"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.9
+        float inputs:in.connect = </driftwood/n08.outputs:out>
+        float inputs:low = 0.5
+        float outputs:out
+    }
+
+    def Shader "n10"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </driftwood/n04.outputs:out>
+        color3f inputs:fg = (0.62, 0.4, 0.23)
+        float inputs:mix.connect = </driftwood/n09.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n11"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </driftwood/n05.outputs:out>
+        float3 inputs:in2 = (7, 7, 7)
+        float3 outputs:out
+    }
+
+    def Shader "n12"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.424
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </driftwood/n11.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n13"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </driftwood/n12.outputs:out>
+        float inputs:in2 = 0.985
+        float outputs:out
+    }
+
+    def Shader "n14"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </driftwood/n10.outputs:out>
+        float inputs:in2.connect = </driftwood/n13.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </driftwood/n14.outputs:out>
+        float inputs:specular_roughness = 0.6
+        token outputs:out
+    }
+}
+

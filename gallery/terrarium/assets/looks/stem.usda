@@ -1,0 +1,61 @@
+#usda 1.0
+(
+    defaultPrim = "stem"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "stem"
+{
+    token outputs:mtlx:surface.connect = </stem/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </stem/n01.outputs:out>
+        float3 inputs:in2 = (1.1, 1.1, 1.1)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </stem/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </stem/n03.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.1, 0.22, 0.035)
+        color3f inputs:fg = (0.24, 0.2, 0.06)
+        float inputs:mix.connect = </stem/n04.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </stem/n05.outputs:out>
+        float inputs:specular_roughness = 0.35
+        token outputs:out
+    }
+}
+

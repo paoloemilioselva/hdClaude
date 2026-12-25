@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "foam"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "foam"
+{
+    token outputs:mtlx:surface.connect = </foam/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color = (0.012, 0.012, 0.013)
+        float inputs:specular_roughness = 0.8
+        token outputs:out
+    }
+}
+

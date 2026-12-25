@@ -74,6 +74,9 @@ GALLERY = [
      "furniture below the line"),
     ("g-j", "Caustics Pool", "caustics_pool.jpg", "photons from the sun",
      "A rippled pool with a net of bright caustics over its floor and a red ball"),
+    ("g-k", "Terrarium", "terrarium.jpg", "one lamp, through its glass lid",
+     "A planted glass tank in a dark room, its shore sloping under clear water, lit "
+     "by the lamp on its lid"),
 ]
 
 STATE_CLASS = {

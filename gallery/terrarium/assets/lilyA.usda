@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "lilyA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "lilyA" (
+    assetInfo = {
+        asset identifier = @./lilyA.usda@
+        string name = "lilyA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/lilyA.usdc@
+    )
+    {
+        over "pad" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </lilyA/looks/leaf_round>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_round" (
+            prepend references = @./looks/leaf_round.usda@
+        )
+        {
+        }
+    }
+}
+

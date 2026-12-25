@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "mossA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "mossA" (
+    assetInfo = {
+        asset identifier = @./mossA.usda@
+        string name = "mossA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/mossA.usdc@
+    )
+    {
+        over "cushion" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </mossA/looks/moss>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "moss" (
+            prepend references = @./looks/moss.usda@
+        )
+        {
+        }
+    }
+}
+

@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "mangrove"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "mangrove" (
+    assetInfo = {
+        asset identifier = @./mangrove.usda@
+        string name = "mangrove"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/mangrove.usdc@
+    )
+    {
+        over "wood" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </mangrove/looks/bark_mangrove>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "bark_mangrove" (
+            prepend references = @./looks/bark_mangrove.usda@
+        )
+        {
+        }
+    }
+}
+

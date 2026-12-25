@@ -1,0 +1,219 @@
+#usda 1.0
+(
+    defaultPrim = "soil"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "soil"
+{
+    token outputs:mtlx:surface.connect = </soil/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </soil/n01.outputs:out>
+        float3 inputs:in2 = (7, 7, 7)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </soil/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </soil/n03.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.012, 0.007, 0.0045)
+        color3f inputs:fg = (0.075, 0.045, 0.027)
+        float inputs:mix.connect = </soil/n04.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </soil/n01.outputs:out>
+        float3 inputs:in2 = (9, 9, 9)
+        float3 outputs:out
+    }
+
+    def Shader "n07"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </soil/n06.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n08"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </soil/n07.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n09"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.065, 0.045, 0.026)
+        color3f inputs:fg = (0.25, 0.185, 0.115)
+        float inputs:mix.connect = </soil/n08.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n10"
+    {
+        uniform token info:id = "ND_texcoord_vector2"
+        float2 outputs:out
+    }
+
+    def Shader "n11"
+    {
+        uniform token info:id = "ND_extract_vector2"
+        float2 inputs:in.connect = </soil/n10.outputs:out>
+        int inputs:index = 0
+        float outputs:out
+    }
+
+    def Shader "n12"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg.connect = </soil/n05.outputs:out>
+        color3f inputs:fg.connect = </soil/n09.outputs:out>
+        float inputs:mix.connect = </soil/n11.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n13"
+    {
+        uniform token info:id = "ND_extract_vector2"
+        float2 inputs:in.connect = </soil/n10.outputs:out>
+        int inputs:index = 1
+        float outputs:out
+    }
+
+    def Shader "n14"
+    {
+        uniform token info:id = "ND_mix_float"
+        float inputs:bg = 0.45
+        float inputs:fg = 1.1
+        float inputs:mix.connect = </soil/n13.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n15"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </soil/n12.outputs:out>
+        float inputs:in2.connect = </soil/n14.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n16"
+    {
+        uniform token info:id = "ND_extract_vector3"
+        float3 inputs:in.connect = </soil/n01.outputs:out>
+        int inputs:index = 1
+        float outputs:out
+    }
+
+    def Shader "n17"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </soil/n01.outputs:out>
+        float3 inputs:in2 = (0.9, 0.9, 0.9)
+        float3 outputs:out
+    }
+
+    def Shader "n18"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 1.28
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </soil/n17.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n19"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </soil/n18.outputs:out>
+        float inputs:in2 = 0
+        float outputs:out
+    }
+
+    def Shader "n20"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </soil/n16.outputs:out>
+        float inputs:in2.connect = </soil/n19.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n21"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 12.4
+        float inputs:in.connect = </soil/n20.outputs:out>
+        float inputs:low = 11.2
+        float outputs:out
+    }
+
+    def Shader "n22"
+    {
+        uniform token info:id = "ND_mix_float"
+        float inputs:bg = 0.6
+        float inputs:fg = 1
+        float inputs:mix.connect = </soil/n21.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n23"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </soil/n15.outputs:out>
+        float inputs:in2.connect = </soil/n22.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n24"
+    {
+        uniform token info:id = "ND_mix_float"
+        float inputs:bg = 0.18
+        float inputs:fg = 0.85
+        float inputs:mix.connect = </soil/n21.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </soil/n23.outputs:out>
+        float inputs:specular_roughness.connect = </soil/n24.outputs:out>
+        token outputs:out
+    }
+}
+

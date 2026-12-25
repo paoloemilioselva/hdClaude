@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "moss"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "moss"
+{
+    token outputs:mtlx:surface.connect = </moss/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </moss/n01.outputs:out>
+        float3 inputs:in2 = (3, 3, 3)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </moss/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </moss/n03.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.045, 0.11, 0.012)
+        color3f inputs:fg = (0.17, 0.27, 0.035)
+        float inputs:mix.connect = </moss/n04.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </moss/n05.outputs:out>
+        bool inputs:geometry_thin_walled = 1
+        float inputs:specular_roughness = 0.6
+        color3f inputs:subsurface_color.connect = </moss/n05.outputs:out>
+        float inputs:subsurface_weight = 1
+        token outputs:out
+    }
+}
+

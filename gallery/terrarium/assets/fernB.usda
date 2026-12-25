@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "fernB"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "fernB" (
+    assetInfo = {
+        asset identifier = @./fernB.usda@
+        string name = "fernB"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/fernB.usdc@
+    )
+    {
+        over "leaves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </fernB/looks/leaf_fern>
+        }
+
+        over "stems" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </fernB/looks/stem>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_fern" (
+            prepend references = @./looks/leaf_fern.usda@
+        )
+        {
+        }
+
+        def "stem" (
+            prepend references = @./looks/stem.usda@
+        )
+        {
+        }
+    }
+}
+

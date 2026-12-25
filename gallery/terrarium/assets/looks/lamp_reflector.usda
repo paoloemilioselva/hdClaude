@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "lamp_reflector"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "lamp_reflector"
+{
+    token outputs:mtlx:surface.connect = </lamp_reflector/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color = (0.86, 0.86, 0.86)
+        float inputs:base_metalness = 1
+        float inputs:specular_roughness = 0.3
+        token outputs:out
+    }
+}
+

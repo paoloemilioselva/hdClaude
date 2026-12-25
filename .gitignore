@@ -41,6 +41,9 @@
 # 27 MB of FFT waves, written by scripts/generate_flooded_kitchen.py.
 /gallery/pixar_kitchen_flooded_water.usdc
 
+# 36 MB of plants, wood and ground, written by scripts/generate_terrarium.py.
+/gallery/terrarium/assets/geometry/
+
 # ---------------------------------------------------------------------------
 # Secrets. Never commit credentials or API keys.
 # ---------------------------------------------------------------------------

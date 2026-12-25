@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "mushroomA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "mushroomA" (
+    assetInfo = {
+        asset identifier = @./mushroomA.usda@
+        string name = "mushroomA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/mushroomA.usdc@
+    )
+    {
+        over "cluster" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </mushroomA/looks/mushroom>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "mushroom" (
+            prepend references = @./looks/mushroom.usda@
+        )
+        {
+        }
+    }
+}
+

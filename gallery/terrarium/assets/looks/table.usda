@@ -1,0 +1,95 @@
+#usda 1.0
+(
+    defaultPrim = "table"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "table"
+{
+    token outputs:mtlx:surface.connect = </table/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </table/n01.outputs:out>
+        float3 inputs:in2 = (6, 6, 6)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.4
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </table/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </table/n03.outputs:out>
+        float inputs:in2 = 1
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </table/n01.outputs:out>
+        float3 inputs:in2 = (0.12, 0.12, 0.12)
+        float3 outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 4
+        float3 inputs:position.connect = </table/n05.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n07"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </table/n06.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n08"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.045, 0.048, 0.055)
+        color3f inputs:fg = (0.075, 0.08, 0.09)
+        float inputs:mix.connect = </table/n07.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "n09"
+    {
+        uniform token info:id = "ND_multiply_color3FA"
+        color3f inputs:in1.connect = </table/n08.outputs:out>
+        float inputs:in2.connect = </table/n04.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </table/n09.outputs:out>
+        float inputs:specular_roughness = 0.55
+        float inputs:specular_weight = 0.6
+        token outputs:out
+    }
+}
+

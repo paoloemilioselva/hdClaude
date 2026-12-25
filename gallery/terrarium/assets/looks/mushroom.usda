@@ -1,0 +1,47 @@
+#usda 1.0
+(
+    defaultPrim = "mushroom"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "mushroom"
+{
+    token outputs:mtlx:surface.connect = </mushroom/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_texcoord_vector2"
+        float2 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_extract_vector2"
+        float2 inputs:in.connect = </mushroom/n01.outputs:out>
+        int inputs:index = 1
+        float outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.72, 0.52, 0.32)
+        color3f inputs:fg = (0.9, 0.8, 0.64)
+        float inputs:mix.connect = </mushroom/n02.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </mushroom/n03.outputs:out>
+        float inputs:specular_roughness = 0.4
+        color3f inputs:subsurface_color.connect = </mushroom/n03.outputs:out>
+        float inputs:subsurface_radius = 0.12
+        color3f inputs:subsurface_radius_scale = (1, 0.6, 0.35)
+        float inputs:subsurface_weight = 1
+        token outputs:out
+    }
+}
+

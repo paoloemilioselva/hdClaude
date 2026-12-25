@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "droplet"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "droplet"
+{
+    token outputs:mtlx:surface.connect = </droplet/surface.outputs:out>
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color = (1, 1, 1)
+        float inputs:specular_ior = 1.333
+        float inputs:specular_roughness = 0
+        color3f inputs:transmission_color = (1, 1, 1)
+        float inputs:transmission_weight = 1
+        token outputs:out
+    }
+}
+

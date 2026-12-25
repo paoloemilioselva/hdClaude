@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "trailerA"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "trailerA" (
+    assetInfo = {
+        asset identifier = @./trailerA.usda@
+        string name = "trailerA"
+    }
+    kind = "component"
+)
+{
+    def "geometry" (
+        prepend references = @./geometry/trailerA.usdc@
+    )
+    {
+        over "leaves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </trailerA/looks/leaf_round>
+        }
+
+        over "stems" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </trailerA/looks/stem>
+        }
+    }
+
+    def Scope "looks"
+    {
+        def "leaf_round" (
+            prepend references = @./looks/leaf_round.usda@
+        )
+        {
+        }
+
+        def "stem" (
+            prepend references = @./looks/stem.usda@
+        )
+        {
+        }
+    }
+}
+

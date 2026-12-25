@@ -89,7 +89,12 @@ $scenes = @(
     [pscustomobject]@{ Key = 'underwater_split';       Title = 'Underwater, Split';            Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Stage = (Join-Path $galleryRoot 'underwater.usda') },
     [pscustomobject]@{ Key = 'caustics_pool';          Title = 'Caustics Pool';                Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y' },
     # The scene has no camera of its own, so the stage named adds one to it.
-    [pscustomobject]@{ Key = 'pixar_kitchen_flooded';  Title = 'Flooded KitchenSet';           Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Z'; Stage = (Join-Path $galleryRoot 'pixar_kitchen_flooded_camera.usda') }
+    [pscustomobject]@{ Key = 'pixar_kitchen_flooded';  Title = 'Flooded KitchenSet';           Camera = 'split';             Purposes = $null;   Subdivision = 2; UpAxis = 'Z'; Stage = (Join-Path $galleryRoot 'pixar_kitchen_flooded_camera.usda') },
+    # Lamp, lid, air, water, glass: eight bounces end inside the tank. And all the
+    # light there is comes through the lid as photons, which takes more samples.
+    [pscustomobject]@{ Key = 'terrarium';              Title = 'Terrarium';                    Camera = 'camera';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096 },
+    [pscustomobject]@{ Key = 'terrarium_shore';        Title = 'Terrarium, Shore';             Camera = 'shore';             Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') },
+    [pscustomobject]@{ Key = 'terrarium_leaves';       Title = 'Terrarium, Leaves';            Camera = 'leaves';            Purposes = $null;   Subdivision = 2; UpAxis = 'Y'; Bounces = 16; Samples = 4096; Stage = (Join-Path $galleryRoot 'terrarium.usda') }
 )
 
 function Read-Timings {
@@ -381,6 +386,7 @@ $device = Get-SelectedDevice
 $env:HDCLAUDE_SAMPLES_PER_PIXEL = [string]$samplesPerPixel
 $env:HDCLAUDE_SAMPLES_PER_FRAME = [string]$samplesPerFrame
 if (!$env:HDCLAUDE_MAX_BOUNCES) { $env:HDCLAUDE_MAX_BOUNCES = '8' }
+$defaultBounces = $env:HDCLAUDE_MAX_BOUNCES
 # Light geometry on, deliberately, against a renderer that ships it off.
 #
 # The gallery is the correctness record, and one of the things it records is
@@ -405,6 +411,13 @@ if (!$env:HDCLAUDE_FALLBACK_LIGHTING) { $env:HDCLAUDE_FALLBACK_LIGHTING = 'sunSk
 foreach ($item in $selected) {
     $env:HDCLAUDE_SUBDIVISION_LEVEL = [string]$item.Subdivision
     $env:HDCLAUDE_UP_AXIS = [string]$item.UpAxis
+    $env:HDCLAUDE_MAX_BOUNCES = if ($item.PSObject.Properties['Bounces'] -and $item.Bounces) {
+        [string]$item.Bounces
+    } else { $defaultBounces }
+    $sceneSamples = if ($item.PSObject.Properties['Samples'] -and $item.Samples) {
+        [int]$item.Samples
+    } else { $samplesPerPixel }
+    $env:HDCLAUDE_SAMPLES_PER_PIXEL = [string]$sceneSamples
 
     # Adaptive refinement is off unless a scene asks for it, and the sphere
     # density is OpenUSD's ten by ten unless a scene says otherwise. Set per
@@ -613,13 +626,13 @@ foreach ($item in $selected) {
         # scenes are framed by their own cameras and most are not square. The
         # table said "1024x1024" for an image 1024 by 434, which is the sort of
         # detail a reader takes on trust and should not have to.
-        settingsText = "$imageWidth px wide, $samplesPerPixel spp, " +
+        settingsText = "$imageWidth px wide, $sceneSamples spp, " +
             "$samplesPerFrame/update, $($env:HDCLAUDE_MAX_BOUNCES) bounces, " +
             "subdiv $($item.Subdivision)"
         date = Get-Date -Format 'yyyy-MM-dd'
         device = $device
         width = $imageWidth
-        samples = $samplesPerPixel
+        samples = $sceneSamples
         samplesPerFrame = $samplesPerFrame
         bounces = [int]$env:HDCLAUDE_MAX_BOUNCES
         subdivision = $item.Subdivision

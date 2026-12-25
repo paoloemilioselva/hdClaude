@@ -1,0 +1,72 @@
+#usda 1.0
+(
+    defaultPrim = "shell"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Material "shell"
+{
+    token outputs:mtlx:surface.connect = </shell/surface.outputs:out>
+
+    def Shader "n01"
+    {
+        uniform token info:id = "ND_position_vector3"
+        string inputs:space = "object"
+        float3 outputs:out
+    }
+
+    def Shader "n02"
+    {
+        uniform token info:id = "ND_multiply_vector3"
+        float3 inputs:in1.connect = </shell/n01.outputs:out>
+        float3 inputs:in2 = (0.96, 8.4, 0.96)
+        float3 outputs:out
+    }
+
+    def Shader "n03"
+    {
+        uniform token info:id = "ND_fractal3d_float"
+        float inputs:amplitude = 0.8
+        int inputs:octaves = 3
+        float3 inputs:position.connect = </shell/n02.outputs:out>
+        float outputs:out
+    }
+
+    def Shader "n04"
+    {
+        uniform token info:id = "ND_add_float"
+        float inputs:in1.connect = </shell/n03.outputs:out>
+        float inputs:in2 = 0.5
+        float outputs:out
+    }
+
+    def Shader "n05"
+    {
+        uniform token info:id = "ND_smoothstep_float"
+        float inputs:high = 0.6
+        float inputs:in.connect = </shell/n04.outputs:out>
+        float inputs:low = 0.45
+        float outputs:out
+    }
+
+    def Shader "n06"
+    {
+        uniform token info:id = "ND_mix_color3"
+        color3f inputs:bg = (0.45, 0.3, 0.13)
+        color3f inputs:fg = (0.06, 0.035, 0.02)
+        float inputs:mix.connect = </shell/n05.outputs:out>
+        color3f outputs:out
+    }
+
+    def Shader "surface"
+    {
+        uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+        color3f inputs:base_color.connect = </shell/n06.outputs:out>
+        float inputs:coat_roughness = 0.08
+        float inputs:coat_weight = 0.5
+        float inputs:specular_roughness = 0.22
+        token outputs:out
+    }
+}
+
