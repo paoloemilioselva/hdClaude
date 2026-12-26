@@ -4727,11 +4727,12 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // and it cannot answer that without the device's own time.
     const bool profileAsked =
         hdclaude::EnvironmentFlag("HDCLAUDE_PROFILE_KERNELS") ||
-        hdclaude::EnvironmentFlag("HDCLAUDE_FRAME_LOG");
-    if (!_profileKernels && profileAsked &&
-        _context.Capabilities().timestampPeriod > 0.0f &&
-        _context.Capabilities().timestampValidBits > 0) {
-        _profileKernels = true;
+        !hdclaude::EnvironmentValue("HDCLAUDE_FRAME_LOG").empty();
+    _profileKernels = profileAsked &&
+                      _context.Capabilities().timestampPeriod > 0.0f &&
+                      _context.Capabilities().timestampValidBits > 0;
+    if (!_profileKernels) {
+        _kernelProfile.valid = false;
     }
 
     if (hdclaude::EnvironmentFlag("HDCLAUDE_POISON_PATH_STATE")) {

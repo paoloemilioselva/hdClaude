@@ -130,10 +130,14 @@ def main():
     params = UsdImagingGL.RenderParams()
     params.enableLighting = True
     root = stage.GetPseudoRoot()
-    for _ in range(200):
-        engine.Render(root, params)
-        if engine.IsConverged():
-            break
+
+    def draw():
+        for _ in range(200):
+            engine.Render(root, params)
+            if engine.IsConverged():
+                break
+
+    draw()
     stats = engine.GetRenderStats()
 
     failures = []
@@ -238,7 +242,7 @@ def main():
 
     # HDCLAUDE_REPUBLISH_AT counts frames whether or not the frame log, which
     # used to do the counting, is on. In a process of its own, because the
-    # settings are read as the renderer starts.
+    # rest of this one has counted frames already.
     if "--republish" not in sys.argv:
         environment = dict(os.environ, HDCLAUDE_REPUBLISH_AT="2",
                            HDCLAUDE_SAMPLES_PER_PIXEL="16",
@@ -251,6 +255,27 @@ def main():
         published = run.stderr.count("snapshot: ")
         expect("HDCLAUDE_REPUBLISH_AT publishes the scene a second time",
                published == 2, "%d publications" % published)
+
+    # A setting that stands for an environment variable works in a session that
+    # is already running, for the layers that read only the variable too. The
+    # frame log is one: the render pass writes it, and the tracer times its
+    # kernels for it.
+    log = os.path.join(out, "frames.txt")
+    if os.path.exists(log):
+        os.remove(log)
+    engine.SetRendererSetting("frameLog", log)
+    draw()
+    lines = open(log).read().splitlines() if os.path.exists(log) else []
+    expect("the frame log can be turned on in a session",
+           len(lines) >= 2 and lines[0].startswith("# frame"),
+           "%d lines" % len(lines))
+    column = lines[0].split().index("gpuSampleMs") - 1 if lines else 0
+    expect("and the device's own time is in it",
+           len(lines) >= 2 and float(lines[-1].split()[column]) > 0.0)
+    engine.SetRendererSetting("frameLog", "")
+    draw()
+    expect("and turned off", len(open(log).read().splitlines()) == len(lines)
+           if lines else False)
 
     del engine
     del context

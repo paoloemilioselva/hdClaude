@@ -143,18 +143,21 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// film the first one produced, fifty milliseconds apart. Only an explicit
     /// instruction to render it again renders it again.
     std::uint32_t _repeatsRemaining = 0;
-    bool _repeatsStarted = false;
-    bool _repeatsAsked = false;
+    /// The HDCLAUDE_REPEAT_RENDERS being acted on, or already done.
+    int _repeatsAsked = 0;
     /// Trace milliseconds at the last repeat boundary, so each repeat
     /// reports its own time rather than the running total.
     double _repeatTraceMs = 0.0;
 
     /// Frames this pass has traced, which is what HDCLAUDE_REPUBLISH_AT counts.
     std::uint64_t _framesTraced = 0;
+    /// The HDCLAUDE_REPUBLISH_AT already acted on.
+    int _republishedAt = 0;
 
     /// Per-frame log state; see HDCLAUDE_FRAME_LOG. The ray counts are
     /// running totals on the tracer, so a frame reports the difference.
     std::uint64_t _frameLogIndex = 0;
+    std::string _frameLogPath;
     std::uint64_t _frameLogTracedRays = 0;
     std::uint64_t _frameLogShadowRays = 0;
     double _frameLogSubdivideMs = 0.0;

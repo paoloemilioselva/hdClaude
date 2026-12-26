@@ -1335,7 +1335,9 @@ void HdClaudeRenderPass::_Execute(
     const int republishAt =
         std::atoi(hdclaude::EnvironmentValue("HDCLAUDE_REPUBLISH_AT").c_str());
     if (republishAt > 0 &&
-        _framesTraced == static_cast<std::uint64_t>(republishAt)) {
+        _republishedAt != republishAt &&
+        _framesTraced >= static_cast<std::uint64_t>(republishAt)) {
+        _republishedAt = republishAt;
         _hasUploaded = false;
     }
     // A displacement that reads the time moves its vertices with it, and that
@@ -2127,7 +2129,8 @@ void HdClaudeRenderPass::_Execute(
             logStages.publishMilliseconds.load(std::memory_order_relaxed);
         const std::uint64_t shadow = tracer->ShadowRays();
         if (std::ofstream out{path, std::ios::app}; out) {
-            if (_frameLogIndex == 0) {
+            if (_frameLogPath != path) {
+                _frameLogPath = path;
                 out << "# frame samples traceMs rays shadowRays hitHash "
                     << "rayHash width height deviceMiB availableMiB "
                     << "spilledMiB gpuSampleMs subdivideMs publishMs\n";
@@ -2184,15 +2187,14 @@ void HdClaudeRenderPass::_Execute(
     // another process.
     const bool finished = _samplesCompleted >= _targetSamples;
     if (finished) {
-        if (!_repeatsStarted) {
-            _repeatsStarted = true;
-            const int repeats = std::atoi(
-                hdclaude::EnvironmentValue("HDCLAUDE_REPEAT_RENDERS").c_str());
-            _repeatsAsked = repeats > 0;
-            _repeatsRemaining =
-                _repeatsAsked ? static_cast<std::uint32_t>(repeats) : 0u;
+        const int repeats = std::max(
+            0, std::atoi(
+                   hdclaude::EnvironmentValue("HDCLAUDE_REPEAT_RENDERS").c_str()));
+        if (repeats != _repeatsAsked) {
+            _repeatsAsked = repeats;
+            _repeatsRemaining = static_cast<std::uint32_t>(repeats);
         }
-        if (_repeatsAsked) {
+        if (_repeatsAsked > 0) {
             // Every render is reported, the last one included: reporting
             // only those with a repeat still to come would leave the final
             // render out of the comparison this exists for. To stderr rather

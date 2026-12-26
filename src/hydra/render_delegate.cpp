@@ -189,6 +189,26 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
     return pairs;
 }
 
+/// A setting's value as its environment variable would hold it. Empty, which
+/// leaves the process's own variable in force, for the types that only this
+/// layer reads.
+std::string EnvironmentText(const VtValue& value)
+{
+    if (value.IsHolding<std::string>()) {
+        return value.UncheckedGet<std::string>();
+    }
+    if (value.IsHolding<TfToken>()) {
+        return value.UncheckedGet<TfToken>().GetString();
+    }
+    if (value.IsHolding<bool>()) {
+        return value.UncheckedGet<bool>() ? "1" : "0";
+    }
+    if (value.IsHolding<int>()) {
+        return std::to_string(value.UncheckedGet<int>());
+    }
+    return {};
+}
+
 const TfTokenVector kSupportedRprimTypes = {
     HdPrimTypeTokens->mesh,
     // NurbsCurves arrive here too: UsdImaging's adapter reports them as
@@ -512,6 +532,33 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                       .count());
 }
 
+void HdClaudeRenderDelegate::SetRenderSetting(const TfToken& key,
+                                              const VtValue& value)
+{
+    const auto held = _settingsMap.find(key);
+    const bool changed = held == _settingsMap.end() || held->second != value;
+    HdRenderDelegate::SetRenderSetting(key, value);
+    if (!changed) {
+        return;
+    }
+    for (const auto& [setting, variable] : HdClaudeEnvironmentSettings()) {
+        if (setting == key) {
+            hdclaude::SetEnvironmentOverride(variable, EnvironmentText(value));
+        }
+    }
+    if (key == _tokens->trace) {
+        HdClaudeUpdateTrace();
+    }
+    // The device, and what it was created with, is this delegate's for good.
+    if (key == _tokens->device || key == _tokens->vulkanValidation ||
+        key == _tokens->shaderDirectory ||
+        key == _tokens->dlssRuntimeDirectory) {
+        TF_WARN("hdClaude: the render setting \"%s\" is read when the renderer "
+                "starts. Choose the renderer again for it to take effect.",
+                key.GetText());
+    }
+}
+
 void HdClaudeRenderDelegate::Initialize(const HdRenderSettingsMap& settingsMap)
 {
     _store = std::make_unique<HdClaudeSceneStore>();
@@ -544,19 +591,12 @@ void HdClaudeRenderDelegate::Initialize(const HdRenderSettingsMap& settingsMap)
     // a batch render are then configured identically, which is the whole point
     // of the pairing.
     for (const auto& [setting, variable] : HdClaudeEnvironmentSettings()) {
-        const VtValue value = _settingsMap.count(setting) != 0
-                                  ? _settingsMap[setting]
-                                  : VtValue();
-        std::string text;
-        if (value.IsHolding<std::string>()) {
-            text = value.UncheckedGet<std::string>();
-        } else if (value.IsHolding<bool>()) {
-            text = value.UncheckedGet<bool>() ? "1" : "0";
-        } else if (value.IsHolding<int>()) {
-            text = std::to_string(value.UncheckedGet<int>());
-        }
-        hdclaude::SetEnvironmentOverride(variable, text);
+        hdclaude::SetEnvironmentOverride(
+            variable, _settingsMap.count(setting) != 0
+                          ? EnvironmentText(_settingsMap[setting])
+                          : std::string());
     }
+    HdClaudeUpdateTrace();
 
     try {
         hdclaude::VulkanContextOptions options;

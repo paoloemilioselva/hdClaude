@@ -9902,3 +9902,13 @@ once 200 bytes a pixel of host memory, are made on first use. At 3840 by 2160, o
 sample a frame, the caustics pool went from 395 to 211 ms a frame. An AOV bound
 after the frame has finished gets its guide from the device, which keeps the last
 frame's until the next is begun (`PathTracer::FetchGuides`).
+
+**Ten settings did nothing once a session had started.** The delegate hands each
+setting to the layers that read only `HDCLAUDE_*` variables, and it did so as it was
+made and never again. The entry of the 25th says a review was wrong about this; it
+had the wrong lines and was right. `SetRenderSetting` hands them on now, and the
+trace, kernel profile, frame log, stats report, shader dump, path-state poison,
+repeat and republish settings work from a viewer. The four that are read as the
+device is made warn that they need the renderer chosen again. Beside it: the frame
+log was meant to time the kernels and never did, because its path was asked whether
+it was a flag that means yes, so `gpuSampleMs` was zero unless the profile was on.

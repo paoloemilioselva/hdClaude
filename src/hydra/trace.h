@@ -6,11 +6,12 @@
 // simply never written. HDCLAUDE_TRACE=1 makes each stage of a Sync and a
 // render pass announce itself on stderr, unbuffered, so the last line printed
 // names the stage that failed. Cheap enough to keep in the shipping build --
-// the check is one cached bool and the calls do nothing when it is off.
+// the check is one atomic bool and the calls do nothing when it is off.
 
 #include "hdclaude/core/environment.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstring>
 #include <cstdio>
@@ -26,10 +27,23 @@ PXR_NAMESPACE_OPEN_SCOPE
 /// normally. A half-traced render is worse than an untraced one: the Vulkan
 /// stages announce themselves, every light and material stays quiet, and it
 /// reads exactly like a renderer that never synced its lights.
+inline std::atomic<bool>& HdClaudeTraceFlag()
+{
+    static std::atomic<bool> enabled{hdclaude::EnvironmentFlag("HDCLAUDE_TRACE")};
+    return enabled;
+}
+
 inline bool HdClaudeTraceEnabled()
 {
-    static const bool enabled = hdclaude::EnvironmentFlag("HDCLAUDE_TRACE");
-    return enabled;
+    return HdClaudeTraceFlag().load(std::memory_order_relaxed);
+}
+
+/// Read the variable again, after the `trace` render setting stood in front of
+/// it. Every other layer reads it as it goes.
+inline void HdClaudeUpdateTrace()
+{
+    HdClaudeTraceFlag().store(hdclaude::EnvironmentFlag("HDCLAUDE_TRACE"),
+                              std::memory_order_relaxed);
 }
 
 inline void HdClaudeTrace(const char* format, ...)

@@ -70,6 +70,10 @@ class HDCLAUDE_API HdClaudeRenderDelegate final : public HdRenderDelegate {
 
     HdAovDescriptor GetDefaultAovDescriptor(const TfToken& name) const override;
     HdRenderSettingDescriptorList GetRenderSettingDescriptors() const override;
+
+    /// As Hydra's, and the value also stands in for the setting's `HDCLAUDE_*`
+    /// variable from here on, for the layers that read only those.
+    void SetRenderSetting(const TfToken& key, const VtValue& value) override;
     VtDictionary GetRenderStats() const override;
 
     // --- Used by the render pass ---------------------------------------------
