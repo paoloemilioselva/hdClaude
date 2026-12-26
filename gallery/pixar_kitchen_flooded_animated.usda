@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    "Written by scripts/generate_flooded_kitchen.py --frames"
+    defaultPrim = "World"
+    endTimeCode = 120
+    framesPerSecond = 24
+    metersPerUnit = 0.01
+    startTimeCode = 1
+    subLayers = [
+        @./pixar_kitchen_flooded_camera.usda@
+    ]
+    timeCodesPerSecond = 24
+    upAxis = "Z"
+)
+
+over "World"
+{
+    over "Water"
+    {
+        over "Body" (
+            references = @./pixar_kitchen_flooded_water_animated.usdc@
+        )
+        {
+        }
+    }
+}
+

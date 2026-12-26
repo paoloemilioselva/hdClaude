@@ -26,10 +26,22 @@ that a tile's edge, moved by a whole number of periods, is the next tile's edge
 bit for bit in single precision, the hull starts from those same positions, and
 the normals come from the field and not from the faces.
 
-Usage: python generate_flooded_kitchen.py [output directory]
+With --frames N it also writes the water in motion, N frames that loop:
+
+  pixar_kitchen_flooded_water_animated.usdc   The same body with a time sample a
+                                     frame, 25 MB each. Ignored by git too.
+  pixar_kitchen_flooded_animated.usda   The stage and its camera with that water.
+
+Every wave runs downwind at its own speed, w^2 = (g k + s k^3) tanh(k d), for
+gravity and surface tension over the water's depth. Its frequency is rounded to a
+whole number of turns in the N frames, which is what makes them loop. Frame 1 is
+the still's water, bit for bit.
+
+Usage: python generate_flooded_kitchen.py [output directory] [--frames N]
 Runs in the OpenUSD environment (setup_usd_env), and needs numpy.
 """
 
+import argparse
 import math
 import os
 import sys
@@ -40,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import generate_underwater as underwater  # noqa: E402
 
-from pxr import Gf, Usd, UsdGeom, Vt  # noqa: E402
+from pxr import Gf, Sdf, Usd, UsdGeom, Vt  # noqa: E402
 
 PERIOD = 1024             # cm, a power of two so that moving a tile is exact
 RESOLUTION = 1024         # cells along a tile: 1 cm each
@@ -54,12 +66,16 @@ PEAK_WAVELENGTH = 160.0   # cm
 SHORTEST_WAVELENGTH = 4.0
 CHOPPINESS = 1.0
 SEED = 7
+FPS = 24                  # of the water in motion
+GRAVITY = 981.0           # cm/s^2
+TENSION = 72.8            # cm^3/s^2, water's surface tension over its density
 GRAIN = 1024.0            # displacements are multiples of 1 / GRAIN cm
 
 
-def wave_field(resolution=RESOLUTION):
+def wave_field(resolution=RESOLUTION, seconds=0.0, loop=None):
     """Points and unit normals of one tile, (n + 1, n + 1, 3), rows along +Y,
-    the last row and column being the first ones a period on."""
+    the last row and column being the first ones a period on. `seconds` is the
+    moment, and `loop` how many of them bring every wave back to where it was."""
     n = resolution
     cell = PERIOD / n
     k1 = 2.0 * math.pi * np.fft.fftfreq(n, cell)
@@ -87,6 +103,16 @@ def wave_field(resolution=RESOLUTION):
 
     slope = np.mean(field(1j * kx) ** 2 + field(1j * ky) ** 2)
     waves *= math.sqrt((0.003 + 0.00512 * WIND) / slope)
+
+    # Every wave runs with the wind. A wave and its opposite are one real wave, so
+    # turning them opposite ways moves it and leaves its height, and the slope just
+    # set, as they are.
+    if seconds:
+        turn = np.sqrt((GRAVITY * k + TENSION * k ** 3) * np.tanh(k * LEVEL))
+        if loop:
+            step = 2.0 * math.pi / loop
+            turn = np.maximum(np.round(turn / step), 1.0) * step
+        waves = waves * np.exp(-1j * np.sign(along) * turn * seconds)
 
     # A crest cos(kx) moves its points by -sin(kx), towards itself.
     c = CHOPPINESS
@@ -206,17 +232,24 @@ def check_seams(tile, hull_points):
         raise SystemExit(f"the hull misses the surface's edge: {len(top ^ rim)} points")
 
 
-def set_mesh(mesh, points, normals, counts, indices):
-    mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(points.astype(np.float32)))
-    mesh.CreateNormalsAttr(Vt.Vec3fArray.FromNumpy(normals.astype(np.float32)))
+def set_surface(mesh, points, normals, time):
+    mesh.CreatePointsAttr().Set(Vt.Vec3fArray.FromNumpy(points.astype(np.float32)), time)
+    mesh.CreateNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.astype(np.float32)), time)
+    mesh.CreateExtentAttr().Set(
+        UsdGeom.PointBased.ComputeExtent(mesh.GetPointsAttr().Get(time)), time)
+
+
+def set_mesh(mesh, points, normals, counts, indices, time):
+    set_surface(mesh, points, normals, time)
     mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
     mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(counts.astype(np.int32)))
     mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(indices.astype(np.int32)))
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
-    mesh.CreateExtentAttr(UsdGeom.PointBased.ComputeExtent(mesh.GetPointsAttr().Get()))
 
 
-def write_water(path, resolution=RESOLUTION):
+def write_water(path, resolution=RESOLUTION, frames=0):
+    """The still's water, or with `frames` that many time samples of it."""
+    time = 1 if frames else Usd.TimeCode.Default()
     tile, normals = wave_field(resolution)
     hull_mesh = hull(tile)
     check_seams(tile, hull_mesh[0])
@@ -226,29 +259,74 @@ def write_water(path, resolution=RESOLUTION):
     stage = Usd.Stage.CreateNew(path)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 0.01)
+    if frames:
+        set_range(stage, frames)
     body = UsdGeom.Xform.Define(stage, "/Body")
     stage.SetDefaultPrim(body.GetPrim())
     surface = UsdGeom.PointInstancer.Define(stage, "/Body/Surface")
     mesh = UsdGeom.Mesh.Define(stage, "/Body/Surface/Tile")
     faces = grid_faces(resolution)
     set_mesh(mesh, tile.reshape(-1, 3), normals.reshape(-1, 3),
-             np.full(len(faces), 4), faces.ravel())
+             np.full(len(faces), 4), faces.ravel(), time)
     offsets = tile_offsets()
     surface.CreatePrototypesRel().SetTargets([mesh.GetPath()])
     surface.CreateProtoIndicesAttr([0] * len(offsets))
     surface.CreatePositionsAttr([Gf.Vec3f(x, y, LEVEL) for x, y in offsets])
-    surface.CreateExtentAttr(surface.ComputeExtentAtTime(0, 0))
-    set_mesh(UsdGeom.Mesh.Define(stage, "/Body/Hull"), *hull_mesh)
+    surface.CreateExtentAttr().Set(surface.ComputeExtentAtTime(time, time), time)
+    hull_prim = UsdGeom.Mesh.Define(stage, "/Body/Hull")
+    set_mesh(hull_prim, *hull_mesh, time)
+    for frame in range(2, frames + 1):
+        tile, normals = wave_field(resolution, (frame - 1) / FPS, frames / FPS)
+        hull_mesh = hull(tile)
+        check_seams(tile, hull_mesh[0])
+        set_surface(mesh, tile.reshape(-1, 3), normals.reshape(-1, 3), frame)
+        surface.GetExtentAttr().Set(surface.ComputeExtentAtTime(frame, frame), frame)
+        set_surface(hull_prim, *hull_mesh[:2], frame)
+        # What is saved need not stay in memory.
+        stage.Save()
     stage.Save()
     print(f"{path}: {len(offsets)} tiles of {len(faces)} quads, closed by "
           f"{len(hull_mesh[2])} faces")
 
 
+def set_range(stage, frames):
+    stage.SetTimeCodesPerSecond(FPS)
+    stage.SetFramesPerSecond(FPS)
+    stage.SetStartTimeCode(1)
+    stage.SetEndTimeCode(frames)
+
+
+def write_animated_stage(path, water, frames):
+    """The gallery's stage and camera, with the water in motion for its water."""
+    if os.path.exists(path):
+        os.remove(path)
+    stage = Usd.Stage.CreateNew(path)
+    stage.GetRootLayer().subLayerPaths.append("./pixar_kitchen_flooded_camera.usda")
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 0.01)
+    set_range(stage, frames)
+    stage.GetRootLayer().defaultPrim = "World"
+    stage.OverridePrim("/World/Water/Body").GetReferences().SetReferences(
+        [Sdf.Reference("./" + water)])
+    stage.GetRootLayer().comment = "Written by scripts/generate_flooded_kitchen.py --frames"
+    stage.Save()
+
+
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "gallery")
+    parser = argparse.ArgumentParser(description="The water of the flooded kitchen.")
+    parser.add_argument("out", nargs="?", default=os.path.join(HERE, "..", "gallery"))
+    parser.add_argument("--frames", type=int, default=0,
+                        help=f"also write this many of it in motion, {FPS} a second")
+    arguments = parser.parse_args()
+    out = arguments.out
     write_water(os.path.join(out, "pixar_kitchen_flooded_water.usdc"))
     underwater.write_looks(os.path.join(out, "pixar_kitchen_flooded_looks.usda"),
                            units_per_metre=100.0, script=os.path.basename(__file__))
+    if arguments.frames > 0:
+        water = "pixar_kitchen_flooded_water_animated.usdc"
+        write_water(os.path.join(out, water), frames=arguments.frames)
+        write_animated_stage(os.path.join(out, "pixar_kitchen_flooded_animated.usda"),
+                             water, arguments.frames)
 
 
 if __name__ == "__main__":

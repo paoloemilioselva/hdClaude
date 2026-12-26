@@ -176,6 +176,18 @@ Near; 20 is a glass of about 20 cm) to see a frame split by the water.
 `gallery/pixar_kitchen_flooded_camera.usda` adds the one the gallery's picture is
 taken with.
 
+The same script puts the water in motion: `--frames 120` writes five seconds of it,
+25 MB a frame, and `gallery/pixar_kitchen_flooded_animated.usda` is the stage with
+it. Each wave runs at the speed of a wave of its length in 1.1 m of water, rounded
+so that the frames loop, and frame 1 is the still's water. `render_sequence.bat`
+renders the frames as the gallery renders its images and makes an H.264 video of them;
+given again, the command goes on from the last frame done:
+
+```cmd
+python scripts\generate_flooded_kitchen.py --frames 120
+render_sequence.bat gallery\pixar_kitchen_flooded_animated.usda flooded_kitchen --camera split --frames 1:120 --samples 2048 --up-axis Z --meniscus 3.9 --loops 4
+```
+
 The underwater camera is exposed one and a quarter stops above the one in the
 air, for the light the water absorbs. With `cameraNearClip` off it would need
 0.82 of a stop less ("Brightness under water", below).
