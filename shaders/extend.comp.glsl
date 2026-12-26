@@ -1330,8 +1330,24 @@ void main()
         // The path's state as this ray leaves names the traversal for the
         // cut-out coin: it is the same for every stretch of the ray and
         // different for the next ray, including the next step of a walk.
-        extend_closest(origin, direction, reach,
-                       extendParams.bounce == 0u && collisions == 0, path, rng,
+        uint traversal = rng;
+
+        // How far the path flies in the medium before it collides, drawn first
+        // so that the ray is traced no farther: in a dense medium that is a
+        // small part of the way to the boundary. The last step a walk may take
+        // is traced to the boundary, where the walk ends.
+        //
+        // A lane with no scattering proposes no collision, which is the honest
+        // answer rather than a division by zero; the weights below then hand
+        // the sample to whichever lanes do scatter.
+        float flight = 1.0e30;
+        if (inMedium && control > 0.0)
+        {
+            flight = -log(max(1.0e-8, hdclaude_random(rng))) / control;
+        }
+        float traced = step == kMaxWalkSteps ? reach : min(reach, flight);
+        extend_closest(origin, direction, traced,
+                       extendParams.bounce == 0u && collisions == 0, path, traversal,
                        hitGeometry, tGeometry, barycentrics, instance,
                        primitive);
 
@@ -1339,7 +1355,7 @@ void main()
         // geometry hit on distance, which is what makes it an opaque emitter: a
         // light in front of a wall hides the wall, and a light behind it does
         // not shine through.
-        light = hdclaude_nearest_light(origin, direction, min(tGeometry, reach),
+        light = hdclaude_nearest_light(origin, direction, min(tGeometry, traced),
                                        tLight, lightNormal);
         // Where the far plane comes first it ends the medium too, and the path
         // goes on to what is behind everything.
@@ -1349,13 +1365,6 @@ void main()
         {
             break;
         }
-
-        // A lane with no scattering proposes no collision, which is the honest
-        // answer rather than a division by zero; the weights below then hand
-        // the sample to whichever lanes do scatter.
-        float flight = control > 0.0
-                           ? -log(max(1.0e-8, hdclaude_random(rng))) / control
-                           : 1.0e30;
 
         if (flight >= tBoundary || step == kMaxWalkSteps)
         {
