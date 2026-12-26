@@ -412,7 +412,13 @@ layout(set = 0, binding = 8, scalar) buffer Counters {
 
     /// Samples the film left out because they were not finite (film.comp.glsl).
     uint nonFiniteSamples;
-    uint reserved[3];
+
+    /// Rays a limit of the fog walk cut short (fog.glsl): those that crossed
+    /// more boundaries than it holds, and those that ran out of steps.
+    uint fogCrossingsCut;
+    uint fogStepsCut;
+    /// Points where a fog was denser than its majorant.
+    uint fogMajorantExceeded;
 } counters;
 
 layout(set = 0, binding = 9,  scalar) buffer ActiveQueue     { uint values[]; } activeQueue;

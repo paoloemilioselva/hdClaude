@@ -872,6 +872,17 @@ class PathTracer {
     /// so the image does not show them, and none is what a render should have.
     std::uint64_t NonFiniteSamples() const { return _nonFiniteSamples; }
 
+    /// What the fog walk's limits (shaders/fog.glsl) cost, over every call.
+    struct FogLimits {
+        /// Rays that crossed more fog boundaries than the walk keeps.
+        std::uint64_t crossingsCut = 0;
+        /// Rays that ran out of steps before the end of the fog.
+        std::uint64_t stepsCut = 0;
+        /// Points where a fog was denser than the bound sampled for it.
+        std::uint64_t majorantExceeded = 0;
+    };
+    const FogLimits& FogLimitsReached() const { return _fogLimits; }
+
     /// The material whose surfaces enclosed the camera on the last call, or -1
     /// when none did (docs/camera-medium.md). An enclosing material need not
     /// be a medium: a closed opaque room encloses the camera and has no
@@ -1054,6 +1065,7 @@ class PathTracer {
         _hitHash = 0;
         _rayHash = 0;
         _nonFiniteSamples = 0;
+        _fogLimits = {};
     }
 
   private:
@@ -1501,6 +1513,7 @@ class PathTracer {
     std::uint64_t _hitHash = 0;
     std::uint64_t _rayHash = 0;
     std::uint64_t _nonFiniteSamples = 0;
+    FogLimits _fogLimits;
     int _cameraMediumMaterial = -1;
     bool _cameraInMedium = false;
     bool _cameraMediumCrossesNear = false;

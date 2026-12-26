@@ -161,6 +161,11 @@ struct HdClaudeStageStats {
     /// closure or a kernel is broken; see PathTracer::NonFiniteSamples.
     std::atomic<std::uint64_t> nonFiniteSamples{0};
 
+    /// Fog that reached a limit of its walk; see PathTracer::FogLimits.
+    std::atomic<std::uint64_t> fogCrossingsCut{0};
+    std::atomic<std::uint64_t> fogStepsCut{0};
+    std::atomic<std::uint64_t> fogMajorantExceeded{0};
+
     // --- Materials ---------------------------------------------------------
     /// Generation and SPIR-V compilation together: they are one cost from the
     /// outside and there is no moment between them worth reporting.
@@ -287,6 +292,9 @@ struct HdClaudeStageStats {
         hitHash.store(0, std::memory_order_relaxed);
         rayHash.store(0, std::memory_order_relaxed);
         nonFiniteSamples.store(0, std::memory_order_relaxed);
+        fogCrossingsCut.store(0, std::memory_order_relaxed);
+        fogStepsCut.store(0, std::memory_order_relaxed);
+        fogMajorantExceeded.store(0, std::memory_order_relaxed);
         traceMilliseconds.store(0.0, std::memory_order_relaxed);
         materialMilliseconds.store(0.0, std::memory_order_relaxed);
         materialsCompiled.store(0, std::memory_order_relaxed);

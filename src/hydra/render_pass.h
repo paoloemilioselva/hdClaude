@@ -207,6 +207,9 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// past the scene revision they were last warned of.
     std::uint64_t _nonFiniteSeen = 0;
     std::uint64_t _reportedNonFiniteRevision = 0;
+    /// The same for each limit of the fog walk, in PathTracer::FogLimits' order.
+    std::uint64_t _fogLimitsSeen[3] = {};
+    std::uint64_t _reportedFogRevision[3] = {};
     bool _reportedCameraMediumCrossesNear = false;
     std::vector<std::string> _cameraMediumNames;
     /// The last thing said about the meniscus settings.

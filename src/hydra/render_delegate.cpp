@@ -397,6 +397,12 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << stages.rayHash.load(std::memory_order_relaxed) << '\n'
                 << "nonFiniteSamples "
                 << stages.nonFiniteSamples.load(std::memory_order_relaxed) << '\n'
+                << "fogCrossingsCut "
+                << stages.fogCrossingsCut.load(std::memory_order_relaxed) << '\n'
+                << "fogStepsCut "
+                << stages.fogStepsCut.load(std::memory_order_relaxed) << '\n'
+                << "fogMajorantExceeded "
+                << stages.fogMajorantExceeded.load(std::memory_order_relaxed) << '\n'
                 << "traceMs "
                 << stages.traceMilliseconds.load(std::memory_order_relaxed)
                 << '\n'
@@ -1614,6 +1620,12 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
     }
     stats["nonFiniteSamples"] = VtValue(
         double(_stageStats.nonFiniteSamples.load(std::memory_order_relaxed)));
+    stats["fogCrossingsCut"] = VtValue(
+        double(_stageStats.fogCrossingsCut.load(std::memory_order_relaxed)));
+    stats["fogStepsCut"] = VtValue(
+        double(_stageStats.fogStepsCut.load(std::memory_order_relaxed)));
+    stats["fogMajorantExceeded"] = VtValue(
+        double(_stageStats.fogMajorantExceeded.load(std::memory_order_relaxed)));
     stats["traceMs"] =
         VtValue(_stageStats.traceMilliseconds.load(std::memory_order_relaxed));
     stats["subdivideMs"] =

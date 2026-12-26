@@ -95,7 +95,7 @@ material and the object-space bounds. Such a placement gets TLAS mask
 
 **Which volumes contain a point is decided by parity.** `hdclaude_fog_crossings`
 finds every boundary crossing along the ray *to infinity*, one closest-hit
-query per crossing, up to eight. A volume crossed an odd number of times
+query per crossing, up to eight (a ray that crosses more is counted, section 3). A volume crossed an odd number of times
 contains the origin. This gives the right answer for a closed mesh whichever
 way its faces wind. The path carries no record of which fog it is in: the
 interior media's record cannot nest, and fog overlaps itself and contains
@@ -121,6 +121,14 @@ density, so its majorant is at least four samples across its diagonal.
 A graph with features finer than a lattice cell can exceed the bound. The walk
 then treats that point as having no null collisions. It under-attenuates there
 rather than failing, and smooth fog fields are nowhere near the margin.
+
+**Where the walk stops short, it says so.** Three things make fog wrong rather
+than noisy: a ray that crosses more than 8 boundaries, one that takes 1,024
+steps without reaching the end of the fog (a density with a high peak and a
+thin rest makes nearly every step a null collision), and a point denser than
+the bound. The kernels count each, in the `fogCrossingsCut`, `fogStepsCut` and
+`fogMajorantExceeded` render stats, and the render pass warns once a scene of
+each, with what to change.
 
 ## 4. Transport
 

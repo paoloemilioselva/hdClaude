@@ -121,6 +121,7 @@ The alternatives were considered and set aside for now (2026-11-17):
 | `deviceMemory` | the same bytes as one dictionary, for a breakdown table |
 | `targetSamples`, `accumulationSeconds` | where the accumulation stops, and how long it has run |
 | `nonFiniteSamples` | samples that came out NaN or infinite. The film leaves them out and counts them, and the render pass warns once a scene. Zero, unless a scene's value or the renderer is broken |
+| `fogCrossingsCut`, `fogStepsCut`, `fogMajorantExceeded` | rays that crossed more than 8 fog boundaries, rays that took 1,024 steps through fog without reaching its end, and points where a fog was denser than the bound sampled for it ([fog-volumes.md](fog-volumes.md) 3). Each warns once a scene |
 | `texturesUploaded`, `texturesReused` | textures the last publication uploaded, and kept from the one before; together, the textures on the device |
 | `texturesOverBudget`, `textureBytesOverBudget` | textures that did not fit in device memory and sample the placeholder, and the bytes they needed |
 | `texturesCompressed`, `texturesNotCompressed` | textures the last publication block-compressed, and those left as they are: values no block format holds, or an image that displaces a surface |

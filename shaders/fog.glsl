@@ -42,12 +42,13 @@
 /// Boundary crossings a ray collects. A ray through one convex volume crosses
 /// two; eight leaves room for overlapping volumes and concave boundaries. A ray
 /// that crosses more ignores the rest, which can misjudge which volumes contain
-/// its origin and is the price of a fixed array.
+/// its origin and is the price of a fixed array. Such rays are counted, and the
+/// render pass warns of them.
 #define HDCLAUDE_FOG_MAX_CROSSINGS 8
 
 /// Tentative collisions one walk may examine before it gives up and lets the
 /// ray through. Generous: a majorant within its margin of the real extinction
-/// makes a few per mean free path.
+/// makes a few per mean free path. Counted too when it does.
 const int kHdclaudeFogMaxSteps = 1024;
 
 /// The majorant is sampled on this many points along each axis of a volume's
@@ -131,7 +132,7 @@ int hdclaude_fog_crossings(vec3 origin, vec3 direction,
     float scale = max(1.0, max(abs(origin.x), max(abs(origin.y), abs(origin.z))));
     int count = 0;
     float t = 0.0;
-    for (int k = 0; k < HDCLAUDE_FOG_MAX_CROSSINGS; ++k)
+    for (int k = 0; k <= HDCLAUDE_FOG_MAX_CROSSINGS; ++k)
     {
         // The nearest boundary across every top-level chunk, each asked only
         // for a hit nearer than the nearest so far.
@@ -158,6 +159,11 @@ int hdclaude_fog_crossings(vec3 origin, vec3 direction,
             break;
         }
         int volume = hdclaude_fog_of(instance);
+        if (count == HDCLAUDE_FOG_MAX_CROSSINGS)
+        {
+            atomicAdd(counters.fogCrossingsCut, 1u);
+            break;
+        }
         if (volume >= 0)
         {
             crossings[count] = hit;
@@ -338,6 +344,11 @@ int hdclaude_fog_walk(vec3 origin, vec3 direction, float tEnd, vec4 lambda,
                 vec4 sigmaA;
                 vec4 sigmaS;
                 hdclaude_fog_lanes(medium, lambda, sigmaA, sigmaS);
+                // A point denser than the bound biases the walk: said, not hidden.
+                if (any(greaterThan(sigmaA + sigmaS, vec4(bound * 1.0001))))
+                {
+                    atomicAdd(counters.fogMajorantExceeded, 1u);
+                }
                 // Negative only where the majorant failed to bound; such a
                 // point is treated as having no null collisions rather than a
                 // negative probability of one.
@@ -376,6 +387,11 @@ int hdclaude_fog_walk(vec3 origin, vec3 direction, float tEnd, vec4 lambda,
                     return 1;
                 }
                 throughput *= sigmaN * (total / (bound * pN));
+            }
+            if (steps >= kHdclaudeFogMaxSteps && t < end)
+            {
+                atomicAdd(counters.fogStepsCut, 1u);
+                break;
             }
         }
         if (i < count)
@@ -438,6 +454,11 @@ vec4 hdclaude_fog_transmittance(vec3 origin, vec3 direction, float tMin,
                 vec4 sigmaA;
                 vec4 sigmaS;
                 hdclaude_fog_lanes(medium, lambda, sigmaA, sigmaS);
+                // A point denser than the bound biases the walk: said, not hidden.
+                if (any(greaterThan(sigmaA + sigmaS, vec4(bound * 1.0001))))
+                {
+                    atomicAdd(counters.fogMajorantExceeded, 1u);
+                }
                 transmittance *=
                     max(vec4(1.0) - (sigmaA + sigmaS) / bound, vec4(0.0));
 
@@ -453,6 +474,11 @@ vec4 hdclaude_fog_transmittance(vec3 origin, vec3 direction, float tMin,
                     }
                     transmittance /= largest;
                 }
+            }
+            if (steps >= kHdclaudeFogMaxSteps && t < end)
+            {
+                atomicAdd(counters.fogStepsCut, 1u);
+                break;
             }
         }
         if (i < count)

@@ -2042,6 +2042,39 @@ void HdClaudeRenderPass::_Execute(
         }
         _nonFiniteSeen = tracer->NonFiniteSamples();
 
+        const hdclaude::PathTracer::FogLimits& fog = tracer->FogLimitsReached();
+        stages.fogCrossingsCut.store(fog.crossingsCut, std::memory_order_relaxed);
+        stages.fogStepsCut.store(fog.stepsCut, std::memory_order_relaxed);
+        stages.fogMajorantExceeded.store(fog.majorantExceeded,
+                                         std::memory_order_relaxed);
+        const std::uint64_t reached[3] = {fog.crossingsCut, fog.stepsCut,
+                                          fog.majorantExceeded};
+        static constexpr const char* kFogLimits[3] = {
+            "%llu rays crossed more than 8 fog boundaries, and the crossings past "
+            "the eighth were ignored, so fog may be missing or misplaced. Overlap "
+            "or nest fewer fog volumes, or simplify their boundary meshes; the "
+            "fogCrossingsCut render stat counts them.",
+            "%llu rays took 1024 steps through fog without reaching its end, and "
+            "went through the rest as if it were clear. The fog is far denser in "
+            "one place than in most of its volume; split it into a dense volume "
+            "and a thin one. The fogStepsCut render stat counts them.",
+            "fog was denser at %llu points than the bound found by sampling its "
+            "volume, so it renders too thin there. Its density has a peak smaller "
+            "than 1/32 of the volume; give that part a volume of its own. The "
+            "fogMajorantExceeded render stat counts them."};
+        for (int limit = 0; limit < 3; ++limit) {
+            if (reached[limit] > _fogLimitsSeen[limit] &&
+                _reportedFogRevision[limit] != framing.sceneRevision + 1) {
+                _reportedFogRevision[limit] = framing.sceneRevision + 1;
+                TF_WARN("hdClaude: %s",
+                        TfStringPrintf(kFogLimits[limit],
+                                       static_cast<unsigned long long>(
+                                           reached[limit] - _fogLimitsSeen[limit]))
+                            .c_str());
+            }
+            _fogLimitsSeen[limit] = reached[limit];
+        }
+
         // Said once each time it changes, because whether the camera is under
         // the water is decided by a probe a user cannot see, from geometry that
         // has to be closed for it to answer yes (docs/camera-medium.md).
@@ -2222,6 +2255,7 @@ void HdClaudeRenderPass::_Execute(
                 _samplesCompleted = 0;
                 tracer->ResetCounters();
                 _nonFiniteSeen = 0;
+                std::fill(std::begin(_fogLimitsSeen), std::end(_fogLimitsSeen), 0);
                 // Camera rays are counted on this side rather than by the
                 // tracer, so resetting the tracer alone leaves them
                 // summing across the repeats: three renders wrote a

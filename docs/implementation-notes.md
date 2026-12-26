@@ -9928,3 +9928,11 @@ over as eight bits: a test written with a PNG failed after the loader was right,
 while the same test with a TIFF passed. A 16-bit PNG is told by its header and
 read with stb_image, fetched as the other dependencies are and compiled static,
 because hio carries a patched copy whose symbols would otherwise collide on Linux.
+
+**Fog stopped short in silence.** A ray that crossed more than eight fog
+boundaries, ran out of its 1,024 steps, or met fog denser than the sampled bound
+rendered wrong fog and said nothing. Each is counted on the device now, in the
+three counters left spare beside the non-finite samples, and warned of once a
+scene. The atomics run only where a limit is reached, and knowing that a ninth
+crossing exists costs one more query, on rays that have eight. `usd_fog_volumes`
+has a stage for each limit, and checks that the stages it had reach none.

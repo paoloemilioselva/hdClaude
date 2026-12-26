@@ -5243,6 +5243,9 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     _hitHash = _hitHash * 1099511628211ull + rayCounts[2];
     _rayHash = _rayHash * 1099511628211ull + rayCounts[3];
     _nonFiniteSamples += rayCounts[4];
+    _fogLimits.crossingsCut += rayCounts[5];
+    _fogLimits.stepsCut += rayCounts[6];
+    _fogLimits.majorantExceeded += rayCounts[7];
 
     {
         const auto* bytes =

@@ -23,7 +23,11 @@ the few things in rendering that does:
   emission      A medium that only emits adds j L; one that also absorbs adds
                 j / sigma_a (1 - exp(-sigma_a L)).
 
-Each is a ratio against the same stage without the fog, through an
+Three more stages reach the walk's limits, one each: five nested boxes, whose
+rays cross ten boundaries; a fog far denser at its foot than at its top; and a peak too small for the majorant's lattice to find. Each must be
+counted and warned of, and the stages above must reach none.
+
+Each of those above is a ratio against the same stage without the fog, through an
 orthographic camera, so every ray in a window crosses exactly two units of
 medium and the film's normalisation cancels.
 
@@ -78,6 +82,26 @@ def shader(stage, path, identifier, **inputs):
     return node
 
 
+def spike(stage, material, name, value, peak, at, sharpness):
+    """A coefficient of `value`, and `peak` more around the object-space point
+    `at`: value + peak * exp(-sharpness * |p - at|^2)."""
+    base = material + "/" + name
+    f, v = Sdf.ValueTypeNames.Float, Sdf.ValueTypeNames.Float3
+    position = shader(stage, base + "Position", "ND_position_vector3",
+                      space=(Sdf.ValueTypeNames.String, "object"))
+    offset = shader(stage, base + "Offset", "ND_subtract_vector3",
+                    in1=(v, position), in2=(v, Gf.Vec3f(*at)))
+    square = shader(stage, base + "Square", "ND_dotproduct_vector3",
+                    in1=(v, offset), in2=(v, offset))
+    exponent = shader(stage, base + "Exponent", "ND_multiply_float",
+                      in1=(f, square), in2=(f, -sharpness))
+    profile = shader(stage, base + "Profile", "ND_exp_float", **{"in": (f, exponent)})
+    raised = shader(stage, base + "Raised", "ND_multiply_vector3FA",
+                    in1=(v, Gf.Vec3f(peak, peak, peak)), in2=(f, profile))
+    return shader(stage, base, "ND_add_vector3",
+                  in1=(v, raised), in2=(v, Gf.Vec3f(*value)))
+
+
 def coefficient(stage, material, name, value, falloff):
     """A vector3 coefficient: constant, or `value * exp(-falloff (y + 0.5))`
     with y the object-space height, as a ground fog is authored."""
@@ -103,9 +127,10 @@ def coefficient(stage, material, name, value, falloff):
 
 
 def fog_material(stage, path, absorption=(0, 0, 0), scattering=(0, 0, 0),
-                 emission=None, falloff=0.0):
+                 emission=None, falloff=0.0, peak=None):
     material = UsdShade.Material.Define(stage, path)
-    absorb = coefficient(stage, path, "absorption", absorption, falloff)
+    absorb = (spike(stage, path, "absorption", absorption, **peak) if peak
+              else coefficient(stage, path, "absorption", absorption, falloff))
     scatter = coefficient(stage, path, "scattering", scattering, falloff)
     # Two lobes mixed, a forward peak and a backward tail, which is how a fog
     # phase function is authored -- and which a furnace must not care about.
@@ -142,12 +167,12 @@ def fog_material(stage, path, absorption=(0, 0, 0), scattering=(0, 0, 0),
     return material
 
 
-def build(path, fog=None):
+def build(path, fog=None, boxes=1, frame=FRAME):
     stage = new_stage(path)
     camera = UsdGeom.Camera.Define(stage, "/camera")
     camera.CreateProjectionAttr(UsdGeom.Tokens.orthographic)
-    camera.CreateHorizontalApertureAttr(FRAME * 10.0)
-    camera.CreateVerticalApertureAttr(FRAME * 10.0)
+    camera.CreateHorizontalApertureAttr(frame * 10.0)
+    camera.CreateVerticalApertureAttr(frame * 10.0)
     camera.CreateClippingRangeAttr(Gf.Vec2f(0.1, 1000.0))
     camera.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, 10.0))
 
@@ -155,21 +180,33 @@ def build(path, fog=None):
     dome.CreateIntensityAttr(1.0)
     dome.CreateColorAttr(Gf.Vec3f(1.0, 1.0, 1.0))
 
-    if fog is not None:
-        mesh = UsdGeom.Mesh.Define(stage, "/World/Fog")
+    for box in range(boxes if fog is not None else 0):
+        mesh = UsdGeom.Mesh.Define(stage, f"/World/Fog{box}")
         mesh.CreatePointsAttr(BOX_POINTS)
         mesh.CreateFaceVertexCountsAttr(BOX_COUNTS)
         mesh.CreateFaceVertexIndicesAttr(BOX_INDICES)
         mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
-        mesh.AddScaleOp().Set(Gf.Vec3f(LENGTH, LENGTH, LENGTH))
+        # Each inside the last.
+        mesh.AddScaleOp().Set(Gf.Vec3f(LENGTH * (1.0 - 0.1 * box)))
         material = fog_material(stage, "/World/Looks/Fog", **fog)
         UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
     stage.GetRootLayer().Save()
 
 
-def render(stage_path, output):
+LIMITS = {"fogCrossingsCut": "fog boundaries",
+          "fogStepsCut": "1024 steps through fog",
+          "fogMajorantExceeded": "than the bound found by sampling"}
+
+
+def render(stage_path, output, samples=256):
+    """Render, and return the limits of the walk it counted and those it
+    warned of."""
+    report = output + ".stats"
+    if os.path.exists(report):
+        os.remove(report)
     environment = dict(os.environ)
-    environment["HDCLAUDE_SAMPLES_PER_PIXEL"] = "256"
+    environment["HDCLAUDE_STATS_REPORT"] = report
+    environment["HDCLAUDE_SAMPLES_PER_PIXEL"] = str(samples)
     environment["HDCLAUDE_MAX_BOUNCES"] = "64"
     environment["HDCLAUDE_RECONSTRUCTION"] = "off"
     result = subprocess.run(
@@ -183,6 +220,11 @@ def render(stage_path, output):
                                       "could not" in result.stderr):
         print(result.stderr[-2000:])
         raise SystemExit(f"FAIL: {stage_path} did not compile its volume")
+    with open(report, encoding="utf-8") as handle:
+        stats = dict(line.split(None, 1) for line in handle if " " in line)
+    log = result.stdout + result.stderr
+    return ({name for name in LIMITS if int(stats[name]) > 0},
+            {name for name, words in LIMITS.items() if words in log})
 
 
 def window(image, height):
@@ -218,6 +260,7 @@ def main():
         "glow": {"emission": grey(0.25)},
         "glow_absorb": {"absorption": grey(0.5), "emission": grey(0.25)},
     }
+    failures = 0
     images = {}
     for name, fog in stages.items():
         stage_path = os.path.join(out, f"{name}.usda")
@@ -225,7 +268,28 @@ def main():
         images[name] = os.path.join(out, f"{name}.0001.exr")
         if os.path.exists(images[name]):
             os.remove(images[name])
-        render(stage_path, images[name])
+        counted, warned = render(stage_path, images[name])
+        if counted or warned:
+            print(f"FAIL {name} reached {sorted(counted | warned)}")
+            failures += 1
+
+    limits = {
+        "fogCrossingsCut": dict(fog={"absorption": grey(0.05)}, boxes=5),
+        "fogStepsCut": dict(fog={"absorption": grey(2000.0), "falloff": 60.0}),
+        # The lattice reaches no nearer than 1/64 of the box in each axis.
+        "fogMajorantExceeded": dict(
+            fog={"absorption": grey(5.0),
+                 "peak": dict(peak=5000.0, at=(0.01, 0.01, 0.49), sharpness=2.0e5)},
+            frame=0.06),
+    }
+    for name, arguments in limits.items():
+        stage_path = os.path.join(out, f"{name}.usda")
+        build(stage_path, **arguments)
+        counted, warned = render(stage_path, os.path.join(out, f"{name}.0001.exr"), 64)
+        ok = counted == {name} and warned == {name}
+        failures += 0 if ok else 1
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: counted {sorted(counted)}, "
+              f"warned {sorted(warned)}")
 
     def falloff_absorbed(sigma, falloff, height):
         # Object-space y is world y over the cube's scale.
@@ -253,7 +317,6 @@ def main():
          grey(e + 0.25 / 0.5 * (1.0 - e)), 0.03),
     ]
 
-    failures = 0
     for label, name, height, expected, tolerance in checks:
         sky = window(images["sky"], height)
         fog = window(images[name], height)
@@ -264,8 +327,8 @@ def main():
               f"{' '.join(f'{r:.4f}' for r in ratio)} expected "
               f"{' '.join(f'{x:.4f}' for x in expected)} (+-{tolerance})")
     if failures:
-        raise SystemExit(f"FAIL: {failures} of {len(checks)} checks")
-    print(f"PASS: {len(checks)} checks")
+        raise SystemExit(f"FAIL: {failures} of {len(checks) + len(limits)} checks")
+    print(f"PASS: {len(checks) + len(limits)} checks")
 
 
 if __name__ == "__main__":
