@@ -9912,3 +9912,8 @@ repeat and republish settings work from a viewer. The four that are read as the
 device is made warn that they need the renderer chosen again. Beside it: the frame
 log was meant to time the kernels and never did, because its path was asked whether
 it was a flag that means yes, so `gpuSampleMs` was zero unless the profile was on.
+
+**An instancer's positions had to be floats.** Translations and scales in any type
+but `Vec3f`, and transforms in any but `Matrix4d`, left every instance where the
+instancer was, and said nothing. Half and double positions and scales and float
+matrices are read now, a double keeping its precision, and any other type warns.

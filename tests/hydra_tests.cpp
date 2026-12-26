@@ -12,6 +12,7 @@
 
 #include "pxr/base/gf/half.h"
 #include "pxr/base/gf/matrix4d.h"
+#include "pxr/base/gf/matrix4f.h"
 #include "pxr/base/gf/quath.h"
 #include "pxr/base/gf/rotation.h"
 #include "pxr/base/gf/vec3f.h"
@@ -321,6 +322,40 @@ void TestInstancerKeepsWhatIsStillAuthored()
                          authored));
 }
 
+/// The same placements in the types a scene index or a host may hand over: the
+/// same transforms. The values are exact in every one of them.
+void TestInstancerReadsEveryPrecision()
+{
+    InstancerDelegate delegate;
+    Author(delegate);
+    const VtMatrix4dArray expected = FreshTransforms(delegate);
+
+    delegate.primvars[HdInstancerTokens->instanceTranslations] =
+        VtValue(VtVec3dArray{GfVec3d(1, 2, 3), GfVec3d(-4, 0, 1)});
+    delegate.primvars[HdInstancerTokens->instanceScales] =
+        VtValue(VtVec3hArray{GfVec3h(2, 2, 2), GfVec3h(0.5f, 1, 3)});
+    GfMatrix4f sheared(1.0f);
+    sheared[1][0] = 0.25f;
+    delegate.primvars[HdInstancerTokens->instanceTransforms] =
+        VtValue(VtMatrix4fArray{GfMatrix4f(1.0f), sheared});
+    CHECK(SameTransforms(FreshTransforms(delegate), expected));
+
+    // A position that a float cannot hold keeps its last digit.
+    delegate.primvars.clear();
+    delegate.primvars[HdInstancerTokens->instanceTranslations] =
+        VtValue(VtVec3dArray{GfVec3d(16777217.0, 0, 0), GfVec3d(0)});
+    const VtMatrix4dArray distant = FreshTransforms(delegate);
+    CHECK(distant.size() == 2 && distant[0][3][0] == 16777217.0);
+
+    // A type that is no placement is ignored, as if it were not there, and
+    // what it replaced does not stay.
+    HdClaudeInstancer instancer(&delegate, kInstancer);
+    SyncedTransforms(instancer, delegate);
+    delegate.primvars[HdInstancerTokens->instanceTranslations] =
+        VtValue(VtIntArray{1, 2});
+    const VtMatrix4dArray ignored = SyncedTransforms(instancer, delegate);
+    CHECK(ignored.size() == 2 && ignored[0][3][0] == 0.0);
+}
 
 // --- DDS ------------------------------------------------------------------
 //
@@ -1101,6 +1136,7 @@ int main()
     TestReallocationDiscardsTheFrame();
     TestInstancerForgetsRemovedPrimvars();
     TestInstancerKeepsWhatIsStillAuthored();
+    TestInstancerReadsEveryPrecision();
     TestDdsReadsMaskedPixelsBottomUp();
     TestDdsReadsLuminanceAsGrey();
     TestDdsEightBitColourIsSrgbUnlessDeclared();

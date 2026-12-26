@@ -4,11 +4,16 @@
 #include "trace.h"
 
 #include "pxr/base/gf/matrix4d.h"
+#include "pxr/base/gf/matrix4f.h"
 #include "pxr/base/gf/quatd.h"
 #include "pxr/base/gf/quath.h"
 #include "pxr/base/gf/rotation.h"
+#include "pxr/base/gf/vec3d.h"
 #include "pxr/base/gf/vec3f.h"
+#include "pxr/base/gf/vec3h.h"
 #include "pxr/base/gf/vec4f.h"
+#include "pxr/base/tf/diagnostic.h"
+#include "pxr/base/vt/typeHeaders.h"
 #include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/sceneDelegate.h"
 #include "pxr/imaging/hd/tokens.h"
@@ -43,6 +48,71 @@ void HdClaudeInstancer::Sync(HdSceneDelegate* sceneDelegate,
     }
 }
 
+namespace {
+
+template <typename To, typename From>
+VtValue Converted(const VtArray<From>& from)
+{
+    VtArray<To> to(from.size());
+    To* out = to.data();
+    for (std::size_t i = 0; i < from.size(); ++i) {
+        out[i] = To(from[i]);
+    }
+    return VtValue(to);
+}
+
+/// A primvar in a type ComputeInstanceTransforms reads, or nothing where it
+/// has none. USD authors placements as `point3f`, `float3` and `matrix4d`, but
+/// what reaches a delegate is whatever a scene index or a host made of them.
+/// Doubles stay doubles: a position far from the origin needs them.
+VtValue Readable(const TfToken& name, const VtValue& value)
+{
+    if (name == HdInstancerTokens->instanceTranslations ||
+        name == HdInstancerTokens->instanceScales) {
+        if (value.IsHolding<VtVec3hArray>()) {
+            return Converted<GfVec3f>(value.UncheckedGet<VtVec3hArray>());
+        }
+        return value.IsHolding<VtVec3fArray>() || value.IsHolding<VtVec3dArray>()
+                   ? value
+                   : VtValue();
+    }
+    if (name == HdInstancerTokens->instanceTransforms) {
+        if (value.IsHolding<VtMatrix4fArray>()) {
+            return Converted<GfMatrix4d>(value.UncheckedGet<VtMatrix4fArray>());
+        }
+        return value.IsHolding<VtMatrix4dArray>() ? value : VtValue();
+    }
+    if (name == HdInstancerTokens->instanceRotations) {
+        return value.IsHolding<VtQuathArray>() ||
+                       value.IsHolding<VtQuatfArray>() ||
+                       value.IsHolding<VtQuatdArray>() ||
+                       value.IsHolding<VtVec4fArray>()
+                   ? value
+                   : VtValue();
+    }
+    return value;
+}
+
+/// Element `index` of a translation or scale primvar, in either precision.
+bool VectorAt(const VtValue& value, std::size_t index, GfVec3d* out)
+{
+    if (value.IsHolding<VtVec3fArray>()) {
+        const VtVec3fArray& values = value.UncheckedGet<VtVec3fArray>();
+        if (index >= values.size()) return false;
+        *out = GfVec3d(values[index]);
+        return true;
+    }
+    if (value.IsHolding<VtVec3dArray>()) {
+        const VtVec3dArray& values = value.UncheckedGet<VtVec3dArray>();
+        if (index >= values.size()) return false;
+        *out = values[index];
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 void HdClaudeInstancer::_SyncPrimvars(HdSceneDelegate* delegate,
                                       HdDirtyBits dirtyBits)
 {
@@ -76,8 +146,19 @@ void HdClaudeInstancer::_SyncPrimvars(HdSceneDelegate* delegate,
         const VtValue value = delegate->Get(id, descriptor.name);
         if (value.IsEmpty()) {
             _primvars.erase(descriptor.name);
+            continue;
+        }
+        VtValue readable = Readable(descriptor.name, value);
+        if (readable.IsEmpty()) {
+            // Dropped it would leave every instance unplaced, unscaled or
+            // unrotated, with nothing to say why.
+            TF_WARN("hdClaude: <%s> has \"%s\" as %s, which cannot be read as "
+                    "an instance's placement; it is ignored.",
+                    id.GetText(), descriptor.name.GetText(),
+                    value.GetTypeName().c_str());
+            _primvars.erase(descriptor.name);
         } else {
-            _primvars[descriptor.name] = value;
+            _primvars[descriptor.name] = std::move(readable);
         }
     }
 }
@@ -144,23 +225,24 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
     VtMatrix4dArray transforms;
     transforms.reserve(indices.size());
 
+    // Looked up once: a stage can have millions of instances.
+    const auto translate = _primvars.find(HdInstancerTokens->instanceTranslations);
+    const auto rotate = _primvars.find(HdInstancerTokens->instanceRotations);
+    const auto scale = _primvars.find(HdInstancerTokens->instanceScales);
+    const auto instanced = _primvars.find(HdInstancerTokens->instanceTransforms);
+
     for (const int index : indices) {
         const auto at = static_cast<std::size_t>(index);
         GfMatrix4d transform = instancerTransform;
 
-        const auto translate = _primvars.find(HdInstancerTokens->instanceTranslations);
+        GfVec3d vector;
         if (translate != _primvars.end() &&
-            translate->second.IsHolding<VtVec3fArray>()) {
-            const VtVec3fArray& values =
-                translate->second.UncheckedGet<VtVec3fArray>();
-            if (at < values.size()) {
-                GfMatrix4d step(1.0);
-                step.SetTranslate(GfVec3d(values[at]));
-                transform = step * transform;
-            }
+            VectorAt(translate->second, at, &vector)) {
+            GfMatrix4d step(1.0);
+            step.SetTranslate(vector);
+            transform = step * transform;
         }
 
-        const auto rotate = _primvars.find(HdInstancerTokens->instanceRotations);
         if (rotate != _primvars.end()) {
             GfQuatd rotation;
             if (RotationAt(rotate->second, at, &rotation)) {
@@ -170,17 +252,12 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
             }
         }
 
-        const auto scale = _primvars.find(HdInstancerTokens->instanceScales);
-        if (scale != _primvars.end() && scale->second.IsHolding<VtVec3fArray>()) {
-            const VtVec3fArray& values = scale->second.UncheckedGet<VtVec3fArray>();
-            if (at < values.size()) {
-                GfMatrix4d step(1.0);
-                step.SetScale(GfVec3d(values[at]));
-                transform = step * transform;
-            }
+        if (scale != _primvars.end() && VectorAt(scale->second, at, &vector)) {
+            GfMatrix4d step(1.0);
+            step.SetScale(vector);
+            transform = step * transform;
         }
 
-        const auto instanced = _primvars.find(HdInstancerTokens->instanceTransforms);
         if (instanced != _primvars.end() &&
             instanced->second.IsHolding<VtMatrix4dArray>()) {
             const VtMatrix4dArray& values =
