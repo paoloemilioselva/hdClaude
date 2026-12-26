@@ -229,6 +229,46 @@ struct BoundAovs {
     HdClaudeRenderBuffer* elementId = nullptr;
 };
 
+/// The guides those AOVs are written from.
+hdclaude::GuideReads GuidesFor(const BoundAovs& aovs)
+{
+    hdclaude::GuideReads reads;
+    reads.depth = aovs.depth != nullptr;
+    reads.motion = false;
+    reads.surface = aovs.normal || aovs.roughness || aovs.diffuseAlbedo ||
+                    aovs.specularAlbedo;
+    reads.specularHitDistance = false;
+    reads.pick = aovs.primId || aovs.instanceId;
+    return reads;
+}
+
+/// Linear depth, in place, from the window depth the tracer measured, through
+/// the projection the frame was traced with. Each pixel is taken back to the
+/// view at its own centre, so an off-centre or oblique frustum is followed, and
+/// the distance is along the view axis: -z in view space. Window depth is what
+/// the reconstruction guides need, so it is converted on the way out rather
+/// than in the kernel.
+void LinearizeDepth(const GfMatrix4d& projection, unsigned int width,
+                    unsigned int height, float miss, std::vector<float>* depth)
+{
+    const GfMatrix4d clipToView = projection.GetInverse();
+    for (unsigned int y = 0; y < height; ++y) {
+        const double ndcY = 2.0 * (y + 0.5) / height - 1.0;
+        for (unsigned int x = 0; x < width; ++x) {
+            float& value = (*depth)[static_cast<std::size_t>(y) * width + x];
+            if (!(value < 1.0f)) {
+                value = miss;
+                continue;
+            }
+            const GfVec4d view =
+                GfVec4d(2.0 * (x + 0.5) / width - 1.0, ndcY,
+                        2.0 * double(value) - 1.0, 1.0) *
+                clipToView;
+            value = static_cast<float>(-view[2] / view[3]);
+        }
+    }
+}
+
 /// Writes one finished frame -- its image already exposed -- into the bound
 /// AOVs. With `onlyEmpty`, only into buffers that hold no frame yet: a
 /// frame that has finished is not written again into buffers that have it.
@@ -1545,6 +1585,33 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
+    // A finished frame read back only the guides its AOVs needed. An AOV bound
+    // since may need another, which the device still holds; if it does not,
+    // because another pass has traced since, the frame is traced again.
+    if (_samplesCompleted >= _targetSamples && _hasShown &&
+        _shown.width == width && _shown.height == height) {
+        hdclaude::GuideReads missing = GuidesFor(bound);
+        missing.depth = missing.depth && _shown.depth.empty();
+        missing.surface = missing.surface && _shown.normalRoughness.empty();
+        missing.pick = missing.pick && _shown.pick.empty();
+        if (missing.Any()) {
+            bool fetched = false;
+            try {
+                fetched = tracer->FetchGuides(missing, &_shown);
+            } catch (const std::exception& error) {
+                HdClaudeTrace("reading a guide back failed: %s", error.what());
+            }
+            if (!fetched) {
+                _samplesCompleted = 0;
+            } else if (missing.depth && linearDepth &&
+                       _shown.renderWidth == width &&
+                       _shown.renderHeight == height) {
+                LinearizeDepth(renderPassState->GetProjectionMatrix(), width,
+                               height, bound.depthMiss, &_shown.depth);
+            }
+        }
+    }
+
     if (_samplesCompleted >= _targetSamples) {
         // Finished, but a buffer bound or reallocated since still has to be
         // given the frame. Left alone it reads as its allocation, and a
@@ -1674,6 +1741,7 @@ void HdClaudeRenderPass::_Execute(
          (denoise.start > 0 && samplesAfter >= _nextDenoiseAt));
     settings.accumulateDenoiseGuides = denoise.on;
     settings.readDenoiseGuides = denoiseThisFrame;
+    settings.guides = GuidesFor(bound);
 
     HdClaudeTrace("tracing %ux%u, samples %u..%u of %u, %u bounces", width,
                   height, settings.firstSample,
@@ -1931,32 +1999,12 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
-    // Linear depth from the window depth the tracer measured, through this
-    // execute's projection -- the one the frame was traced with, since a new
-    // projection starts a new frame. Each pixel is taken back to the view at
-    // its own centre, so an off-centre or oblique frustum is followed, and
-    // the distance is along the view axis: -z in view space. Window depth is
-    // what the reconstruction guides need, so it is converted here, on the
-    // way out, rather than in the kernel.
+    // This execute's projection is the one the frame was traced with, since a
+    // new projection starts a new frame.
     if (linearDepth && !frame.depth.empty() &&
         frame.renderWidth == width && frame.renderHeight == height) {
-        const GfMatrix4d clipToView =
-            renderPassState->GetProjectionMatrix().GetInverse();
-        for (unsigned int y = 0; y < height; ++y) {
-            const double ndcY = 2.0 * (y + 0.5) / height - 1.0;
-            for (unsigned int x = 0; x < width; ++x) {
-                float& value = frame.depth[static_cast<std::size_t>(y) * width + x];
-                if (!(value < 1.0f)) {
-                    value = bound.depthMiss;
-                    continue;
-                }
-                const GfVec4d view =
-                    GfVec4d(2.0 * (x + 0.5) / width - 1.0, ndcY,
-                            2.0 * double(value) - 1.0, 1.0) *
-                    clipToView;
-                value = static_cast<float>(-view[2] / view[3]);
-            }
-        }
+        LinearizeDepth(renderPassState->GetProjectionMatrix(), width, height,
+                       bound.depthMiss, &frame.depth);
     }
     WriteFrame(bound, frame, width, height, /*onlyEmpty=*/false);
     // Kept, so a buffer the host binds or reallocates after the frame has

@@ -95,6 +95,23 @@ struct RenderCamera {
     bool operator!=(const RenderCamera& other) const { return !(*this == other); }
 };
 
+/// The guides of a frame to copy to the host, by the FrameResult members they
+/// fill. All of them come to 100 bytes a pixel at every call, 830 MB at 4K, and
+/// most hosts read two. Reconstruction reads its own on the device.
+struct GuideReads {
+    bool depth = true;
+    bool motion = true;
+    /// `normalRoughness`, `diffuseAlbedo` and `specularAlbedo`.
+    bool surface = true;
+    bool specularHitDistance = true;
+    bool pick = true;
+
+    bool Any() const
+    {
+        return depth || motion || surface || specularHitDistance || pick;
+    }
+};
+
 /// Lighting and sampling settings.
 ///
 /// The environment and sun stand in for UsdLux, which arrives with the Hydra
@@ -261,6 +278,9 @@ struct RenderSettings {
     /// buffer is allocated the first time summing is asked for, and stays.
     bool accumulateDenoiseGuides = false;
     bool readDenoiseGuides = false;
+
+    /// Which of the last sample's guides to read back into the FrameResult.
+    GuideReads guides;
 
     /// Whether a light's own shape is part of the scene.
     ///
@@ -637,6 +657,8 @@ struct FrameResult {
     /// convention, so the AOV write is a straight copy.
     std::vector<float> image;
 
+    /// The guides, each empty unless `RenderSettings::guides` asked for it.
+    ///
     /// Normalised device depth of the primary hit, one float per pixel of the
     /// *render* extent, in the same row order as the image. 1.0 where a ray hit
     /// nothing, which is the clear value Hydra gives a depth AOV.
@@ -728,6 +750,11 @@ class PathTracer {
     /// Finish a frame and take its result, tagged with the extents it was
     /// rendered at.
     FrameResult EndFrame(FrameHandle handle);
+
+    /// Read back guides that a finished frame was not asked for, for a buffer a
+    /// host bound after it. False when another frame has been begun since, whose
+    /// guides are what the device holds now.
+    bool FetchGuides(const GuideReads& reads, FrameResult* frame);
 
     /// Render `settings.samplesPerPixel` samples and return the resolved image
     /// as linear RGBA floats, row-major.
@@ -1034,6 +1061,17 @@ class PathTracer {
     /// below, declared here because the descriptor writer and the
     /// reconstruction step each take one.
     struct FrameSlot;
+
+    /// The guides' way to the host: landing places for the ones asked for, the
+    /// copies into them, and the copies out into the `_last` members and the
+    /// frame.
+    void PrepareGuideReadbacks(FrameSlot& slot, VkDeviceSize paths,
+                               const GuideReads& reads);
+    void RecordGuideCopies(VkCommandBuffer command, const FrameSlot& slot,
+                           VkDeviceSize paths, const GuideReads& reads) const;
+    void UnpackGuides(const FrameSlot& slot, VkDeviceSize paths,
+                      const GuideReads& reads);
+    void TakeGuides(const GuideReads& reads, FrameResult* frame);
 
     /// The invalidation decision, made once and in one place.
     ///

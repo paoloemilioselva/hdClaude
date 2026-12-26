@@ -3255,33 +3255,6 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         uniformDescription.debugName = "frame";
         VulkanBuffer frameUniforms(_allocator, uniformDescription);
 
-        BufferDescription guideReadbackDescription;
-        guideReadbackDescription.size = paths * 4;
-        guideReadbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        guideReadbackDescription.domain = BufferDomain::HostReadback;
-        guideReadbackDescription.debugName = "guide.readback";
-        VulkanBuffer guideReadback(_allocator, guideReadbackDescription);
-
-        BufferDescription motionReadbackDescription = guideReadbackDescription;
-        motionReadbackDescription.size = paths * 8;
-        motionReadbackDescription.debugName = "guide.motionReadback";
-        VulkanBuffer motionReadback(_allocator, motionReadbackDescription);
-
-        BufferDescription surfaceReadbackDescription = guideReadbackDescription;
-        surfaceReadbackDescription.size = paths * 48;
-        surfaceReadbackDescription.debugName = "guide.surfaceReadback";
-        VulkanBuffer surfaceReadback(_allocator, surfaceReadbackDescription);
-
-        BufferDescription specularRayReadbackDescription = guideReadbackDescription;
-        specularRayReadbackDescription.size = paths * 32;
-        specularRayReadbackDescription.debugName = "guide.specularRayReadback";
-        VulkanBuffer specularRayReadback(_allocator, specularRayReadbackDescription);
-
-        BufferDescription pickReadbackDescription = guideReadbackDescription;
-        pickReadbackDescription.size = paths * 8;
-        pickReadbackDescription.debugName = "guide.pickReadback";
-        VulkanBuffer pickReadback(_allocator, pickReadbackDescription);
-
         BufferDescription readbackDescription;
         readbackDescription.size = paths * 16;
         readbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -3314,14 +3287,15 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         slot.materialQueue = std::move(materialQueue);
         slot.frameUniforms = std::move(frameUniforms);
         slot.readback = std::move(readback);
-        slot.guideReadback = std::move(guideReadback);
-        slot.motionReadback = std::move(motionReadback);
-        slot.surfaceReadback = std::move(surfaceReadback);
-        slot.specularRayReadback = std::move(specularRayReadback);
+        // Made again, at this size, when a frame first asks to read one.
+        slot.guideReadback = VulkanBuffer();
+        slot.motionReadback = VulkanBuffer();
+        slot.surfaceReadback = VulkanBuffer();
+        slot.specularRayReadback = VulkanBuffer();
+        slot.pickReadback = VulkanBuffer();
         slot.guidePick = std::move(guidePick);
         slot.fogMajorants = std::move(fogMajorants);
         slot.cameraMedium = std::move(cameraMedium);
-        slot.pickReadback = std::move(pickReadback);
         }
 
     // The film is shared, so it is built once outside the loop.
@@ -4189,13 +4163,7 @@ FrameHandle PathTracer::BeginFrame(const FrameDescription& description)
     _pendingFrame.historyReset = _historyReset;
     _pendingFrame.image =
         Trace(traced.width, traced.height, description.camera, settings);
-    _pendingFrame.depth = std::move(_lastDepth);
-    _pendingFrame.motion = std::move(_lastMotion);
-    _pendingFrame.normalRoughness = std::move(_lastNormalRoughness);
-    _pendingFrame.diffuseAlbedo = std::move(_lastDiffuseAlbedo);
-    _pendingFrame.specularAlbedo = std::move(_lastSpecularAlbedo);
-    _pendingFrame.specularHitDistance = std::move(_lastSpecularHitDistance);
-    _pendingFrame.pick = std::move(_lastPick);
+    TakeGuides(settings.guides, &_pendingFrame);
     _pendingFrame.denoiseAlbedo = std::move(_lastDenoiseAlbedo);
     _pendingFrame.denoiseNormal = std::move(_lastDenoiseNormal);
 
@@ -4231,6 +4199,134 @@ FrameHandle PathTracer::BeginFrame(const FrameDescription& description)
     }
 
     return handle;
+}
+
+void PathTracer::TakeGuides(const GuideReads& reads, FrameResult* frame)
+{
+    if (reads.depth) {
+        frame->depth = std::move(_lastDepth);
+    }
+    if (reads.motion) {
+        frame->motion = std::move(_lastMotion);
+    }
+    if (reads.surface) {
+        frame->normalRoughness = std::move(_lastNormalRoughness);
+        frame->diffuseAlbedo = std::move(_lastDiffuseAlbedo);
+        frame->specularAlbedo = std::move(_lastSpecularAlbedo);
+    }
+    if (reads.specularHitDistance) {
+        frame->specularHitDistance = std::move(_lastSpecularHitDistance);
+    }
+    if (reads.pick) {
+        frame->pick = std::move(_lastPick);
+    }
+}
+
+void PathTracer::PrepareGuideReadbacks(FrameSlot& slot, VkDeviceSize paths,
+                                       const GuideReads& reads)
+{
+    const auto prepare = [&](bool wanted, VulkanBuffer& buffer,
+                             VkDeviceSize stride, const char* name) {
+        if (!wanted || buffer.Valid()) {
+            return;
+        }
+        BufferDescription description;
+        description.size = paths * stride;
+        description.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        description.domain = BufferDomain::HostReadback;
+        description.debugName = name;
+        buffer = VulkanBuffer(_allocator, description);
+    };
+    prepare(reads.depth, slot.guideReadback, 4, "guide.readback");
+    prepare(reads.motion, slot.motionReadback, 8, "guide.motionReadback");
+    prepare(reads.surface, slot.surfaceReadback, 48, "guide.surfaceReadback");
+    prepare(reads.specularHitDistance, slot.specularRayReadback, 32,
+            "guide.specularRayReadback");
+    prepare(reads.pick, slot.pickReadback, 8, "guide.pickReadback");
+}
+
+void PathTracer::RecordGuideCopies(VkCommandBuffer command, const FrameSlot& slot,
+                                   VkDeviceSize paths,
+                                   const GuideReads& reads) const
+{
+    const auto copy = [&](bool wanted, const VulkanBuffer& from,
+                          const VulkanBuffer& to, VkDeviceSize stride) {
+        if (!wanted) {
+            return;
+        }
+        VkBufferCopy region{};
+        region.size = paths * stride;
+        vkCmdCopyBuffer(command, from.Handle(), to.Handle(), 1, &region);
+    };
+    copy(reads.depth, slot.guideDepth, slot.guideReadback, 4);
+    copy(reads.motion, slot.guideMotion, slot.motionReadback, 8);
+    copy(reads.surface, slot.guideSurface, slot.surfaceReadback, 48);
+    copy(reads.specularHitDistance, slot.guideSpecularRay,
+         slot.specularRayReadback, 32);
+    copy(reads.pick, slot.guidePick, slot.pickReadback, 8);
+}
+
+void PathTracer::UnpackGuides(const FrameSlot& slot, VkDeviceSize paths,
+                              const GuideReads& reads)
+{
+    const std::size_t pixels = static_cast<std::size_t>(paths);
+    if (reads.depth) {
+        const auto* depth = static_cast<const float*>(slot.guideReadback.MappedData());
+        _lastDepth.assign(depth, depth + pixels);
+    }
+    if (reads.motion) {
+        const auto* motion =
+            static_cast<const float*>(slot.motionReadback.MappedData());
+        _lastMotion.assign(motion, motion + pixels * 2);
+    }
+    // Split into the three guides a consumer asks for by name, rather than
+    // handed on in the buffer's own stride.
+    if (reads.surface) {
+        const auto* surface =
+            static_cast<const float*>(slot.surfaceReadback.MappedData());
+        _lastNormalRoughness.resize(pixels * 4);
+        _lastDiffuseAlbedo.resize(pixels * 3);
+        _lastSpecularAlbedo.resize(pixels * 3);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            const float* s = surface + i * 12;
+            std::memcpy(&_lastNormalRoughness[i * 4], s, 4 * sizeof(float));
+            std::memcpy(&_lastDiffuseAlbedo[i * 3], s + 4, 3 * sizeof(float));
+            std::memcpy(&_lastSpecularAlbedo[i * 3], s + 8, 3 * sizeof(float));
+        }
+    }
+    if (reads.specularHitDistance) {
+        const auto* probes =
+            static_cast<const float*>(slot.specularRayReadback.MappedData());
+        _lastSpecularHitDistance.resize(pixels);
+        for (std::size_t i = 0; i < pixels; ++i) {
+            _lastSpecularHitDistance[i] = probes[i * 8 + 7];
+        }
+    }
+    if (reads.pick) {
+        const auto* pick =
+            static_cast<const std::int32_t*>(slot.pickReadback.MappedData());
+        _lastPick.assign(pick, pick + pixels * 2);
+    }
+}
+
+bool PathTracer::FetchGuides(const GuideReads& reads, FrameResult* frame)
+{
+    // The kernels' buffers hold the guides of the last frame traced, and of no
+    // other.
+    if (frame == nullptr || frame->index == 0 || frame->index != _frameIndex ||
+        _lastSlot >= _slots.size() || frame->renderWidth != _width ||
+        frame->renderHeight != _height) {
+        return false;
+    }
+    FrameSlot& slot = _slots[_lastSlot];
+    const VkDeviceSize paths = static_cast<VkDeviceSize>(_width) * _height;
+    PrepareGuideReadbacks(slot, paths, reads);
+    _context.SubmitImmediate([&](VkCommandBuffer command) {
+        RecordGuideCopies(command, slot, paths, reads);
+    });
+    UnpackGuides(slot, paths, reads);
+    TakeGuides(reads, frame);
+    return true;
 }
 
 FrameResult PathTracer::EndFrame(FrameHandle handle)
@@ -5058,6 +5154,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     }
 
     // --- Resolve ------------------------------------------------------------
+    PrepareGuideReadbacks(slot, paths, settings.guides);
     _context.SubmitImmediate([&](VkCommandBuffer command) {
         VkBufferCopy region{};
         region.size = static_cast<VkDeviceSize>(paths) * 16;
@@ -5067,30 +5164,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         // readback for a whole call, after every dispatch it describes has
         // finished, which is the only point a count of rays can be taken
         // without stalling the frame that is producing it.
-        VkBufferCopy guides{};
-        guides.size = static_cast<VkDeviceSize>(paths) * 4;
-        vkCmdCopyBuffer(command, slot.guideDepth.Handle(),
-                        slot.guideReadback.Handle(), 1, &guides);
-
-        VkBufferCopy motion{};
-        motion.size = static_cast<VkDeviceSize>(paths) * 8;
-        vkCmdCopyBuffer(command, slot.guideMotion.Handle(),
-                        slot.motionReadback.Handle(), 1, &motion);
-
-        VkBufferCopy surface{};
-        surface.size = static_cast<VkDeviceSize>(paths) * 48;
-        vkCmdCopyBuffer(command, slot.guideSurface.Handle(),
-                        slot.surfaceReadback.Handle(), 1, &surface);
-
-        VkBufferCopy specularRay{};
-        specularRay.size = static_cast<VkDeviceSize>(paths) * 32;
-        vkCmdCopyBuffer(command, slot.guideSpecularRay.Handle(),
-                        slot.specularRayReadback.Handle(), 1, &specularRay);
-
-        VkBufferCopy pick{};
-        pick.size = static_cast<VkDeviceSize>(paths) * 8;
-        vkCmdCopyBuffer(command, slot.guidePick.Handle(),
-                        slot.pickReadback.Handle(), 1, &pick);
+        RecordGuideCopies(command, slot, paths, settings.guides);
 
         const bool readGuides =
             settings.readDenoiseGuides && _denoiseGuidesPixels == paths;
@@ -5164,38 +5238,9 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         _cameraMediumCrossesNear = _cameraInMedium && found->crossesNear != 0u;
     }
 
-    _lastDepth.assign(static_cast<std::size_t>(paths), 1.0f);
-    std::memcpy(_lastDepth.data(), slot.guideReadback.MappedData(),
-                _lastDepth.size() * sizeof(float));
-    _lastMotion.assign(static_cast<std::size_t>(paths) * 2, 0.0f);
-    std::memcpy(_lastMotion.data(), slot.motionReadback.MappedData(),
-                _lastMotion.size() * sizeof(float));
-
-    // Split into the three guides a consumer asks for by name, rather than
-    // handed on in the buffer's own stride.
+    UnpackGuides(slot, paths, settings.guides);
     {
         const std::size_t pixels = static_cast<std::size_t>(paths);
-        const auto* surface =
-            static_cast<const float*>(slot.surfaceReadback.MappedData());
-        _lastNormalRoughness.assign(pixels * 4, 0.0f);
-        _lastDiffuseAlbedo.assign(pixels * 3, 0.0f);
-        _lastSpecularAlbedo.assign(pixels * 3, 0.0f);
-        for (std::size_t i = 0; i < pixels; ++i) {
-            const float* s = surface + i * 12;
-            std::memcpy(&_lastNormalRoughness[i * 4], s, 4 * sizeof(float));
-            std::memcpy(&_lastDiffuseAlbedo[i * 3], s + 4, 3 * sizeof(float));
-            std::memcpy(&_lastSpecularAlbedo[i * 3], s + 8, 3 * sizeof(float));
-        }
-        const auto* probes =
-            static_cast<const float*>(slot.specularRayReadback.MappedData());
-        _lastSpecularHitDistance.assign(pixels, 65504.0f);
-        for (std::size_t i = 0; i < pixels; ++i) {
-            _lastSpecularHitDistance[i] = probes[i * 8 + 7];
-        }
-        _lastPick.assign(pixels * 2, -1);
-        std::memcpy(_lastPick.data(), slot.pickReadback.MappedData(),
-                    _lastPick.size() * sizeof(std::int32_t));
-
         // The denoiser's guides, each divided by the samples it holds.
         _lastDenoiseAlbedo.clear();
         _lastDenoiseNormal.clear();

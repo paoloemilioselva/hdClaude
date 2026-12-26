@@ -9893,3 +9893,12 @@ leaves such a sample out now, and `nonFiniteSamples` counts them for the whole
 render, denoised or not (it was `denoiseNonFinite`, which looked at the finished
 film, and only of a denoised frame). The test is on the bits, since a compiler may
 take `isnan` for false.
+
+**Guides nobody read cost more than the trace.** Every call copied 100 bytes a
+pixel to the host and unpacked them there: depth, motion, the surface's guides, the
+specular probe and the picks. `RenderSettings::guides` says which are wanted, and
+the render pass asks for those its bound AOVs are written from. The landing buffers,
+once 200 bytes a pixel of host memory, are made on first use. At 3840 by 2160, one
+sample a frame, the caustics pool went from 395 to 211 ms a frame. An AOV bound
+after the frame has finished gets its guide from the device, which keeps the last
+frame's until the next is begun (`PathTracer::FetchGuides`).

@@ -1663,6 +1663,43 @@ int main()
             CHECK_EQ(tracer.NonFiniteSamples(), clean);
         }
 
+        // --- Guides are read back when they are asked for ----------------------
+        if (Selected("Guides are read back when they are asked for")) {
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 0, true});
+            tracer.SetScene(scene, materials);
+            FrameDescription description;
+            description.width = kWidth;
+            description.height = kHeight;
+            description.camera = LookDownZWithClip(4.0f, 1.0f, 100.0f);
+            description.settings = settings;
+            description.settings.samplesPerPixel = 1;
+            const FrameResult whole =
+                tracer.EndFrame(tracer.BeginFrame(description));
+
+            description.settings.guides = {false, false, false, false, false};
+            FrameResult bare = tracer.EndFrame(tracer.BeginFrame(description));
+            CHECK(bare.Valid());
+            CHECK(bare.depth.empty() && bare.motion.empty() && bare.pick.empty() &&
+                  bare.normalRoughness.empty() && bare.diffuseAlbedo.empty() &&
+                  bare.specularAlbedo.empty() && bare.specularHitDistance.empty());
+
+            // The device still has them, and they are the same ones: the frame
+            // before was of the same samples.
+            CHECK(tracer.FetchGuides(GuideReads{}, &bare));
+            CHECK(!whole.depth.empty() && bare.depth == whole.depth);
+            CHECK(!whole.pick.empty() && bare.pick == whole.pick);
+            CHECK(!whole.normalRoughness.empty() &&
+                  bare.normalRoughness == whole.normalRoughness);
+            CHECK(bare.specularHitDistance == whole.specularHitDistance);
+
+            // Until another frame is begun.
+            FrameResult older = bare;
+            tracer.EndFrame(tracer.BeginFrame(description));
+            CHECK(!tracer.FetchGuides(GuideReads{}, &older));
+        }
+
         // --- Working colour space ---------------------------------------------
         //
         // The working space changes the film's primaries and nothing about the
