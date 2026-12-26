@@ -604,13 +604,13 @@ foreach ($item in $selected) {
         if (!$stages.ContainsKey('denoisedFrames') -or [uint64]$stages['denoisedFrames'] -lt 1) {
             throw "$($item.Title) was not denoised; the render's log says why."
         }
-        if (!$stages.ContainsKey('denoiseNonFinite')) {
-            throw 'The installed renderer does not report denoiseNonFinite. Run compile.bat first.'
+        if (!$stages.ContainsKey('nonFiniteSamples')) {
+            throw 'The installed renderer does not report nonFiniteSamples. Run compile.bat first.'
         }
         Write-Host ("  denoise:  {0:F0} ms, {1} non-finite samples in the film" -f
-                    [double]$stages['denoiseMilliseconds'], $stages['denoiseNonFinite'])
-        if ([uint64]$stages['denoiseNonFinite'] -gt 0 -and !$Accept) {
-            throw ("$($item.Title) traced $($stages['denoiseNonFinite']) non-finite " +
+                    [double]$stages['denoiseMilliseconds'], $stages['nonFiniteSamples'])
+        if ([uint64]$stages['nonFiniteSamples'] -gt 0 -and !$Accept) {
+            throw ("$($item.Title) traced $($stages['nonFiniteSamples']) non-finite " +
                    'samples. Render it with HDCLAUDE_DENOISER=off to see where.')
         }
     }

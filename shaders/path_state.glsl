@@ -409,6 +409,10 @@ layout(set = 0, binding = 8, scalar) buffer Counters {
     /// the acceleration structure is the cause; if this disagrees, the
     /// divergence is upstream of traversal and the structure is innocent.
     uint rayHash;
+
+    /// Samples the film left out because they were not finite (film.comp.glsl).
+    uint nonFiniteSamples;
+    uint reserved[3];
 } counters;
 
 layout(set = 0, binding = 9,  scalar) buffer ActiveQueue     { uint values[]; } activeQueue;

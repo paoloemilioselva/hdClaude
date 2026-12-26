@@ -1883,12 +1883,6 @@ void HdClaudeRenderPass::_Execute(
                     HdClaudeStageStats& stages = _renderDelegate->StageStats();
                     stages.denoisedFrames.fetch_add(1, std::memory_order_relaxed);
                     HdClaudeAddMilliseconds(stages.denoiseMilliseconds, denoiseMs);
-                    std::uint64_t nonFinite = 0;
-                    for (std::size_t i = 0; i < image.size(); ++i) {
-                        nonFinite += i % 4 != 3 && !std::isfinite(image[i]);
-                    }
-                    stages.denoiseNonFinite.store(nonFinite,
-                                                  std::memory_order_relaxed);
                     HdClaudeTrace("denoised %ux%u at %u samples in %.1f ms", width,
                                   height, samplesAfter, denoiseMs);
                 } else {
@@ -1979,6 +1973,24 @@ void HdClaudeRenderPass::_Execute(
         stages.shadowRays.store(tracer->ShadowRays(), std::memory_order_relaxed);
         stages.hitHash.store(tracer->HitHash(), std::memory_order_relaxed);
         stages.rayHash.store(tracer->RayHash(), std::memory_order_relaxed);
+        stages.nonFiniteSamples.store(tracer->NonFiniteSamples(),
+                                      std::memory_order_relaxed);
+        // Once a scene, or a broken material would say it at every frame of a
+        // camera move.
+        if (tracer->NonFiniteSamples() > _nonFiniteSeen &&
+            _reportedNonFiniteRevision != framing.sceneRevision + 1) {
+            _reportedNonFiniteRevision = framing.sceneRevision + 1;
+            TF_WARN("hdClaude: %llu of the last %llu samples were not finite and "
+                    "were left out of the image. A material or a light has a "
+                    "value that is not a number or not finite, or hdClaude has a "
+                    "bug; the nonFiniteSamples render stat counts them.",
+                    static_cast<unsigned long long>(tracer->NonFiniteSamples() -
+                                                    _nonFiniteSeen),
+                    static_cast<unsigned long long>(
+                        static_cast<std::uint64_t>(frame.renderWidth) *
+                        frame.renderHeight * settings.samplesPerPixel));
+        }
+        _nonFiniteSeen = tracer->NonFiniteSamples();
 
         // Said once each time it changes, because whether the camera is under
         // the water is decided by a probe a user cannot see, from geometry that
@@ -2159,6 +2171,7 @@ void HdClaudeRenderPass::_Execute(
                 --_repeatsRemaining;
                 _samplesCompleted = 0;
                 tracer->ResetCounters();
+                _nonFiniteSeen = 0;
                 // Camera rays are counted on this side rather than by the
                 // tracer, so resetting the tracer alone leaves them
                 // summing across the repeats: three renders wrote a

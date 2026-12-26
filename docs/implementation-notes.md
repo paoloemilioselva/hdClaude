@@ -9882,3 +9882,14 @@ reads the build tree. Look for the edit in the installed file first.
 
 `tests/closure_validation_tests.cpp` has a white lobe with a colour of four: albedo
 4.0 before, 1.0 after.
+
+## 2026-12-26 -- What was left of the reviews
+
+The two reviews of December and the two of November, read against the code again.
+
+**One bad sample was a pixel's value for good.** The film added whatever it was
+given, so a NaN at sample 700 was still there at 1024, and spread when denoised. It
+leaves such a sample out now, and `nonFiniteSamples` counts them for the whole
+render, denoised or not (it was `denoiseNonFinite`, which looked at the finished
+film, and only of a denoised frame). The test is on the bits, since a compiler may
+take `isnan` for false.

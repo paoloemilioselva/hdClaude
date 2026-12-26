@@ -200,6 +200,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// The enclosing material last reported as the camera's medium, or -1,
     /// and the published materials' names to report it by.
     int _reportedCameraMedium = -1;
+    /// The tracer's count of non-finite samples as of the last frame, and one
+    /// past the scene revision they were last warned of.
+    std::uint64_t _nonFiniteSeen = 0;
+    std::uint64_t _reportedNonFiniteRevision = 0;
     bool _reportedCameraMediumCrossesNear = false;
     std::vector<std::string> _cameraMediumNames;
     /// The last thing said about the meniscus settings.

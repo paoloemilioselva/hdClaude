@@ -1605,6 +1605,64 @@ int main()
             CHECK_NEAR(centre.r / centre.g, 1.0, 0.25);
         }
 
+        // --- A sample that is not finite --------------------------------------
+        //
+        // Two rect lights side by side, seen directly, one of them with an
+        // infinite radiance. The film counts the samples that met it and leaves
+        // them out, so the pixels the two share are the mean of the samples that
+        // met the other, and nothing in the image is NaN.
+        if (Selected("A sample that is not finite")) {
+            Scene lights;
+            for (int side = 0; side < 2; ++side) {
+                Light rect;
+                rect.type = static_cast<std::uint32_t>(LightType::Rect);
+                rect.position[0] = side == 0 ? -8.0f : 8.0f;
+                rect.position[2] = 1.0f;
+                rect.direction[2] = 1.0f;
+                rect.uAxis[0] = 8.0f;
+                rect.vAxis[1] = 8.0f;
+                rect.area = 16.0f * 16.0f;
+                for (float& channel : rect.radiance) {
+                    channel = side == 0 ? 0.5f
+                                        : std::numeric_limits<float>::infinity();
+                }
+                lights.lights.push_back(rect);
+            }
+            tracer.SetScene(lights, materials);
+            const std::uint64_t before = tracer.NonFiniteSamples();
+            const std::vector<float> image =
+                tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            const std::uint64_t left = tracer.NonFiniteSamples() - before;
+            std::size_t broken = 0;
+            for (const float value : image) {
+                broken += !std::isfinite(value);
+            }
+            const Pixel good = Window(image, 0.25f, 0.5f, 8);
+            const Pixel bad = Window(image, 0.75f, 0.5f, 8);
+            // The column where the lights meet, whichever of the middle two has
+            // samples of both.
+            const Pixel seam = Window(image, 0.5f, 0.5f, 1);
+            std::printf("  left out %llu samples; %zu values not finite; %.4f "
+                        "beside %.4f, %.4f where they meet\n",
+                        static_cast<unsigned long long>(left), broken, good.g,
+                        bad.g, seam.g);
+            CHECK_EQ(broken, std::size_t(0));
+            CHECK_NEAR(static_cast<double>(left),
+                       0.5 * kWidth * kHeight * settings.samplesPerPixel,
+                       0.02 * kWidth * kHeight * settings.samplesPerPixel);
+            CHECK_NEAR(good.g, 0.5, 0.02);
+            CHECK_EQ(bad.g, 0.0f);
+
+            // And a scene with nothing wrong in it counts none.
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 0, true});
+            tracer.SetScene(scene, materials);
+            const std::uint64_t clean = tracer.NonFiniteSamples();
+            tracer.Render(kWidth, kHeight, LookDownZ(4.0f), settings);
+            CHECK_EQ(tracer.NonFiniteSamples(), clean);
+        }
+
         // --- Working colour space ---------------------------------------------
         //
         // The working space changes the film's primaries and nothing about the

@@ -103,10 +103,9 @@ void main()
         vec4 film = accumulation.values[index];
         vec3 colour = film.w > 0.0 ? film.rgb / film.w : vec3(0.0);
 
-        // Not clamped, and not sanitised. A non-finite pixel is a defect in the
-        // estimator, and a backend that receives one should produce visible
-        // damage rather than have this kernel quietly repair it
-        // (docs/dlss-integration.md 8).
+        // Not clamped, and not sanitised here: the film left non-finite samples
+        // out already, and counted them (film.comp.glsl). A pixel with no
+        // other sample is black.
         imageStore(colorImage, coordinate, vec4(colour, 1.0));
         imageStore(depthImage, coordinate, vec4(guideDepth.values[index], 0.0, 0.0, 0.0));
         imageStore(motionImage, coordinate, vec4(guideMotion.values[index], 0.0, 0.0));

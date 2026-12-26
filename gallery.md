@@ -46,8 +46,8 @@ renderer's own default is not to, so the commands below need
 films of the day before, every scene keeps between 99.3% and 100.4% of its light.
 What a scene's notes say of grain, fireflies and negative pixels is about the
 film, which `HDCLAUDE_DENOISER=off` before `render_gallery.bat` shows; use that to
-judge a change to transport, since a denoiser can hide one. The renderer counts
-non-finite samples before it denoises, and one fails the scene.
+judge a change to transport, since a denoiser can hide one. The renderer
+leaves a non-finite sample out of the film and counts it, and one fails the scene.
 
 **Transport is spectral.** Every image below carries four hero wavelengths per
 path; RGB appears only where the asset authors one and where the film resolves

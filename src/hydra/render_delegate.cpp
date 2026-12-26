@@ -365,9 +365,6 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << "denoiseMilliseconds "
                 << stages.denoiseMilliseconds.load(std::memory_order_relaxed)
                 << '\n'
-                << "denoiseNonFinite "
-                << stages.denoiseNonFinite.load(std::memory_order_relaxed)
-                << '\n'
                 << "cameraRays "
                 << stages.cameraRays.load(std::memory_order_relaxed) << '\n'
                 << "tracedRays "
@@ -378,6 +375,8 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << stages.hitHash.load(std::memory_order_relaxed) << '\n'
                 << "rayHash "
                 << stages.rayHash.load(std::memory_order_relaxed) << '\n'
+                << "nonFiniteSamples "
+                << stages.nonFiniteSamples.load(std::memory_order_relaxed) << '\n'
                 << "traceMs "
                 << stages.traceMilliseconds.load(std::memory_order_relaxed)
                 << '\n'
@@ -1552,8 +1551,6 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         double(_stageStats.denoisedFrames.load(std::memory_order_relaxed)));
     stats["denoiseMilliseconds"] = VtValue(
         _stageStats.denoiseMilliseconds.load(std::memory_order_relaxed));
-    stats["denoiseNonFinite"] = VtValue(
-        double(_stageStats.denoiseNonFinite.load(std::memory_order_relaxed)));
     stats["cameraRays"] =
         VtValue(double(_stageStats.cameraRays.load(std::memory_order_relaxed)));
     stats["tracedRays"] =
@@ -1575,6 +1572,8 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         hash << _stageStats.rayHash.load(std::memory_order_relaxed);
         stats["rayHash"] = VtValue(hash.str());
     }
+    stats["nonFiniteSamples"] = VtValue(
+        double(_stageStats.nonFiniteSamples.load(std::memory_order_relaxed)));
     stats["traceMs"] =
         VtValue(_stageStats.traceMilliseconds.load(std::memory_order_relaxed));
     stats["subdivideMs"] =

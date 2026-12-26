@@ -139,9 +139,6 @@ struct HdClaudeStageStats {
     /// cleaned included. See docs/denoising.md.
     std::atomic<std::uint64_t> denoisedFrames{0};
     std::atomic<double> denoiseMilliseconds{0.0};
-    /// Non-finite samples in the film the last denoise was given. OIDN reads
-    /// one as zero, so the image written no longer shows that it was there.
-    std::atomic<std::uint64_t> denoiseNonFinite{0};
 
     std::atomic<std::uint64_t> cameraRays{0};
     /// One per active path per bounce, and one per shadow ray shading asked
@@ -159,6 +156,10 @@ struct HdClaudeStageStats {
     /// Two processes can trace the same number of rays without tracing the
     /// same rays, and only the pair of hashes together says which.
     std::atomic<std::uint64_t> rayHash{0};
+
+    /// Samples the film left out because they were not finite. Zero, or a
+    /// closure or a kernel is broken; see PathTracer::NonFiniteSamples.
+    std::atomic<std::uint64_t> nonFiniteSamples{0};
 
     // --- Materials ---------------------------------------------------------
     /// Generation and SPIR-V compilation together: they are one cost from the
@@ -280,12 +281,12 @@ struct HdClaudeStageStats {
         texturesAuthoredCompressed.store(0, std::memory_order_relaxed);
         denoisedFrames.store(0, std::memory_order_relaxed);
         denoiseMilliseconds.store(0.0, std::memory_order_relaxed);
-        denoiseNonFinite.store(0, std::memory_order_relaxed);
         cameraRays.store(0, std::memory_order_relaxed);
         tracedRays.store(0, std::memory_order_relaxed);
         shadowRays.store(0, std::memory_order_relaxed);
         hitHash.store(0, std::memory_order_relaxed);
         rayHash.store(0, std::memory_order_relaxed);
+        nonFiniteSamples.store(0, std::memory_order_relaxed);
         traceMilliseconds.store(0.0, std::memory_order_relaxed);
         materialMilliseconds.store(0.0, std::memory_order_relaxed);
         materialsCompiled.store(0, std::memory_order_relaxed);

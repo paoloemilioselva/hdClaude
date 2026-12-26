@@ -607,6 +607,10 @@ static_assert(sizeof(CameraMediumSlot) == 96,
 /// HDCLAUDE_CAMERA_MEDIA in path_state.glsl.
 constexpr std::uint32_t kCameraMedia = 4;
 
+/// The bytes of the kernels' `Counters` that are for a whole call: everything
+/// past the four that a bounce resets.
+constexpr std::uint32_t kCallCounterBytes = 32;
+
 /// Mirrors FogVolume in path_state.glsl, scalar layout: four words, then two
 /// vec3s each followed by a pad.
 struct FogVolume {
@@ -3216,21 +3220,23 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
         VulkanBuffer cameraMedium =
             MakeStorage(_allocator, kCameraMedia * sizeof(CameraMediumSlot),
                         "camera.medium");
-        // Eight uints: activeCount, nextActiveCount, shadowCount, a pad, the two
-        // ray accumulators, and the two hashes -- over what the rays were and over
-        // what they hit. Everything past byte 16 is per call rather than per
-        // bounce, which is why it sits there: the inter-bounce reset fills bytes 4
-        // to 16 and would otherwise clear it every bounce.
-        VulkanBuffer counters = MakeStorage(_allocator, 32, "counters");
+        // Twelve uints: activeCount, nextActiveCount, shadowCount, a pad, the two
+        // ray accumulators, the two hashes -- over what the rays were and over
+        // what they hit -- and the samples the film left out. Everything past
+        // byte 16 is per call rather than per bounce, which is why it sits there:
+        // the inter-bounce reset fills bytes 4 to 16 and would otherwise clear it
+        // every bounce.
+        VulkanBuffer counters =
+            MakeStorage(_allocator, 16 + kCallCounterBytes, "counters");
 
         // A host-visible landing place for the accumulators and the hashes. Allocated with
         // the rest of the resolution-dependent state so it is created once rather
         // than per frame, though it does not depend on the resolution at all.
         BufferDescription rayReadbackDescription;
-        // The four per-call counters, then the camera-medium probe's answers,
-        // then the caustic guide's header.
+        // The per-call counters, then the camera-medium probe's answers, then the
+        // caustic guide's header.
         rayReadbackDescription.size =
-            16 + kCameraMedia * sizeof(CameraMediumSlot) + kCausticGuideHeader;
+            kCallCounterBytes + kCameraMedia * sizeof(CameraMediumSlot) + kCausticGuideHeader;
         rayReadbackDescription.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         rayReadbackDescription.domain = BufferDomain::HostReadback;
         rayReadbackDescription.debugName = "counters.rayReadback";
@@ -4785,7 +4791,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                         // The accumulators measure this call, so they start it
                         // at zero. Cleared here rather than by raygen because
                         // raygen runs once per *sample* and this must not.
-                        vkCmdFillBuffer(command, slot.counters.Handle(), 16, 16, 0);
+                        vkCmdFillBuffer(command, slot.counters.Handle(), 16,
+                                        kCallCounterBytes, 0);
                         Barrier(command);
 
                         // The fog majorants, once per call: every volume
@@ -5096,24 +5103,24 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
 
         VkBufferCopy rays{};
         rays.srcOffset = 16;
-        rays.size = 16;
+        rays.size = kCallCounterBytes;
         vkCmdCopyBuffer(command, slot.counters.Handle(), slot.rayReadback.Handle(), 1,
                         &rays);
         VkBufferCopy probe{};
-        probe.dstOffset = 16;
+        probe.dstOffset = kCallCounterBytes;
         probe.size = kCameraMedia * sizeof(CameraMediumSlot);
         vkCmdCopyBuffer(command, slot.cameraMedium.Handle(),
                         slot.rayReadback.Handle(), 1, &probe);
         if (causticPhotons > 0) {
             VkBufferCopy caustic{};
-            caustic.dstOffset = 16 + probe.size;
+            caustic.dstOffset = kCallCounterBytes + probe.size;
             caustic.size = kCausticGuideHeader;
             vkCmdCopyBuffer(command, _causticGuide.Handle(),
                             slot.rayReadback.Handle(), 1, &caustic);
         }
     });
 
-    std::uint32_t rayCounts[4] = {0, 0, 0, 0};
+    std::uint32_t rayCounts[kCallCounterBytes / 4] = {};
     std::memcpy(rayCounts, slot.rayReadback.MappedData(), sizeof(rayCounts));
     _tracedRayCount += rayCounts[0];
     _shadowRayCount += rayCounts[1];
@@ -5121,16 +5128,18 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // answer: a render is the whole sequence, not a bag of them.
     _hitHash = _hitHash * 1099511628211ull + rayCounts[2];
     _rayHash = _rayHash * 1099511628211ull + rayCounts[3];
+    _nonFiniteSamples += rayCounts[4];
 
     {
         const auto* bytes =
             static_cast<const unsigned char*>(slot.rayReadback.MappedData());
         CameraMediumSlot media[kCameraMedia];
-        std::memcpy(media, bytes + 16, sizeof(media));
+        std::memcpy(media, bytes + kCallCounterBytes, sizeof(media));
         _lastCausticPhotons = 0;
         if (causticPhotons > 0) {
             std::uint32_t guide[4];
-            std::memcpy(guide, bytes + 16 + sizeof(media), sizeof(guide));
+            std::memcpy(guide, bytes + kCallCounterBytes + sizeof(media),
+                        sizeof(guide));
             _lastCausticPhotons = guide[1];
             _causticAsked = guide[2] != 0;
             _causticFoundNone = guide[1] == 0;

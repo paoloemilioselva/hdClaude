@@ -128,7 +128,7 @@ def main():
         print("FAIL: expected previews at 4 and 8 samples and the finished 16")
         failures += 1
     _, stats, _ = render(out, "finished16", 16, "oidn", start=0)
-    if int(stats.get("denoiseNonFinite", -1)) != 0:
+    if int(stats.get("nonFiniteSamples", -1)) != 0:
         print("FAIL: the film given to the denoiser is not reported as finite")
         failures += 1
     if int(stats.get("denoisedFrames", -1)) != 1:

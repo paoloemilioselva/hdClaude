@@ -841,6 +841,10 @@ class PathTracer {
     /// disagreeing ray hash puts it upstream of traversal.
     std::uint64_t RayHash() const { return _rayHash; }
 
+    /// Samples that were not finite, over every call. The film leaves them out,
+    /// so the image does not show them, and none is what a render should have.
+    std::uint64_t NonFiniteSamples() const { return _nonFiniteSamples; }
+
     /// The material whose surfaces enclosed the camera on the last call, or -1
     /// when none did (docs/camera-medium.md). An enclosing material need not
     /// be a medium: a closed opaque room encloses the camera and has no
@@ -1022,6 +1026,7 @@ class PathTracer {
         _shadowRayCount = 0;
         _hitHash = 0;
         _rayHash = 0;
+        _nonFiniteSamples = 0;
     }
 
   private:
@@ -1457,6 +1462,7 @@ class PathTracer {
     std::uint64_t _shadowRayCount = 0;
     std::uint64_t _hitHash = 0;
     std::uint64_t _rayHash = 0;
+    std::uint64_t _nonFiniteSamples = 0;
     int _cameraMediumMaterial = -1;
     bool _cameraInMedium = false;
     bool _cameraMediumCrossesNear = false;
