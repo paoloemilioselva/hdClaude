@@ -109,5 +109,5 @@ Licence
 -------
 
 hdClaude is MIT licensed; see hdClaude\licenses\hdClaude.txt. It includes
-glslang, volk, the Vulkan Memory Allocator and the Vulkan headers, whose
-licences are in the same directory.
+glslang, volk, the Vulkan Memory Allocator, the Vulkan headers, bcdec and stb,
+whose licences are in the same directory.
