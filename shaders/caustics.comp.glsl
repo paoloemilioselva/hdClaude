@@ -8,7 +8,9 @@ layout(local_size_x = 64) in;
 
 layout(push_constant) uniform CausticParams {
     /// 0 turns the requests so far into the emission density; 1 emits a
-    /// batch of photons into the path state, as raygen does camera rays.
+    /// batch of photons into the path state, as raygen does camera rays. Once
+    /// they are all traced, 2 gives each bucket its place among the sorted
+    /// photons and 3 puts each photon in it.
     uint mode;
     /// This batch: its first photon, and how many.
     uint first;
@@ -74,6 +76,34 @@ void main()
             causticGuide.ringCount >= (1u << 31))
         {
             causticGuide.ringCount = HDCLAUDE_CAUSTIC_RING;
+        }
+        return;
+    }
+
+    // In whatever order the buckets come: only a bucket's own photons have to be
+    // together, so there is no prefix sum to take.
+    if (causticParams.mode == 2u)
+    {
+        uint bucket = gl_GlobalInvocationID.x;
+        uint held = causticBuckets.values[bucket].y;
+        if (held > 0u)
+        {
+            causticBuckets.values[bucket] =
+                uvec2(atomicAdd(causticGuide.sorted, held));
+            atomicOr(causticGuide.occupied[bucket >> 5u], 1u << (bucket & 31u));
+        }
+        return;
+    }
+    if (causticParams.mode == 3u)
+    {
+        uint from = gl_GlobalInvocationID.x;
+        if (from < min(causticGuide.photonCount,
+                       uint(causticPhotons.values.length())))
+        {
+            CausticStored stored = causticPhotons.values[from];
+            uint to = atomicAdd(causticBuckets.values[stored.bucket].y, 1u);
+            causticSpots.values[to] = stored.spot;
+            causticSorted.values[to] = stored.photon;
         }
         return;
     }

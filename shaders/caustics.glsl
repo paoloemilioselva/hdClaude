@@ -28,17 +28,25 @@
 #define HDCLAUDE_CAUSTICS_GLSL
 
 struct CausticPhoton {
-    vec3 position;
-    uint next;          // the next photon in this hash bucket, or ~0u
     vec3 direction;     // the way it was travelling
-    uint tag;           // emission cell, and the flag below
+    uint tag;           // emission cell, and how it is filed (below)
     // Power per lane, for a light of one unit at every wavelength; in a medium,
     // fluence times volume.
     vec4 flux;
-    float hero;         // the first lane's wavelength
 };
 
+// As a photon is stored, before they are sorted.
+struct CausticStored {
+    vec4 spot;          // its position, and the first lane's wavelength
+    CausticPhoton photon;
+    uint bucket;
+};
+
+// In a tag: whether it lies in a medium, and the hash grid's level it is filed
+// at (hdclaude_caustic_tag).
 #define HDCLAUDE_CAUSTIC_VOLUME (1u << 30)
+#define HDCLAUDE_CAUSTIC_LEVELS 18
+#define HDCLAUDE_CAUSTIC_FILED  (HDCLAUDE_CAUSTIC_VOLUME | (0x1ffu << HDCLAUDE_CAUSTIC_LEVELS))
 #define HDCLAUDE_CAUSTIC_NONE   0xffffffffu
 
 // Mirrored in path_tracer.cpp.
@@ -46,18 +54,31 @@ struct CausticPhoton {
 #define HDCLAUDE_CAUSTIC_GRID   256u
 #define HDCLAUDE_CAUSTIC_CELLS \
     (HDCLAUDE_CAUSTIC_LIGHTS * HDCLAUDE_CAUSTIC_GRID * HDCLAUDE_CAUSTIC_GRID)
-#define HDCLAUDE_CAUSTIC_HEADS  (1u << 20)
+#define HDCLAUDE_CAUSTIC_BUCKETS  (1u << 20)
 #define HDCLAUDE_CAUSTIC_RING   262144u
 // About how many of those one sample writes for each vertex of its paths.
 #define HDCLAUDE_CAUSTIC_VOTES  22938u
 
 layout(set = 0, binding = 44, scalar) buffer CausticPhotons {
-    CausticPhoton values[];
+    CausticStored values[];
 } causticPhotons;
 
-layout(set = 0, binding = 45, scalar) buffer CausticHeads {
-    uint values[];
-} causticHeads;
+// The photons of each bucket of the hash grid: where they start among the sorted
+// ones, and where they end. While photons are traced, `y` counts them.
+layout(set = 0, binding = 45, scalar) buffer CausticBuckets {
+    uvec2 values[];
+} causticBuckets;
+
+// The photons again, those of a bucket next to each other (caustics.comp.glsl).
+// Where each is and its first wavelength apart from what it carries, because a
+// path that gathers turns most of them down on those alone.
+layout(set = 0, binding = 47, scalar) buffer CausticSpots {
+    vec4 values[];
+} causticSpots;
+
+layout(set = 0, binding = 48, scalar) buffer CausticSorted {
+    CausticPhoton values[];
+} causticSorted;
 
 // Where the light should be sent. Each light has a square grid: a distant one
 // across the scene, seen along the light, and a lamp over the directions it
@@ -70,10 +91,13 @@ layout(set = 0, binding = 46, scalar) buffer CausticGuide {
     uint photonCount;
     uint stored;        // over the whole call, for the host
     uint ringCount;     // ever written; the ring holds the last of them
-    uint pad;
+    uint sorted;        // places handed out among the sorted photons
     uint ring[HDCLAUDE_CAUSTIC_RING];
     uint counts[HDCLAUDE_CAUSTIC_CELLS];
     float density[HDCLAUDE_CAUSTIC_CELLS];
+    // A bit for each bucket of the hash grid that holds a photon. Most of those
+    // a path asks about are empty, and this is small enough to stay in a cache.
+    uint occupied[HDCLAUDE_CAUSTIC_BUCKETS / 32u];
 } causticGuide;
 
 // --- The grid of a light -------------------------------------------------------
@@ -226,11 +250,12 @@ float hdclaude_caustic_radius(vec3 position, bool volume)
     return volume ? 4.0 * radius : radius;
 }
 
-/// The hash grid's level for a gather radius: cells of 2^level, no smaller
-/// than the diameter.
+/// The hash grid's level for a gather radius: cells of 2^level, one to two radii
+/// across. Larger ones hold more photons out of reach, smaller ones are more to
+/// look in.
 int hdclaude_caustic_level(float radius)
 {
-    return int(ceil(log2(max(2.0 * radius, 1.0e-20))));
+    return int(ceil(log2(max(radius, 1.0e-20))));
 }
 
 uint hdclaude_caustic_bucket(ivec3 cell, int level, bool volume)
@@ -243,7 +268,13 @@ uint hdclaude_caustic_bucket(ivec3 cell, int level, bool volume)
     h ^= h >> 13;
     h *= 3266489917u;
     h ^= h >> 16;
-    return h & (HDCLAUDE_CAUSTIC_HEADS - 1u);
+    return h & (HDCLAUDE_CAUSTIC_BUCKETS - 1u);
+}
+
+uint hdclaude_caustic_tag(int level, bool volume)
+{
+    return (uint(level + 256) << HDCLAUDE_CAUSTIC_LEVELS) |
+           (volume ? HDCLAUDE_CAUSTIC_VOLUME : 0u);
 }
 
 void hdclaude_caustic_store(vec3 position, vec3 direction, vec4 flux, uint path,
@@ -259,15 +290,14 @@ void hdclaude_caustic_store(vec3 position, vec3 direction, vec4 flux, uint path,
     ivec3 cell = ivec3(floor(position * exp2(float(-level))));
     uint bucket = hdclaude_caustic_bucket(cell, level, volume);
 
-    CausticPhoton photon;
-    photon.position = position;
-    photon.direction = direction;
-    photon.flux = flux;
-    photon.tag = pathPixel.values[path] |
-                 (volume ? HDCLAUDE_CAUSTIC_VOLUME : 0u);
-    photon.hero = pathWavelengths.values[path].x;
-    photon.next = atomicExchange(causticHeads.values[bucket], index);
-    causticPhotons.values[index] = photon;
+    CausticStored stored;
+    stored.spot = vec4(position, pathWavelengths.values[path].x);
+    stored.photon.direction = direction;
+    stored.photon.tag = pathPixel.values[path] | hdclaude_caustic_tag(level, volume);
+    stored.photon.flux = flux;
+    stored.bucket = bucket;
+    causticPhotons.values[index] = stored;
+    atomicAdd(causticBuckets.values[bucket].y, 1u);
 }
 
 /// Whether light `index` sends photons.
@@ -312,23 +342,31 @@ void hdclaude_caustic_spectra(vec4 lambda,
 /// of the distance between two lanes: half of 117.5 nm.
 const float kHdclaudeCausticBand = 0.5;
 
-/// What a photon brings a path of wavelengths `lambda`.
+/// The nearest of a photon's lanes to a path's first, and how far off it is, both
+/// in lanes.
+vec2 hdclaude_caustic_lane(float hero, float first)
+{
+    const float stride = 0.25 * (kHdclaudeLambdaMax - kHdclaudeLambdaMin);
+    float lanes = (first - hero) / stride;
+    float nearest = floor(lanes + 0.5);
+    return vec2(nearest, abs(lanes - nearest));
+}
+
+bool hdclaude_caustic_near(float hero, float first)
+{
+    return hdclaude_caustic_lane(hero, first).y <= 0.5 * kHdclaudeCausticBand;
+}
+
+/// What a photon near a path of wavelengths `lambda` brings it.
 ///
 /// Lanes are a quarter of the range apart and wrap around it, in a photon as in
 /// a path, so all four of one are the same distance from the nearest of the
 /// other's. A dispersive surface leaves a packet its first lane, times four: the
 /// path that lane matches is found one time in four.
-vec4 hdclaude_caustic_flux(CausticPhoton photon, vec4 lambda,
+vec4 hdclaude_caustic_flux(CausticPhoton photon, float hero, vec4 lambda,
                            vec4 spectra[HDCLAUDE_CAUSTIC_LIGHTS])
 {
-    const float stride = 0.25 * (kHdclaudeLambdaMax - kHdclaudeLambdaMin);
-    float lanes = (lambda.x - photon.hero) / stride;
-    float nearest = floor(lanes + 0.5);
-    if (abs(lanes - nearest) > 0.5 * kHdclaudeCausticBand)
-    {
-        return vec4(0.0);
-    }
-    int first = int(nearest);
+    int first = int(hdclaude_caustic_lane(hero, lambda.x).x);
     uint cell = photon.tag & (HDCLAUDE_CAUSTIC_CELLS - 1u);
     return vec4(photon.flux[first & 3], photon.flux[(first + 1) & 3],
                 photon.flux[(first + 2) & 3], photon.flux[(first + 3) & 3]) *
@@ -336,18 +374,24 @@ vec4 hdclaude_caustic_flux(CausticPhoton photon, vec4 lambda,
            kHdclaudeCausticBand;
 }
 
-// Every photon near `position`, one `BODY` each with `photon` in scope.
+// Every photon within the square root of `reach2` of `position` whose
+// wavelengths are near `lambda`, one `BODY` each with `photon` in scope.
+//
+// Most photons looked at are turned down, on their distance or on their
+// wavelength, so those two are read by themselves (CausticSpots) and the rest
+// only for a photon that passes.
 //
 // Photons are filed by the radius at their own position, which near the edge
 // between two levels is not the one at the vertex, so both are searched. Two
 // cells can share a bucket: a photon counts only from the cell it lies in.
-#define HDCLAUDE_CAUSTIC_FOR_EACH(position_, radius_, volume_, BODY)            \
+#define HDCLAUDE_CAUSTIC_FOR_EACH(position_, radius_, reach2_, volume_, lambda_, BODY) \
     {                                                                           \
         int low_ = hdclaude_caustic_level((radius_) * 0.9);                     \
         int high_ = hdclaude_caustic_level((radius_) * 1.1);                    \
         for (int level_ = low_; level_ <= high_; ++level_)                      \
         {                                                                       \
             float scale_ = exp2(float(-level_));                                \
+            uint tag_ = hdclaude_caustic_tag(level_, volume_);                  \
             ivec3 from_ = ivec3(floor(((position_) - (radius_)) * scale_));     \
             ivec3 to_ = ivec3(floor(((position_) + (radius_)) * scale_));       \
             for (int z_ = from_.z; z_ <= to_.z; ++z_)                           \
@@ -355,18 +399,33 @@ vec4 hdclaude_caustic_flux(CausticPhoton photon, vec4 lambda,
             for (int x_ = from_.x; x_ <= to_.x; ++x_)                           \
             {                                                                   \
                 ivec3 cell_ = ivec3(x_, y_, z_);                                \
-                uint at_ = causticHeads.values[                                 \
-                    hdclaude_caustic_bucket(cell_, level_, volume_)];           \
-                while (at_ != HDCLAUDE_CAUSTIC_NONE)                            \
+                /* A corner of the box around the search, out of its reach. */  \
+                vec3 gap_ = (position_) * scale_ -                              \
+                            clamp((position_) * scale_, vec3(cell_),            \
+                                  vec3(cell_) + 1.0);                           \
+                if (dot(gap_, gap_) >= (reach2_) * scale_ * scale_ * 1.001)     \
                 {                                                               \
-                    CausticPhoton photon = causticPhotons.values[at_];          \
-                    at_ = photon.next;                                          \
-                    if (((photon.tag & HDCLAUDE_CAUSTIC_VOLUME) != 0u) !=       \
-                            (volume_) ||                                        \
-                        any(notEqual(ivec3(floor(photon.position * scale_)),    \
-                                     cell_)) ||                                 \
-                        hdclaude_caustic_level(hdclaude_caustic_radius(         \
-                            photon.position, volume_)) != level_)               \
+                    continue;                                                   \
+                }                                                               \
+                uint bucket_ = hdclaude_caustic_bucket(cell_, level_, volume_); \
+                if ((causticGuide.occupied[bucket_ >> 5u] &                     \
+                     (1u << (bucket_ & 31u))) == 0u)                            \
+                {                                                               \
+                    continue;                                                   \
+                }                                                               \
+                uvec2 range_ = causticBuckets.values[bucket_];                  \
+                for (uint at_ = range_.x; at_ < range_.y; ++at_)                \
+                {                                                               \
+                    vec4 spot_ = causticSpots.values[at_];                      \
+                    vec3 offset_ = spot_.xyz - (position_);                     \
+                    if (dot(offset_, offset_) >= (reach2_) ||                   \
+                        !hdclaude_caustic_near(spot_.w, (lambda_).x) ||         \
+                        any(notEqual(ivec3(floor(spot_.xyz * scale_)), cell_))) \
+                    {                                                           \
+                        continue;                                               \
+                    }                                                           \
+                    CausticPhoton photon = causticSorted.values[at_];           \
+                    if ((photon.tag & HDCLAUDE_CAUSTIC_FILED) != tag_)          \
                     {                                                           \
                         continue;                                               \
                     }                                                           \
@@ -390,16 +449,15 @@ vec4 hdclaude_caustic_in_scatter(vec3 position, vec3 direction, float g,
     uint chosen = HDCLAUDE_CAUSTIC_NONE;
     float total = 0.0;
     uint state = rng ^ 0x7f4a7c15u;
-    HDCLAUDE_CAUSTIC_FOR_EACH(position, radius, true,
+    HDCLAUDE_CAUSTIC_FOR_EACH(position, radius, radius * radius, true, lambda,
     {
-        vec3 offset = photon.position - position;
-        float inside = 1.0 - dot(offset, offset) / (radius * radius);
+        float inside = 1.0 - dot(offset_, offset_) / (radius * radius);
         if (inside > 0.0)
         {
             float cosTheta = dot(direction, -photon.direction);
             float base = max(1.0 + g * g - 2.0 * g * cosTheta, 1.0e-6);
             float phase = (1.0 - g * g) / (12.5663706144 * base * sqrt(base));
-            vec4 carried = hdclaude_caustic_flux(photon, lambda, spectra) *
+            vec4 carried = hdclaude_caustic_flux(photon, spot_.w, lambda, spectra) *
                            (phase * inside);
             sum += carried;
             float weight = dot(abs(carried), vec4(1.0));

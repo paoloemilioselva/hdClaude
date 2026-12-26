@@ -427,6 +427,9 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << "kernelFilmMs "
                 << stages.kernelFilmMs.load(std::memory_order_relaxed)
                 << '\n'
+                << "kernelPhotonsMs "
+                << stages.kernelPhotonsMs.load(std::memory_order_relaxed)
+                << '\n'
                 << "subdivideMs "
                 << stages.subdivideMilliseconds.load(std::memory_order_relaxed)
                 << '\n'

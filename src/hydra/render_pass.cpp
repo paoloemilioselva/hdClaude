@@ -2115,6 +2115,8 @@ void HdClaudeRenderPass::_Execute(
             stages.kernelShadowMs.store(kernels.shadowMs,
                                         std::memory_order_relaxed);
             stages.kernelFilmMs.store(kernels.filmMs, std::memory_order_relaxed);
+            stages.kernelPhotonsMs.store(kernels.photonsMs,
+                                         std::memory_order_relaxed);
         }
     }
 
@@ -2153,7 +2155,7 @@ void HdClaudeRenderPass::_Execute(
             profile.valid ? profile.prepareMs + profile.extendMs +
                                 profile.sortMs + profile.environmentMs +
                                 profile.shadeMs + profile.shadowMs +
-                                profile.filmMs
+                                profile.filmMs + profile.photonsMs
                           : 0.0;
         HdClaudeStageStats& logStages = _renderDelegate->StageStats();
         const double subdivideNow =

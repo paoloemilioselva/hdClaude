@@ -188,6 +188,7 @@ struct HdClaudeStageStats {
     std::atomic<double> kernelShadeMs{0.0};
     std::atomic<double> kernelShadowMs{0.0};
     std::atomic<double> kernelFilmMs{0.0};
+    std::atomic<double> kernelPhotonsMs{0.0};
 
     std::atomic<double> materialMilliseconds{0.0};
     std::atomic<std::uint64_t> materialsCompiled{0};

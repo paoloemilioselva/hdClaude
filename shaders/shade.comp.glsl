@@ -791,11 +791,13 @@ void shade()
             uint gatherRng = rng ^ 0x7f4a7c15u;
             float total = 0.0;
             float chosenWeight = 0.0;
-            HDCLAUDE_CAUSTIC_FOR_EACH(point.position, radius, false,
+            // As far as a photon at the edge of the disc, and as high above it
+            // as is allowed below.
+            HDCLAUDE_CAUSTIC_FOR_EACH(point.position, radius,
+                                      1.0625 * radius * radius, false, lambda,
             {
-                vec3 offset = photon.position - point.position;
-                float height = dot(offset, point.geometricNormal);
-                float inside = 1.0 - (dot(offset, offset) - height * height) /
+                float height = dot(offset_, point.geometricNormal);
+                float inside = 1.0 - (dot(offset_, offset_) - height * height) /
                                          (radius * radius);
                 // On this surface, not on another that passes within reach.
                 if (inside > 0.0 && abs(height) < 0.25 * radius &&
@@ -804,7 +806,8 @@ void shade()
                                         .lightLink))
                 {
                     vec4 carried =
-                        hdclaude_caustic_flux(photon, lambda, spectra) * inside;
+                        hdclaude_caustic_flux(photon, spot_.w, lambda, spectra) *
+                        inside;
                     float weight = dot(abs(carried), vec4(1.0));
                     total += weight;
                     if (hdclaude_random(gatherRng) * total < weight)

@@ -549,8 +549,10 @@ std::vector<BindingDescription> KernelBindings()
     bindings.push_back(storage(42, "cameraMedium"));
     bindings.push_back(storage(43, "pathIndex"));
     bindings.push_back(storage(44, "causticPhotons"));
-    bindings.push_back(storage(45, "causticHeads"));
+    bindings.push_back(storage(45, "causticBuckets"));
     bindings.push_back(storage(46, "causticGuide"));
+    bindings.push_back(storage(47, "causticSpots"));
+    bindings.push_back(storage(48, "causticSorted"));
 
     return bindings;
 }
@@ -607,10 +609,18 @@ struct CausticPush {
 /// The sizes in shaders/caustics.glsl.
 constexpr std::uint32_t kCausticLights = 4;
 constexpr std::uint32_t kCausticCells = kCausticLights * 256 * 256;
-constexpr std::uint32_t kCausticHeads = 1u << 20;
+constexpr std::uint32_t kCausticBuckets = 1u << 20;
 constexpr std::uint32_t kCausticRing = 262144;
 constexpr VkDeviceSize kCausticPhotonBytes = 52;
+/// And as sorted: where it is, and what it carries.
+constexpr VkDeviceSize kCausticSpotBytes = 16;
+constexpr VkDeviceSize kCausticSortedBytes = 32;
 constexpr VkDeviceSize kCausticGuideHeader = 16;
+/// Where the guide's bits for the buckets in use start, after the ring, the
+/// counts and the densities, and how long they are.
+constexpr VkDeviceSize kCausticOccupied =
+    kCausticGuideHeader + VkDeviceSize(kCausticRing + 2 * kCausticCells) * 4;
+constexpr VkDeviceSize kCausticOccupiedBytes = kCausticBuckets / 8;
 /// Surfaces a photon meets, at most. Its light has crossed several smooth ones
 /// by then and is a small part of what the first ones carry.
 constexpr std::uint32_t kCausticBounces = 8;
@@ -1327,7 +1337,11 @@ PathTracer::PathTracer(const VulkanContext& context, VulkanAllocator& allocator,
     // trace a photon.
     _causticPhotons = MakeStorage(_allocator, kCausticPhotonBytes,
                                   "caustic.photons.placeholder");
-    _causticHeads = MakeStorage(_allocator, 16, "caustic.heads.placeholder");
+    _causticSpots = MakeStorage(_allocator, kCausticSpotBytes,
+                                "caustic.spots.placeholder");
+    _causticSorted = MakeStorage(_allocator, kCausticSortedBytes,
+                                 "caustic.sorted.placeholder");
+    _causticBuckets = MakeStorage(_allocator, 16, "caustic.buckets.placeholder");
     _causticGuide = MakeStorage(_allocator, kCausticGuideHeader,
                                 "caustic.guide.placeholder");
 
@@ -3362,12 +3376,16 @@ void PathTracer::EnsureCaustics(std::uint32_t photons)
     }
     _causticPhotons = MakeStorage(_allocator, capacity * kCausticPhotonBytes,
                                   "caustic.photons");
+    _causticSpots =
+        MakeStorage(_allocator, capacity * kCausticSpotBytes, "caustic.spots");
+    _causticSorted =
+        MakeStorage(_allocator, capacity * kCausticSortedBytes, "caustic.sorted");
     if (_causticCapacity == 0) {
-        _causticHeads =
-            MakeStorage(_allocator, VkDeviceSize(kCausticHeads) * 4, "caustic.heads");
+        _causticBuckets =
+            MakeStorage(_allocator, VkDeviceSize(kCausticBuckets) * 8, "caustic.buckets");
         _causticGuide = MakeStorage(
             _allocator,
-            kCausticGuideHeader + VkDeviceSize(kCausticRing + 2 * kCausticCells) * 4,
+            kCausticOccupied + kCausticOccupiedBytes,
             "caustic.guide");
         _causticGuided = false;
     }
@@ -3444,8 +3462,10 @@ void PathTracer::WriteDescriptors(VkDescriptorSet set,
     pipeline.WriteBuffer(set, 42, slot.cameraMedium);
     pipeline.WriteBuffer(set, 43, slot.mediumIndex);
     pipeline.WriteBuffer(set, 44, _causticPhotons);
-    pipeline.WriteBuffer(set, 45, _causticHeads);
+    pipeline.WriteBuffer(set, 45, _causticBuckets);
     pipeline.WriteBuffer(set, 46, _causticGuide);
+    pipeline.WriteBuffer(set, 47, _causticSpots);
+    pipeline.WriteBuffer(set, 48, _causticSorted);
     pipeline.WriteBuffer(set, 39, _emitterSpectra);
     pipeline.WriteBuffer(set, 40, _denoiseGuides);
 }
@@ -4792,10 +4812,10 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     }
 
     // The kernel profile's query slots. Twelve spans a bounce -- prepare,
-    // extend, sort, environment, shade, shadow -- and two for the film, which
-    // runs once per sample rather than once per bounce.
+    // extend, sort, environment, shade, shadow -- and two each for the film and
+    // the caustic photons, which run once per sample rather than once per bounce.
     constexpr std::uint32_t kStampsPerBounce = 12;
-    const std::uint32_t stampCount = settings.maxBounces * kStampsPerBounce + 2;
+    const std::uint32_t stampCount = settings.maxBounces * kStampsPerBounce + 4;
     if (_profileKernels && _timestampPool != VK_NULL_HANDLE &&
         _timestampCount < stampCount) {
         // Every submission is waited for, so nothing still writes to it.
@@ -4825,8 +4845,11 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     // One sample's photons, from the light to where they are stored, in batches
     // no larger than the path state they borrow.
     const auto tracePhotons = [&](VkCommandBuffer command) {
-        vkCmdFillBuffer(command, _causticHeads.Handle(), 0, VK_WHOLE_SIZE, 0xFFFFFFFFu);
+        vkCmdFillBuffer(command, _causticBuckets.Handle(), 0, VK_WHOLE_SIZE, 0);
         vkCmdFillBuffer(command, _causticGuide.Handle(), 0, 4, 0);
+        vkCmdFillBuffer(command, _causticGuide.Handle(), 12, 4, 0);
+        vkCmdFillBuffer(command, _causticGuide.Handle(), kCausticOccupied,
+                        kCausticOccupiedBytes, 0);
         CausticPush push;
         _caustics.Dispatch(command, causticsSet, kCausticCells / 64, 1, 1, &push,
                            sizeof(push));
@@ -4895,6 +4918,16 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                 Barrier(command);
             }
         }
+        // The photons of each bucket next to each other, for the paths that
+        // gather them.
+        push.mode = 2;
+        _caustics.Dispatch(command, causticsSet, kCausticBuckets / 64, 1, 1, &push,
+                           sizeof(push));
+        Barrier(command);
+        push.mode = 3;
+        _caustics.Dispatch(command, causticsSet, (_causticCapacity + 63) / 64, 1, 1,
+                           &push, sizeof(push));
+        Barrier(command);
     };
 
     for (std::uint32_t pass = 0; pass < settings.samplesPerPixel + pilots; ++pass) {
@@ -4975,6 +5008,9 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                             Barrier(command);
                         }
                     }
+                    // Written whether or not there are photons: the readback
+                    // waits for every stamp.
+                    stamp(settings.maxBounces * kStampsPerBounce + 2);
                     if (causticPhotons > 0) {
                         if (pass == 0) {
                             // What is stored is counted over the call, and the
@@ -4985,8 +5021,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                         if (!pilot) {
                             tracePhotons(command);
                         } else {
-                            vkCmdFillBuffer(command, _causticHeads.Handle(), 0,
-                                            VK_WHOLE_SIZE, 0xFFFFFFFFu);
+                            vkCmdFillBuffer(command, _causticBuckets.Handle(), 0,
+                                            VK_WHOLE_SIZE, 0);
                             vkCmdFillBuffer(command, _causticGuide.Handle(), 8, 4, 0);
                             vkCmdFillBuffer(command, _causticGuide.Handle(),
                                             kCausticGuideHeader, kCausticRing * 4,
@@ -4994,9 +5030,13 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                             vkCmdFillBuffer(command, _causticGuide.Handle(),
                                             kCausticGuideHeader + kCausticRing * 4,
                                             VkDeviceSize(kCausticCells) * 4, 0);
+                            vkCmdFillBuffer(command, _causticGuide.Handle(),
+                                            kCausticOccupied,
+                                            kCausticOccupiedBytes, 0);
                             Barrier(command);
                         }
                     }
+                    stamp(settings.maxBounces * kStampsPerBounce + 3);
                     _raygen.Dispatch(command, raygenSet, pixelGroupsX, pixelGroupsY);
                     Barrier(command);
                     if (block.cameraNearClip != 0u) {
@@ -5192,6 +5232,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                 const std::uint32_t filmBase =
                     settings.maxBounces * kStampsPerBounce;
                 profile.filmMs = span(filmBase + 0, filmBase + 1);
+                profile.photonsMs = span(filmBase + 2, filmBase + 3);
                 profile.valid = true;
                 _kernelProfile = profile;
             }

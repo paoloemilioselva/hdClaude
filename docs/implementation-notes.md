@@ -9973,3 +9973,32 @@ What the same profile says is left, for whoever goes on:
   samples, and each sample another 2 ms of submitting and waiting. At one sample
   an update that is half the frame; at 32 it is little.
 - **The bounce limit is nearly free.** 12 bounces instead of 32 saves 0 to 20%.
+
+**Photons next to each other.** The first two of those are done. A photon was found
+by following its bucket's list, 52 bytes at a time from all over a 17 MB buffer, and
+most were then turned down for their distance or their wavelength. They are sorted
+by bucket now: the store counts them, a pass over the buckets hands each its place
+with one atomic, in any order, so no prefix sum, and a pass over the photons copies
+them there. Position and wavelength are read first and by themselves. Sorting is
+in `kernelPhotonsMs`, which is new: the profile left the photons out altogether.
+
+What the size of the cells does depends on the scene. In milliseconds of GPU time a
+sample, for cells of this many radii across:
+
+| | 2 to 4 | 1 to 2 | 0.5 to 1 |
+|---|---:|---:|---:|
+| Caustics Pool | 28.6 | 23.6 | 36 |
+| Honey | 84 | 91 | 215 |
+
+The pool has many photons and is slowed by reading them, honey has few and is slowed
+by looking in empty cells. A bit for each bucket, 128 KB in all, made the empty ones
+cheaper, and 1 to 2 was kept.
+
+**A walk's ray is as long as its step.** The change that was set aside above is in,
+since the gallery is rendered again anyway. The chess set, whose materials scatter,
+moved by an rms of 0.00002: a ray with a nearer end finds the same triangle and a
+distance that can differ in its last bit.
+
+GPU time a sample, photons included from here on: the pool 48 to 24 ms, gum 109 to
+88 and honey 118 to 91, against the build before any of these changes. What is left of honey is the
+walk itself.

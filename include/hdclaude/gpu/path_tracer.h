@@ -928,6 +928,8 @@ class PathTracer {
         double shadeMs = 0.0;
         double shadowMs = 0.0;
         double filmMs = 0.0;
+        /// Tracing the caustic photons and sorting them.
+        double photonsMs = 0.0;
         bool valid = false;
     };
     const KernelProfile& LastKernelProfile() const { return _kernelProfile; }
@@ -1249,7 +1251,9 @@ class PathTracer {
     /// The photons of the sample being traced, their hash grid, and where the
     /// lights should send them. Placeholders until a frame traces any.
     VulkanBuffer _causticPhotons;
-    VulkanBuffer _causticHeads;
+    VulkanBuffer _causticBuckets;
+    VulkanBuffer _causticSpots;
+    VulkanBuffer _causticSorted;
     VulkanBuffer _causticGuide;
     std::uint32_t _causticCapacity = 0;
     /// The lights that can send photons, at most four: the distant ones, how

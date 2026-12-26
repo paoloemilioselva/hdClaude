@@ -51,8 +51,9 @@ before, and a scene with nothing smooth in it renders the same to the last bit.
 | `causticPhotons` | `HDCLAUDE_CAUSTIC_PHOTONS` | photons a sample, 262,144 by default. More settle sooner and cost more |
 | `causticRadius` | `HDCLAUDE_CAUSTIC_RADIUS` | how far around a point they are collected, in **pixels**, 3 by default. Smaller is sharper and noisier |
 
-All 52 bytes a photon are on the device, with room for a quarter more than are
-sent: 17 MB by default.
+A photon is 100 bytes on the device, 52 as it is stored and 48 again once sorted,
+with room for a quarter more than are sent: 33 MB by default, and 8 MB for the grid
+they are found in.
 
 ## 3. How
 
@@ -77,6 +78,10 @@ sent: 17 MB by default.
   reach, by Lambert's equal-area map. A photon goes from a point on the lamp to a
   point in the cell asked for. What the cone and the focus leave of the light is in
   what it carries.
+- **Sorting them.** Once all are traced, the photons of each cell are copied next to
+  each other, and where each is and its wavelength are kept apart from the rest. A
+  path turns most of the photons it looks at down on those two, so it reads little
+  else, and in order. A bit for each cell says whether it holds any at all.
 - **Finding them.** Photons are filed in a hash grid whose cell follows the
   collecting radius, which grows with the distance from the camera. In a medium
   the radius is four times as large, because the light there is smoother and far

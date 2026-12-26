@@ -129,6 +129,7 @@ The alternatives were considered and set aside for now (2026-11-17):
 | `materialsCompiled`, `materialsReused` | materials generated and compiled, and those given an earlier compile's program because their networks differ from it only in texture files |
 | `materialGenerations`, `materialGenerationMs` | MaterialX generations, of every kind: surface, displacement, traversal library |
 | `materialSpirvCompiles`, `materialSpirvCacheHits` | glslang runs for those, and the modules the SPIR-V cache already held |
+| `kernelPrepareMs`, `kernelExtendMs`, `kernelSortMs`, `kernelEnvironmentMs`, `kernelShadeMs`, `kernelShadowMs`, `kernelFilmMs`, `kernelPhotonsMs` | GPU time of one sample in each kernel, with `HDCLAUDE_PROFILE_KERNELS` on; `kernelPhotonsMs` is tracing the caustic photons and sorting them. In the report `HDCLAUDE_STATS_REPORT` writes |
 | `traversalBuilds`, `traversalMs` | builds of the traversal library (every cut-out and volume material, spliced into the extend and shadow kernels) |
 | `traversalPipelines`, `traversalPipelineMs` | the extend and shadow pipelines, created again with each new traversal library; large kernels, so a new library costs seconds |
 | `shadePipelines`, `shadePipelineMs` | shading pipelines created, one per material of each publication. Fast for a program the driver has seen; a new one is compiled to the device's code here, which for a large material takes seconds |
