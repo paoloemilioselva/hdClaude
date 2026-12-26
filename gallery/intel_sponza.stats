@@ -33,17 +33,17 @@ tracedRays            1800881453
 shadowRays            836046064
 rayHash               17725798003970936460
 hitHash               8254170112920879985
-deviceBytesPeak       3605528576
+deviceBytesPeak       3602251776
 
 [cost]
 device                NVIDIA GeForce RTX 5060 Ti
 measured              2026-12-26
-wallSeconds           38.127
-traceMs               21587
-ingestMs              109
-publishMs             2351
+wallSeconds           33.722
+traceMs               16401
+ingestMs              108
+publishMs             2539
 subdivideMs           0
-materialMs            57213
+materialMs            60225
 textureMs             0
-denoiseMilliseconds   168
-outsideSeconds        13.913
+denoiseMilliseconds   158
+outsideSeconds        14.516

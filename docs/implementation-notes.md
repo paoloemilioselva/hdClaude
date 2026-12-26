@@ -10000,5 +10000,6 @@ moved by an rms of 0.00002: a ray with a nearer end finds the same triangle and 
 distance that can differ in its last bit.
 
 GPU time a sample, photons included from here on: the pool 48 to 24 ms, gum 109 to
-88 and honey 118 to 91, against the build before any of these changes. What is left of honey is the
-walk itself.
+88 and honey 118 to 91, against the build before any of these changes. Gathering is
+still most of honey: with `causticLamps` off a sample is 31 ms. It gathers at every
+collision of a walk, so fewer gathers is the next thing to try, not cheaper ones.

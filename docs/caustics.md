@@ -106,10 +106,11 @@ they are found in.
 - **Dispersion is softened** by the 29 nm above: a prism's spectrum is a little less
   pure.
 - **A photon ends after eight surfaces.**
-- **A lamp's cost what a sun's do.** Over a lamp and a lot of clear glass the photons
-  are most of the work: at 1024 samples the honey shader ball traces for 80 s instead
-  of 28, and the OpenPBR Playground for 81 instead of 40. The gold and the glass balls
-  take a sixth longer, and a scene with nothing smooth in it the same. Set
+- **A lamp's cost what a sun's do.** In a medium that scatters, under a lamp seen
+  through clear glass, the photons are most of the work: a sample of the honey shader
+  ball takes 89 ms of GPU time instead of 31. The OpenPBR Playground takes 39 instead
+  of 32, the gold and the glass balls a seventh longer, and a scene with nothing smooth
+  in it the same. Set
   `causticLamps` off to have the old time and the old noise.
 - **Two runs do not agree to the bit,** since photons are filed in whatever order the
   device finishes them. The grain of the pool differs by an rms of 0.0115 from run to
