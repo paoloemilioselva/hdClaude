@@ -129,6 +129,12 @@ bound to **that material's compiled MaterialX program** (see
 Because the dispatch is material-homogeneous, its register footprint is that
 material's alone.
 
+There is no barrier between one material's dispatch and the next, only one after
+the last. A path is in one material's group, so its state is that dispatch's
+alone, and what the materials share is handed out by atomics. A barrier each
+left the device idle at the tail of every material (implementation-notes.md,
+2026-12-26).
+
 ### `shadow`
 Any-hit traversal with early termination for the shadow queue. Unoccluded
 records add their pre-computed contribution to the path's radiance. A cut-out

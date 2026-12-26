@@ -9936,3 +9936,40 @@ three counters left spare beside the non-finite samples, and warned of once a
 scene. The atomics run only where a limit is reached, and knowing that a ninth
 crossing exists costs one more query, on rays that have eight. `usd_fog_volumes`
 has a stage for each limit, and checks that the stages it had reach none.
+
+**The shading kernels waited for each other.** Asked for ways to speed up light
+transport, a profile of the gallery (1024 wide, 32 bounces, `HDCLAUDE_FRAME_LOG`
+and `HDCLAUDE_PROFILE_KERNELS`) had shading, not traversal, as the largest cost
+of most scenes. Each material's dispatch was followed by a full barrier, so every
+bounce drained the device once per material, however few paths each had. One
+barrier after the last is enough. GPU time a sample, before and after:
+
+| Scene | Before | After |
+|---|---:|---:|
+| Terrarium | 54 ms | 19.7 ms |
+| OpenChessSet | 11.0 ms | 6.9 ms |
+| Sponza | 16.2 ms | 12.3 to 15 ms |
+| Caustics Pool | 48 ms | 43.6 ms |
+| Cornell Box | 11.9 ms | 11.1 ms |
+| Glass shader ball | 32 ms | 30.2 ms |
+| Kitchen | 6.8 ms | 6.8 ms |
+
+Images without photons are the same bits. With photons the order they are stored
+in was never fixed.
+
+What the same profile says is left, for whoever goes on:
+
+- **Walks inside a medium.** 60% to 80% of the honey and gum shader balls is
+  `extend`, which runs a whole subsurface walk, up to 256 steps, in one dispatch.
+  Each step traces to the boundary and only then draws how far it flies. Drawing
+  first and tracing no farther was tried and set aside: gum's `extend` went from
+  97 to 64 ms and honey's from 102 to 98, with the block means unchanged but the
+  noise different, so the gallery would need rendering again. Honey's cost is
+  probably the long walks a workgroup waits for, which only stopping and
+  compacting would help.
+- **Photons in water.** Caustics are 32 of the Caustics Pool's 44 ms, nearly all
+  of it `extend` gathering in-scattered photons from linked lists.
+- **The host.** An update costs about 10 to 15 ms at 1024 wide besides its
+  samples, and each sample another 2 ms of submitting and waiting. At one sample
+  an update that is half the frame; at 32 it is little.
+- **The bounce limit is nearly free.** 12 bounces instead of 32 saves 0 to 20%.

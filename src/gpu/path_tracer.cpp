@@ -4891,8 +4891,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                         (kDispatchSlotFirstMaterial + shadePush.materialId) *
                             kDispatchArgStride,
                         &shadePush, sizeof(shadePush));
-                    Barrier(command);
                 }
+                Barrier(command);
             }
         }
     };
@@ -5102,6 +5102,11 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                 Barrier(command);
                 stamp(base + 7);
 
+                // No barrier between one material and the next: each path is in
+                // one material's group, and what they share -- the shadow
+                // rays, the next queue, the photons -- is handed out by
+                // atomics. Waiting for each to finish left the device mostly
+                // idle in a scene of many materials.
                 stamp(base + 8);
                 for (std::size_t i = 0; i < _shade.size(); ++i) {
                     ShadePush push;
@@ -5114,8 +5119,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                         (kDispatchSlotFirstMaterial + push.materialId) *
                             kDispatchArgStride,
                         &push, sizeof(push));
-                    Barrier(command);
                 }
+                Barrier(command);
 
                 // The specular hit distance, from the probes the first
                 // bounce's shading recorded and before the next bounce's
