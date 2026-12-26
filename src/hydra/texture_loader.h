@@ -105,6 +105,9 @@ class HdClaudeTexturePool {
         /// (TextureImage::alphaRead). A slot's image is read for its alpha if
         /// any request for it is.
         bool readsAlpha = true;
+        /// Whether it is read to displace (TextureImage::displaces), which is
+        /// the slot's if any request says so, as above.
+        bool displaces = false;
     };
 
     /// What one AcquireAll decoded, as opposed to found already in the pool or
@@ -167,6 +170,8 @@ class HdClaudeTexturePool {
     std::vector<bool> _decoded;
     /// Whether any request for each slot reads its alpha.
     std::vector<bool> _alphaRead;
+    /// Whether any reads it to displace.
+    std::vector<bool> _displaces;
   public:
     /// What each slot's image was read from, shared with its decoder as the
     /// failures are.

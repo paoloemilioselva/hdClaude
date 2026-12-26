@@ -1,6 +1,7 @@
 #include "texture_loader.h"
 
 #include "exr_image.h"
+#include "png_image.h"
 
 #include "dds_image.h"
 #include "float_texels.h"
@@ -30,72 +31,49 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/// Widen whatever Hio decoded into the tightly packed RGBA8 the GPU expects.
-///
-/// Asking Hio to read straight into HioFormatUNorm8Vec4 would be simpler, but
-/// a plugin is free to decline a conversion, and a silently unconverted read
-/// is a buffer of the wrong stride rather than an error. Reading in the file's
-/// own format and widening here is the version that cannot be quietly wrong.
-/// One decoded component, as the eight-bit value the GPU texture holds.
-///
-/// The renderer's textures are RGBA8, so everything wider is quantised here
-/// rather than at upload; a 16-bit source is a finer *source*, not a finer
-/// texture, until the pool carries more than one format.
-std::uint8_t Quantise(const char* source, HioType type)
+/// One decoded integer component as a fraction of its type's largest value.
+float UnitComponent(const char* source, HioType type)
 {
-    const auto fromUnit = [](float unit) {
-        return static_cast<std::uint8_t>(std::clamp(unit, 0.0f, 1.0f) * 255.0f + 0.5f);
+    const auto fromUnit = [](double unit) {
+        return static_cast<float>(std::clamp(unit, 0.0, 1.0));
     };
     switch (type) {
         case HioTypeUnsignedByte:
         case HioTypeUnsignedByteSRGB:
-            return static_cast<std::uint8_t>(
-                *reinterpret_cast<const unsigned char*>(source));
+            return static_cast<float>(
+                       *reinterpret_cast<const unsigned char*>(source)) /
+                   255.0f;
         case HioTypeSignedByte: {
             std::int8_t value = 0;
             std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value) / 127.0f);
+            return fromUnit(static_cast<double>(value) / 127.0);
         }
         case HioTypeUnsignedShort: {
             std::uint16_t value = 0;
             std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value) / 65535.0f);
+            return fromUnit(static_cast<double>(value) / 65535.0);
         }
         case HioTypeSignedShort: {
             std::int16_t value = 0;
             std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value) / 32767.0f);
+            return fromUnit(static_cast<double>(value) / 32767.0);
         }
         case HioTypeUnsignedInt: {
             std::uint32_t value = 0;
             std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value) / 4294967295.0f);
+            return fromUnit(static_cast<double>(value) / 4294967295.0);
         }
         case HioTypeInt: {
             std::int32_t value = 0;
             std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value) / 2147483647.0f);
-        }
-        case HioTypeHalfFloat: {
-            GfHalf value;
-            std::memcpy(&value, source, sizeof(value));
-            return fromUnit(static_cast<float>(value));
-        }
-        case HioTypeFloat: {
-            float value = 0.0f;
-            std::memcpy(&value, source, sizeof(value));
-            return fromUnit(value);
+            return fromUnit(static_cast<double>(value) / 2147483647.0);
         }
         default:
-            return 0;
+            return 0.0f;
     }
 }
 
-/// One decoded component, unclamped.
-///
-/// Only the float and half sources need this: an integer source has a defined
-/// maximum and quantising it costs precision, while a float source has no
-/// maximum and quantising it costs everything above 1.0.
+/// One decoded float or half component, unclamped: everything above 1.0 counts.
 float FloatComponent(const char* source, HioType type)
 {
     switch (type) {
@@ -114,7 +92,7 @@ float FloatComponent(const char* source, HioType type)
     }
 }
 
-/// True when a decoded component carries values the eight-bit path would clamp.
+/// True when a decoded component carries values an integer format would clamp.
 bool IsFloatType(HioType type)
 {
     return type == HioTypeHalfFloat || type == HioTypeFloat;
@@ -126,6 +104,17 @@ void WriteHalf(std::uint8_t* destination, float value)
     std::memcpy(destination, &half, sizeof(half));
 }
 
+void WriteUnorm16(std::uint8_t* destination, float unit)
+{
+    const auto value = static_cast<std::uint16_t>(
+        std::clamp(unit, 0.0f, 1.0f) * 65535.0f + 0.5f);
+    std::memcpy(destination, &value, sizeof(value));
+}
+
+/// Read in the file's own format and packed here. Asking Hio to read straight
+/// into the format wanted would be simpler, but a plugin is free to decline a
+/// conversion, and a silently unconverted read is a buffer of the wrong stride
+/// rather than an error.
 bool Widen(const HioImageSharedPtr& image, hdclaude::TextureImage* out,
            std::string* error, HdClaudeTextureColorSpace colorSpace)
 {
@@ -243,6 +232,14 @@ bool Widen(const HioImageSharedPtr& image, hdclaude::TextureImage* out,
             break;
     }
 
+    // More than eight bits are kept as sixteen, except in a colour the sampler
+    // decodes: sRGB's own curve is what makes eight enough, and there is no
+    // sixteen-bit form that is decoded.
+    const bool deep = bytesPerComponent > 1 &&
+                      out->format == hdclaude::TexelFormat::Rgba8Unorm;
+    if (deep) {
+        out->format = hdclaude::TexelFormat::Rgba16Unorm;
+    }
     out->format = hdclaude::TexelWithChannels(out->format,
                                               static_cast<std::uint32_t>(stored));
     const size_t texel = hdclaude::TexelSize(out->format);
@@ -256,8 +253,13 @@ bool Widen(const HioImageSharedPtr& image, hdclaude::TextureImage* out,
                 ? raw.data() + (i * channels + c) * bytesPerComponent
                 : nullptr;
 
-            out->texels[i * stored + c] =
-                source ? Quantise(source, type) : static_cast<std::uint8_t>(255);
+            const float unit = source ? UnitComponent(source, type) : 1.0f;
+            if (deep) {
+                WriteUnorm16(&out->texels[(i * stored + c) * 2], unit);
+            } else {
+                out->texels[i * stored + c] =
+                    static_cast<std::uint8_t>(unit * 255.0f + 0.5f);
+            }
         }
     }
     return true;
@@ -300,7 +302,8 @@ void Halve(hdclaude::TextureImage* image)
     const bool srgb = hdclaude::TexelIsSrgb(image->format);
     const bool half = hdclaude::TexelIsHalf(image->format);
     const bool wide = hdclaude::TexelIsFloat32(image->format);
-    const std::uint32_t component = wide ? 4u : (half ? 2u : 1u);
+    const bool deep = hdclaude::TexelIsUnorm16(image->format);
+    const std::uint32_t component = wide ? 4u : (half || deep ? 2u : 1u);
     const std::uint32_t channels = hdclaude::TexelChannels(image->format);
     const std::size_t texel = hdclaude::TexelSize(image->format);
 
@@ -329,6 +332,11 @@ void Halve(hdclaude::TextureImage* image)
                             std::memcpy(&stored, &image->texels[at],
                                         sizeof(stored));
                             value = static_cast<float>(stored);
+                        } else if (deep) {
+                            std::uint16_t stored = 0;
+                            std::memcpy(&stored, &image->texels[at],
+                                        sizeof(stored));
+                            value = static_cast<float>(stored) / 65535.0f;
                         } else {
                             value = static_cast<float>(image->texels[at]) / 255.0f;
                             // Alpha is not sRGB-encoded even in an sRGB image.
@@ -348,6 +356,8 @@ void Halve(hdclaude::TextureImage* image)
                     std::memcpy(reduced.data() + to, &mean, sizeof(mean));
                 } else if (half) {
                     WriteHalf(reduced.data() + to, mean);
+                } else if (deep) {
+                    WriteUnorm16(reduced.data() + to, mean);
                 } else {
                     if (srgb && c < 3) {
                         mean = LinearToSrgb(mean);
@@ -531,7 +541,15 @@ bool HdClaudeLoadTexture(const std::string& assetPath,
         }
     } else {
         HioImageSharedPtr image = HioImage::OpenForReading(resolved);
-        if (image) {
+        const bool srgb =
+            colorSpace == HdClaudeTextureColorSpace::Srgb ||
+            (colorSpace == HdClaudeTextureColorSpace::Auto && image &&
+             image->IsColorSpaceSRGB());
+        if (image && !srgb && HdClaudeIsPng16(resolved)) {
+            if (!HdClaudeDecodePng16(resolved, out, error)) {
+                return false;
+            }
+        } else if (image) {
             if (!Widen(image, out, error, colorSpace)) {
                 return false;
             }
@@ -631,6 +649,8 @@ void TracePoolImage(std::uint32_t slot, const std::string& assetPath, bool ok,
             encoding = "sRGB";
         } else if (hdclaude::TexelIsHalf(image.format)) {
             encoding = "linear half";
+        } else if (hdclaude::TexelIsUnorm16(image.format)) {
+            encoding = "linear 16-bit";
         } else if (hdclaude::TexelIsFloat32(image.format)) {
             encoding = "linear 32-bit float, for values above a half's 65504";
         }
@@ -778,20 +798,22 @@ namespace {
 std::shared_ptr<const hdclaude::TextureImage> DeferredImage(
     std::uint32_t slot, const std::string& assetPath,
     HdClaudeTextureColorSpace colorSpace, std::uint32_t maxEdge, bool alphaRead,
-    const std::shared_ptr<HdClaudeTexturePool::FailureLog>& failures,
+    bool displaces, const std::shared_ptr<HdClaudeTexturePool::FailureLog>& failures,
     const std::shared_ptr<HdClaudeTexturePool::ReadRecord>& record)
 {
     auto image = std::make_shared<hdclaude::TextureImage>();
     image->debugName = assetPath;
     image->alphaRead = alphaRead;
-    image->decode = [slot, assetPath, colorSpace, maxEdge, alphaRead, failures,
-                     record](hdclaude::TextureImage* decoded, std::string* error) {
+    image->displaces = displaces;
+    image->decode = [slot, assetPath, colorSpace, maxEdge, alphaRead, displaces,
+                     failures, record](hdclaude::TextureImage* decoded, std::string* error) {
         record->Note(assetPath);
         std::string message;
         // Only uploaded, so a DDS file's blocks can go up as they are.
         const bool ok = DecodePoolImage(assetPath, colorSpace, maxEdge, decoded,
                                         &message, /*keepBlocks=*/true);
         decoded->alphaRead = alphaRead;
+        decoded->displaces = displaces;
         TracePoolImage(slot, assetPath, ok, *decoded, message);
         if (!ok) {
             failures->Add(assetPath + ": " + message);
@@ -867,12 +889,22 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
                 // Read for its alpha now, where it was not before: a deferred
                 // image is described again, so the renderer -- which may have
                 // dropped the alpha -- uploads it again.
-                if (request.readsAlpha && !_alphaRead[slot]) {
-                    _alphaRead[slot] = true;
+                // The same for a displacement, whose image is not compressed.
+                const bool alpha = request.readsAlpha && !_alphaRead[slot];
+                const bool displaces = request.displaces && !_displaces[slot];
+                if (alpha || displaces) {
+                    _alphaRead[slot] = _alphaRead[slot] || alpha;
+                    _displaces[slot] = _displaces[slot] || displaces;
                     if (!_decoded[slot]) {
-                        _images[slot] =
-                            DeferredImage(slot, key.first, key.second, maxEdge,
-                                          true, _failures, _records[slot]);
+                        _images[slot] = DeferredImage(
+                            slot, key.first, key.second, maxEdge,
+                            _alphaRead[slot], _displaces[slot], _failures,
+                            _records[slot]);
+                    } else if (displaces && !decoding(slot)) {
+                        auto again = std::make_shared<hdclaude::TextureImage>(
+                            *_images[slot]);
+                        again->displaces = true;
+                        _images[slot] = std::move(again);
                     }
                 }
                 // A file written since it was read, or one that was missing
@@ -893,7 +925,8 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
                         } else {
                             _images[slot] = DeferredImage(
                                 slot, key.first, key.second, maxEdge,
-                                _alphaRead[slot], _failures, _records[slot]);
+                                _alphaRead[slot], _displaces[slot], _failures,
+                                _records[slot]);
                         }
                     }
                 }
@@ -910,6 +943,7 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
             _slots[key] = slot;
             _sources.push_back(key);
             _alphaRead.push_back(request.readsAlpha);
+            _displaces.push_back(request.displaces);
             _records.push_back(std::make_shared<ReadRecord>());
             slots.push_back(slot);
             // An image node with no file has nothing to defer: its one texel
@@ -922,7 +956,7 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
             } else {
                 _images.push_back(DeferredImage(slot, key.first, key.second,
                                                 maxEdge, request.readsAlpha,
-                                                _failures, _records[slot]));
+                                                request.displaces, _failures, _records[slot]));
                 _decoded.push_back(false);
                 HdClaudeTrace("texture %u: %s, deferred to its upload", slot,
                               key.first.c_str());
@@ -957,6 +991,7 @@ std::vector<std::uint32_t> HdClaudeTexturePool::AcquireAll(
             ++report->decoded;
             report->bytes += decode.image.texels.size();
         }
+        decode.image.displaces = _displaces[decode.slot];
         _images[decode.slot] =
             std::make_shared<const hdclaude::TextureImage>(std::move(decode.image));
     }
@@ -971,6 +1006,7 @@ void HdClaudeTexturePool::Clear()
     _images.clear();
     _decoded.clear();
     _alphaRead.clear();
+    _displaces.clear();
     _records.clear();
     _failures->Clear();
 }
@@ -1042,7 +1078,8 @@ void HdClaudeTexturePool::ReadAgain(std::size_t slot)
     if (!_decoded[slot]) {
         _images[slot] =
             DeferredImage(index, path, _sources[slot].second, _maxEdge,
-                          _alphaRead[slot], _failures, _records[slot]);
+                          _alphaRead[slot], _displaces[slot], _failures,
+                          _records[slot]);
         return;
     }
     _records[slot]->Note(path);
@@ -1054,6 +1091,7 @@ void HdClaudeTexturePool::ReadAgain(std::size_t slot)
     if (!ok) {
         _failures->Add(path + ": " + error);
     }
+    image.displaces = _displaces[slot];
     _images[slot] =
         std::make_shared<const hdclaude::TextureImage>(std::move(image));
 }

@@ -78,6 +78,10 @@ void TexelRgb(const TextureImage& map, std::uint32_t x, std::uint32_t y, float r
             std::uint16_t bits = 0;
             std::memcpy(&bits, map.texels.data() + (index + c) * 2, sizeof(bits));
             stored[c] = FromHalf(bits);
+        } else if (TexelIsUnorm16(map.format)) {
+            std::uint16_t bits = 0;
+            std::memcpy(&bits, map.texels.data() + (index + c) * 2, sizeof(bits));
+            stored[c] = bits * (1.0f / 65535.0f);
         } else {
             const float unit = map.texels[index + c] * (1.0f / 255.0f);
             stored[c] = TexelIsSrgb(map.format) ? FromSrgb(unit) : unit;

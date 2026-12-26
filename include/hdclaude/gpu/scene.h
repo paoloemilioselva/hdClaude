@@ -568,6 +568,11 @@ enum class TexelFormat : std::uint8_t {
     /// 32 bits a channel: a float source holding a value a half cannot
     /// (kLargestHalf), such as the sun in an HDRI. Always four channels.
     Rgba32Sfloat,
+    /// Sixteen bits a channel, linear: an integer source of more than eight.
+    /// Eight would cut a height map to 256 steps.
+    R16Unorm,
+    Rg16Unorm,
+    Rgba16Unorm,
     /// The one- and two-channel forms of the first three above.
     R8Unorm,
     R8Srgb,
@@ -616,9 +621,11 @@ inline constexpr std::uint32_t TexelChannels(TexelFormat format)
     switch (format) {
         case TexelFormat::R8Unorm:
         case TexelFormat::R8Srgb:
+        case TexelFormat::R16Unorm:
         case TexelFormat::R16Sfloat:  return 1u;
         case TexelFormat::Rg8Unorm:
         case TexelFormat::Rg8Srgb:
+        case TexelFormat::Rg16Unorm:
         case TexelFormat::Rg16Sfloat: return 2u;
         case TexelFormat::Bc4Unorm:   return 1u;
         case TexelFormat::Bc5Unorm:
@@ -632,6 +639,13 @@ inline constexpr bool TexelIsHalf(TexelFormat format)
 {
     return format == TexelFormat::Rgba16Sfloat ||
            format == TexelFormat::R16Sfloat || format == TexelFormat::Rg16Sfloat;
+}
+
+/// Whether `format` stores sixteen-bit integers, 0 to 1.
+inline constexpr bool TexelIsUnorm16(TexelFormat format)
+{
+    return format == TexelFormat::Rgba16Unorm ||
+           format == TexelFormat::R16Unorm || format == TexelFormat::Rg16Unorm;
 }
 
 /// The largest finite value a half float holds.
@@ -659,6 +673,11 @@ inline constexpr TexelFormat TexelWithChannels(TexelFormat format,
 {
     const bool half = TexelIsHalf(format);
     const bool srgb = TexelIsSrgb(format);
+    if (TexelIsUnorm16(format)) {
+        return channels == 1u   ? TexelFormat::R16Unorm
+               : channels == 2u ? TexelFormat::Rg16Unorm
+                                : TexelFormat::Rgba16Unorm;
+    }
     if (channels == 1u) {
         return half ? TexelFormat::R16Sfloat
                     : (srgb ? TexelFormat::R8Srgb : TexelFormat::R8Unorm);
@@ -675,7 +694,9 @@ inline constexpr TexelFormat TexelWithChannels(TexelFormat format,
 inline constexpr std::uint32_t TexelSize(TexelFormat format)
 {
     return TexelChannels(format) *
-           (TexelIsFloat32(format) ? 4u : (TexelIsHalf(format) ? 2u : 1u));
+           (TexelIsFloat32(format)                             ? 4u
+            : TexelIsHalf(format) || TexelIsUnorm16(format) ? 2u
+                                                            : 1u);
 }
 
 /// Bytes a `width` by `height` image in `format` occupies.
@@ -753,6 +774,10 @@ struct TextureImage {
     /// image read as a colour or a float, which is what ALab's ambient
     /// occlusion maps are. True when it is not known.
     bool alphaRead = true;
+
+    /// Whether a displacement samples this image. Texture compression leaves it
+    /// alone: what an encoder gets wrong in a height is a step in the surface.
+    bool displaces = false;
 
     /// Whether the texels are still to be decoded.
     bool Deferred() const { return texels.empty() && static_cast<bool>(decode); }

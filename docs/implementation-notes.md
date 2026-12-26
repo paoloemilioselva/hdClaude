@@ -9917,3 +9917,14 @@ it was a flag that means yes, so `gpuSampleMs` was zero unless the profile was o
 but `Vec3f`, and transforms in any but `Matrix4d`, left every instance where the
 instancer was, and said nothing. Half and double positions and scales and float
 matrices are read now, a double keeping its precision, and any other type warns.
+
+**Sixteen-bit images were eight.** The loader cut every integer image to eight
+bits, so a 16-bit height map displaced in 256 steps. They are kept at sixteen
+now, unless the image is an sRGB colour, whose curve is what makes eight enough.
+Two things would have put the steps back. Texture compression has no sixteen-bit
+integer block, so an image that displaces is not compressed, and any other is
+narrowed first, as it was before. And OpenUSD's own PNG reader hands every file
+over as eight bits: a test written with a PNG failed after the loader was right,
+while the same test with a TIFF passed. A 16-bit PNG is told by its header and
+read with stb_image, fetched as the other dependencies are and compiled static,
+because hio carries a patched copy whose symbols would otherwise collide on Linux.

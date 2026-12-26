@@ -40,6 +40,29 @@ bool NegativeHalf(std::uint16_t bits)
     return (bits & 0x8000u) != 0 && (bits & 0x7FFFu) != 0;
 }
 
+/// The eight-bit form of a sixteen-bit image, rounded.
+TextureImage NarrowedToBytes(const TextureImage& image)
+{
+    TextureImage narrow;
+    narrow.width = image.width;
+    narrow.height = image.height;
+    narrow.topDown = image.topDown;
+    narrow.signedNormal = image.signedNormal;
+    narrow.alphaRead = image.alphaRead;
+    narrow.displaces = image.displaces;
+    narrow.debugName = image.debugName;
+    narrow.format =
+        TexelWithChannels(TexelFormat::Rgba8Unorm, TexelChannels(image.format));
+    narrow.texels.resize(image.texels.size() / 2);
+    for (std::size_t i = 0; i < narrow.texels.size(); ++i) {
+        std::uint16_t value = 0;
+        std::memcpy(&value, image.texels.data() + i * 2, sizeof(value));
+        narrow.texels[i] =
+            static_cast<std::uint8_t>((value * 255u + 32767u) / 65535u);
+    }
+    return narrow;
+}
+
 /// `image` block-compressed into `compressed`, or false when its format or its
 /// values have no block form (see PathTracer::SetTextureCompression), with
 /// `reason` saying which.
@@ -47,6 +70,11 @@ bool CompressTexture(const TextureImage& image, TextureImage* compressed,
                      const char** reason)
 {
     *reason = nullptr;
+    if (TexelIsUnorm16(image.format)) {
+        // The block forms for integers hold eight bits. Kept at sixteen, a
+        // roughness map would take four times what it takes compressed.
+        return CompressTexture(NarrowedToBytes(image), compressed, reason);
+    }
     const std::size_t texels = static_cast<std::size_t>(image.width) * image.height;
     const std::uint8_t* bytes = image.texels.data();
     BlockEncoding encoding = BlockEncoding::Bc7;
@@ -1458,8 +1486,8 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
     // no linearisation of its own -- it assumes the sampler returns linear --
     // so doing it here is what makes an authored colour map mean what it says.
     //
-    // Every format here except the one- and two-channel sRGB ones and the
-    // 32-bit float one is mandatory for sampling with linear filtering
+    // Every format here except the one- and two-channel sRGB ones, the 16-bit
+    // integer ones and the 32-bit float one is mandatory for sampling with linear filtering
     // (Vulkan's required format support tables), so an HDR source keeps its
     // range and a one-channel map stays one channel with no capability query.
     // The sRGB two are optional, and on a device without them the texels are
@@ -1476,6 +1504,9 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
         case TexelFormat::Rgba16Sfloat: description.format = VK_FORMAT_R16G16B16A16_SFLOAT; break;
         case TexelFormat::Rgba32Sfloat: description.format = VK_FORMAT_R32G32B32A32_SFLOAT; break;
         case TexelFormat::Rgba8Unorm:   description.format = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case TexelFormat::R16Unorm:     description.format = VK_FORMAT_R16_UNORM; break;
+        case TexelFormat::Rg16Unorm:    description.format = VK_FORMAT_R16G16_UNORM; break;
+        case TexelFormat::Rgba16Unorm:  description.format = VK_FORMAT_R16G16B16A16_UNORM; break;
         case TexelFormat::R8Unorm:      description.format = VK_FORMAT_R8_UNORM; break;
         case TexelFormat::R8Srgb:       description.format = VK_FORMAT_R8_SRGB; break;
         case TexelFormat::R16Sfloat:    description.format = VK_FORMAT_R16_SFLOAT; break;
@@ -1515,6 +1546,10 @@ VulkanImage PathTracer::UploadTexture(const TextureImage& texture)
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         return (properties.optimalTilingFeatures & needed) == needed;
     };
+    if (TexelIsUnorm16(texture.format) && !filterable(description.format)) {
+        // Every desktop device has them. One without gets eight bits.
+        return UploadTexture(NarrowedToBytes(texture));
+    }
     if (TexelIsFloat32(texture.format) && !filterable(description.format)) {
         // Said rather than worked around: the values are ones a half turns to
         // infinity (TexelFormat::Rgba32Sfloat), so there is no narrower form
@@ -1821,6 +1856,10 @@ void PathTracer::UploadTextures(
         }
         if (!compressThis) {
             return;   // uploaded as decoded, or from the source itself
+        }
+        if (image->displaces) {
+            out.notCompressible = true;
+            return;
         }
         // Compressed on the thread that decoded it, so the encode runs
         // in parallel too, and the uncompressed copy goes at once.

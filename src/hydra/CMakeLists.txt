@@ -16,6 +16,7 @@ add_library(hdClaude MODULE
     cull_volume.cpp
     dds_image.cpp
     exr_image.cpp
+    png_image.cpp
     instancer.cpp
     light.cpp
     implicit_surface_scene_index_plugin.cpp
@@ -53,6 +54,7 @@ target_link_libraries(hdClaude
         hdClaude::MaterialX
         hdClaude::Denoise
         hdClaudeBcdec
+        hdClaudeStbPng
         ar
         hd
         hdsi

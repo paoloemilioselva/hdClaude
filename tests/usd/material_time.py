@@ -29,6 +29,10 @@ in pixels says where it is:
   the other card does not change, and its acceleration structure is kept
   a frame of it compiles nothing either
 
+The same card is displaced by a 16-bit height map holding 98 of 65535, which
+eight bits round to nothing: a PNG and a TIFF, and the PNG with texture
+compression off as well as on.
+
 Usage: python material_time.py <output directory>
 Runs in the OpenUSD environment, like material_programs.py.
 """
@@ -153,7 +157,25 @@ DISPLACED_WIDTH = 2.0
 STILL_AT = -3.5
 
 
-def make_displaced_stage(path):
+# A height that eight bits round to nothing.
+HEIGHT_VALUE = 98
+HEIGHT_MOVE = 2.0
+
+
+def height_map(directory, extension):
+    """A 16-bit image, HEIGHT_VALUE of 65535 everywhere."""
+    from PySide6.QtGui import QImage
+    image = QImage(16, 16, QImage.Format_Grayscale16)
+    for y in range(16):
+        image.scanLine(y)[:] = HEIGHT_VALUE.to_bytes(2, sys.byteorder) * 16
+    path = os.path.join(directory, "height16." + extension)
+    if not image.save(path):
+        raise SystemExit("FAIL: the height map was not written")
+    return path
+
+
+def make_displaced_stage(path, height=None):
+    """The card displaced by the frame, or by HEIGHT_MOVE through `height`."""
     stage = make_stage(path)
     for name in ("Card0", "Card1", "Card2", "Looks"):
         stage.RemovePrim("/World/" + name)
@@ -161,12 +183,17 @@ def make_displaced_stage(path):
     root = "/World/Looks/Moving"
     UsdShade.Material.Define(stage, root)
     surface(stage, root, grey=0.02)
-    frame = shader(stage, root + "/FrameNode", "ND_frame_float")
+    if height is None:
+        frame = shader(stage, root + "/FrameNode", "ND_frame_float")
+    else:
+        frame = shader(stage, root + "/Height", "ND_image_float")
+        frame.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(height)
     frame.CreateOutput("out", Sdf.ValueTypeNames.Float)
     move = shader(stage, root + "/Move", "ND_displacement_float")
     move.CreateInput("displacement", Sdf.ValueTypeNames.Float).ConnectToSource(
         frame.ConnectableAPI(), "out")
-    move.CreateInput("scale", Sdf.ValueTypeNames.Float).Set(1.0)
+    move.CreateInput("scale", Sdf.ValueTypeNames.Float).Set(
+        1.0 if height is None else HEIGHT_MOVE * 65535.0 / HEIGHT_VALUE)
     move.CreateOutput("out", Sdf.ValueTypeNames.Token)
     material = UsdShade.Material(stage.GetPrimAtPath(root))
     material.CreateDisplacementOutput("mtlx").ConnectToSource(
@@ -315,6 +342,38 @@ def colours_at(recorder, stage, directory, frame):
     return result
 
 
+def check_height_map(out, expect):
+    """A height map keeps its sixteen bits, with texture compression on too."""
+    path = os.path.join(out, "material_time_height.usda")
+    names = ("HDCLAUDE_TEXTURE_COMPRESSION", "HDCLAUDE_TEXTURE_QUALITY")
+    asked = [os.environ.get(name) for name in names]
+    # A PNG goes through hdClaude's own reader and a TIFF through OpenUSD's; the
+    # last is reduced from 16 texels across to 8.
+    for extension, compression, quality in (
+            ("png", "0", "high"), ("png", "1", "high"), ("tif", "1", "high"),
+            ("tif", "1", "8")):
+        if os.path.exists(path):
+            os.remove(path)
+        stage = make_displaced_stage(path, height_map(out, extension))
+        os.environ.update(zip(names, (compression, quality)))
+        recorder = make_recorder()
+        widths = dark_widths(
+            recorder, stage, out,
+            "height_%s_%s_%s" % (extension, compression, quality), 1)
+        del recorder, stage
+        expected = projected_width(HEIGHT_MOVE)
+        expect("displaced by a 16-bit %s, texture compression %s, quality %s"
+               % (extension, "on" if compression == "1" else "off", quality),
+               abs(widths[1] - expected) <= 1.5,
+               "%d px, expected %.1f; %.1f is no displacement"
+               % (widths[1], expected, projected_width(0.0)))
+    for name, value in zip(names, asked):
+        if value is None:
+            del os.environ[name]
+        else:
+            os.environ[name] = value
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
     os.makedirs(out, exist_ok=True)
@@ -367,6 +426,7 @@ def main():
 
     del engine
     check_displacement(out, expect)
+    check_height_map(out, expect)
     del context
 
     print("usd material time: " +

@@ -152,7 +152,8 @@ void AcquireTextures(HdClaudeRenderParam* param,
             for (const HdClaudeMaterialCompiler::TextureRequest& texture :
                  *textures) {
                 requests.push_back(
-                    {texture.path, texture.colorSpace, texture.readsAlpha});
+                    {texture.path, texture.colorSpace, texture.readsAlpha,
+                     textures == &material.displaceTextures});
             }
         }
     }

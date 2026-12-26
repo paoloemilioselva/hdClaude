@@ -32,6 +32,9 @@ set(HDCLAUDE_VMA_TAG "v3.2.1" CACHE STRING
 # bcdec has no release tags, so it is pinned to a commit (v0.985).
 set(HDCLAUDE_BCDEC_TAG "80859ed3b7afb1c527a2a99d70c61457bea72d0c" CACHE STRING
     "bcdec commit")
+# Nor has stb (stb_image v2.30).
+set(HDCLAUDE_STB_TAG "21866938dc8288aec83f31bb02e655a0d3847cd7" CACHE STRING
+    "stb commit")
 
 # ---------------------------------------------------------------------------
 # Vulkan-Headers - the API definition. Header-only.
@@ -96,7 +99,18 @@ FetchContent_Declare(bcdec
     GIT_PROGRESS   TRUE
     SOURCE_SUBDIR  no-cmake-build)
 
-FetchContent_MakeAvailable(vulkan_headers volk vma glslang bcdec)
+# ---------------------------------------------------------------------------
+# stb - stb_image, for PNG files of sixteen bits a channel, which Hio's own
+# reader cuts to eight (src/hydra/png_image.h). A single header under
+# MIT/public domain; it has no CMakeLists.
+# ---------------------------------------------------------------------------
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        ${HDCLAUDE_STB_TAG}
+    GIT_PROGRESS   TRUE
+    SOURCE_SUBDIR  no-cmake-build)
+
+FetchContent_MakeAvailable(vulkan_headers volk vma glslang bcdec stb)
 
 # The implementation, compiled once as C in a library of its own. Kept apart
 # from hdClaudeProjectOptions on purpose: third-party code is not held to
@@ -110,6 +124,16 @@ if(NOT TARGET hdClaudeBcdec)
   add_library(hdClaudeBcdec STATIC "${_bcdec_unit}")
   target_include_directories(hdClaudeBcdec PUBLIC "${bcdec_SOURCE_DIR}")
   set_target_properties(hdClaudeBcdec PROPERTIES
+      POSITION_INDEPENDENT_CODE ON
+      LINKER_LANGUAGE C)
+endif()
+
+# The same for stb_image, through a file of hdClaude's that names what it needs.
+if(NOT TARGET hdClaudeStbPng)
+  add_library(hdClaudeStbPng STATIC
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/hydra/stb_png.c")
+  target_include_directories(hdClaudeStbPng PRIVATE "${stb_SOURCE_DIR}")
+  set_target_properties(hdClaudeStbPng PROPERTIES
       POSITION_INDEPENDENT_CODE ON
       LINKER_LANGUAGE C)
 endif()

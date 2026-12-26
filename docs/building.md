@@ -20,6 +20,8 @@ of third-party or proprietary code.
 | volk | CMake `FetchContent` | `HDCLAUDE_VULKAN_SDK_TAG` |
 | VulkanMemoryAllocator | CMake `FetchContent` | `HDCLAUDE_VMA_TAG` |
 | glslang | CMake `FetchContent` | `HDCLAUDE_VULKAN_SDK_TAG` |
+| bcdec | CMake `FetchContent` | `HDCLAUDE_BCDEC_TAG` |
+| stb (stb_image, for 16-bit PNG files) | CMake `FetchContent` | `HDCLAUDE_STB_TAG` |
 | Vulkan-ValidationLayers | CMake `ExternalProject`, opt-in | `HDCLAUDE_VULKAN_SDK_TAG` |
 | NVIDIA DLSS SDK | CMake `FetchContent`, optional | `HDCLAUDE_DLSS_TAG` |
 | Open Image Denoise | CMake `FetchContent` of the release package, by SHA-256; on by default (`HDCLAUDE_ENABLE_OIDN`) | `HDCLAUDE_OIDN_VERSION` |

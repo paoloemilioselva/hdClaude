@@ -45,6 +45,8 @@ THIRD_PARTY_LICENCES = {
     "volk.txt": "_deps/volk-src/LICENSE.md",
     "VulkanMemoryAllocator.txt": "_deps/vma-src/LICENSE.txt",
     "Vulkan-Headers.txt": "_deps/vulkan_headers-src/LICENSE.md",
+    "bcdec.txt": "_deps/bcdec-src/LICENSE",
+    "stb.txt": "_deps/stb-src/LICENSE",
 }
 
 # What an install that loads and shades has to contain. Each of these is

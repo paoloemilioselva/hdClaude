@@ -123,7 +123,7 @@ The alternatives were considered and set aside for now (2026-11-17):
 | `nonFiniteSamples` | samples that came out NaN or infinite. The film leaves them out and counts them, and the render pass warns once a scene. Zero, unless a scene's value or the renderer is broken |
 | `texturesUploaded`, `texturesReused` | textures the last publication uploaded, and kept from the one before; together, the textures on the device |
 | `texturesOverBudget`, `textureBytesOverBudget` | textures that did not fit in device memory and sample the placeholder, and the bytes they needed |
-| `texturesCompressed`, `texturesNotCompressed` | textures the last publication block-compressed, and those compression could not take |
+| `texturesCompressed`, `texturesNotCompressed` | textures the last publication block-compressed, and those left as they are: values no block format holds, or an image that displaces a surface |
 | `texturesAuthoredCompressed` | textures the last publication uploaded as the blocks they arrived in (a DDS file's BC1 to BC7), under either compression setting |
 | `materialsCompiled`, `materialsReused` | materials generated and compiled, and those given an earlier compile's program because their networks differ from it only in texture files |
 | `materialGenerations`, `materialGenerationMs` | MaterialX generations, of every kind: surface, displacement, traversal library |
