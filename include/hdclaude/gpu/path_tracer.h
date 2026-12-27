@@ -581,6 +581,18 @@ struct FrameDescription {
     RenderSettings settings;
     RenderMode mode = RenderMode::Reference;
 
+    /// Trace one pixel in this many along each axis, and show each of them over
+    /// the pixels it stands for. One traces them all.
+    ///
+    /// For the first look at a view that may be gone by the next frame. The
+    /// image comes back at `width` by `height`, and the guides at the extents
+    /// it was traced at, which the result carries. A film holds samples of one
+    /// extent, so a change of this starts it again; the memory for the whole
+    /// frame is kept meanwhile, so that changing back and forth allocates
+    /// nothing. Read in reference mode only: a reconstruction backend chooses
+    /// its own extents.
+    std::uint32_t downsample = 1;
+
     /// The scene revision this frame is rendered against.
     ///
     /// The renderer does not fetch the scene from this -- `SetScene` publishes
@@ -614,8 +626,9 @@ struct FrameResult {
     /// The extents the estimator actually traced at.
     ///
     /// Equal to `width` and `height` unless a reconstruction backend upscaled
-    /// the frame, in which case they are what the backend asked to be handed
-    /// and the guides below are that size while the image is the size above.
+    /// the frame, in which case they are what the backend asked to be handed,
+    /// or `FrameDescription::downsample` made them smaller. Either way the
+    /// guides below are that size while the image is the size above.
     /// Reported rather than left to be inferred from the image: a caller
     /// reading `depth` at the image's stride would otherwise walk off the end
     /// of a perfectly correct buffer.
@@ -872,6 +885,9 @@ class PathTracer {
     /// so the image does not show them, and none is what a render should have.
     std::uint64_t NonFiniteSamples() const { return _nonFiniteSamples; }
 
+    /// The pixels the last frame traced, whatever extent it was shown at.
+    std::uint64_t LastTracedPixels() const { return std::uint64_t(_width) * _height; }
+
     /// What the fog walk's limits (shaders/fog.glsl) cost, over every call.
     struct FogLimits {
         /// Rays that crossed more fog boundaries than the walk keeps.
@@ -1079,8 +1095,7 @@ class PathTracer {
     /// The guides' way to the host: landing places for the ones asked for, the
     /// copies into them, and the copies out into the `_last` members and the
     /// frame.
-    void PrepareGuideReadbacks(FrameSlot& slot, VkDeviceSize paths,
-                               const GuideReads& reads);
+    void PrepareGuideReadbacks(FrameSlot& slot, const GuideReads& reads);
     void RecordGuideCopies(VkCommandBuffer command, const FrameSlot& slot,
                            VkDeviceSize paths, const GuideReads& reads) const;
     void UnpackGuides(const FrameSlot& slot, VkDeviceSize paths,
@@ -1092,8 +1107,12 @@ class PathTracer {
     /// Returns whether the accumulation has to restart. A caller may also ask
     /// for a restart through `RenderSettings::resetAccumulation`; this decides
     /// the cases the caller cannot be relied on to notice.
+    ///
+    /// `description` is in the extents to trace at, and the last two are those
+    /// to allocate for, which a downsampled frame traces less than.
     bool InvalidateFor(const FrameDescription& description,
-                       bool reconstructionChanged);
+                       bool reconstructionChanged, std::uint32_t allocateWidth,
+                       std::uint32_t allocateHeight);
 
     /// What this frame will be traced at, and what a backend will be asked to
     /// turn that into.
@@ -1135,11 +1154,18 @@ class PathTracer {
     ///
     /// Private because it takes no frame identity and makes no invalidation
     /// decision -- both were lifted out of it, which is the whole of this step.
+    /// `photonCapacity` is the caustic photons to allocate for, of which a
+    /// downsampled frame sends fewer.
     std::vector<float> Trace(std::uint32_t width, std::uint32_t height,
                              const RenderCamera& camera,
-                             const RenderSettings& settings);
+                             const RenderSettings& settings,
+                             std::uint32_t photonCapacity);
 
-    void EnsureResolution(std::uint32_t width, std::uint32_t height);
+    /// Trace at `width` by `height` from here on, with room for `allocateWidth`
+    /// by `allocateHeight`. Allocates only when that room changes.
+    void EnsureResolution(std::uint32_t width, std::uint32_t height,
+                          std::uint32_t allocateWidth,
+                          std::uint32_t allocateHeight);
     /// `domeSlot` is uploaded first, so it is the last to be left out.
     void UploadTextures(
         const std::vector<std::shared_ptr<const TextureImage>>& textures,
@@ -1524,6 +1550,9 @@ class PathTracer {
 
     std::uint32_t _width = 0;
     std::uint32_t _height = 0;
+    /// The paths there is room for: `_width` times `_height`, or more while a
+    /// frame is downsampled.
+    std::uint64_t _pathCapacity = 0;
 
     // --- Frame identity and the last description accepted -------------------
     //

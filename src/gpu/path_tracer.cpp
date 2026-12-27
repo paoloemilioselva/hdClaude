@@ -7,6 +7,7 @@
 #include "hdclaude/gpu/environment_distribution.h"
 #include "hdclaude/gpu/frame_limits.h"
 #include "hdclaude/core/environment.h"
+#include "hdclaude/core/downsample.h"
 #include "hdclaude/core/progress.h"
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/texture_compression.h"
@@ -3200,19 +3201,29 @@ void PathTracer::SetScene(const Scene& publishedScene,
     ++_resourceGeneration;
 }
 
-void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
+void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height,
+                                  std::uint32_t allocateWidth,
+                                  std::uint32_t allocateHeight)
 {
-    if (width == _width && height == _height) {
+    const VkDeviceSize paths = VkDeviceSize(allocateWidth) * allocateHeight;
+    if (width == _width && height == _height && paths == _pathCapacity) {
         return;
     }
 
-    const std::string tooLarge =
-        FrameTooLarge(width, height, _context.Capabilities().maxStorageBufferRange,
-                      _context.Capabilities().maxComputeWorkGroupCount);
+    const std::string tooLarge = FrameTooLarge(
+        allocateWidth, allocateHeight, _context.Capabilities().maxStorageBufferRange,
+        _context.Capabilities().maxComputeWorkGroupCount);
     if (!tooLarge.empty()) {
         throw std::runtime_error(tooLarge);
     }
-    const VkDeviceSize paths = VkDeviceSize(width) * height;
+
+    // The same room for another shape: a downsampled frame, or the whole one
+    // after it. Everything here is indexed by path, so nothing has to move.
+    if (paths == _pathCapacity) {
+        _width = width;
+        _height = height;
+        return;
+    }
 
     // No resolution until all of it is built. A slot's buffers replace the old
     // ones as they are made, so that a resize never needs three sets at once;
@@ -3220,6 +3231,7 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
     // is, rather than finding a size it has half of.
     _width = 0;
     _height = 0;
+    _pathCapacity = 0;
     ++_resourceGeneration;
 
     // The film first, and once: every slot accumulates into the same one.
@@ -3360,6 +3372,7 @@ void PathTracer::EnsureResolution(std::uint32_t width, std::uint32_t height)
     _denoiseGuidesReadback = VulkanBuffer();
     _width = width;
     _height = height;
+    _pathCapacity = paths;
 
     // Every descriptor set now names a buffer that no longer exists.
     ++_resourceGeneration;
@@ -3536,7 +3549,9 @@ std::vector<std::uint32_t> PathTracer::MaterialCounts() const
 }
 
 bool PathTracer::InvalidateFor(const FrameDescription& description,
-                               bool reconstructionChanged)
+                               bool reconstructionChanged,
+                               std::uint32_t allocateWidth,
+                               std::uint32_t allocateHeight)
 {
     // Everything that could invalidate anything, decided here and nowhere else.
     //
@@ -3546,7 +3561,9 @@ bool PathTracer::InvalidateFor(const FrameDescription& description,
     // asymmetry is the point: hdCodex's independent setters each had to guess
     // what the others implied and each guessed wrong differently
     // (docs/lessons-from-hdcodex.md D3).
-    const bool resized = description.width != _width || description.height != _height;
+    const bool resized =
+        description.width != _width || description.height != _height ||
+        std::uint64_t(allocateWidth) * allocateHeight != _pathCapacity;
     const bool modeChanged =
         _hasPreviousFrame && description.mode != _previousMode;
     const bool sceneChanged =
@@ -3563,7 +3580,8 @@ bool PathTracer::InvalidateFor(const FrameDescription& description,
     // accumulation that is about to be cleared anyway, so they need no more
     // than to be noticed.
     if (resized) {
-        EnsureResolution(description.width, description.height);
+        EnsureResolution(description.width, description.height, allocateWidth,
+                         allocateHeight);
     }
 
     _previousMode = description.mode;
@@ -4159,12 +4177,25 @@ FrameHandle PathTracer::BeginFrame(const FrameDescription& description)
     _previousReconstructed = plan.active;
     _previousReconstructionResolution = plan.resolution;
 
+    const std::uint32_t downsample =
+        description.mode == RenderMode::Reference
+            ? std::max(description.downsample, 1u)
+            : 1u;
     FrameDescription traced = description;
-    traced.width = plan.resolution.renderWidth;
-    traced.height = plan.resolution.renderHeight;
+    traced.width = DownsampledExtent(plan.resolution.renderWidth, downsample);
+    traced.height = DownsampledExtent(plan.resolution.renderHeight, downsample);
 
     RenderSettings settings = description.settings;
-    settings.resetAccumulation = InvalidateFor(traced, reconstructionChanged);
+    settings.resetAccumulation =
+        InvalidateFor(traced, reconstructionChanged, plan.resolution.renderWidth,
+                      plan.resolution.renderHeight);
+    // Caustic photons are gathered over a number of pixels, so with pixels that
+    // many times the size as few photons are as many to each of them. Sending
+    // them all would cost the whole frame's gathering for a part of its pixels.
+    if (downsample > 1 && settings.causticPhotons > 0) {
+        settings.causticPhotons = static_cast<std::uint32_t>(std::max<std::uint64_t>(
+            settings.causticPhotons / (std::uint64_t(downsample) * downsample), 1u));
+    }
 
     // The frame's sub-pixel offset, decided here unless the caller stated one.
     //
@@ -4221,7 +4252,13 @@ FrameHandle PathTracer::BeginFrame(const FrameDescription& description)
     _pendingFrame.jitter[1] = settings.jitter[1];
     _pendingFrame.historyReset = _historyReset;
     _pendingFrame.image =
-        Trace(traced.width, traced.height, description.camera, settings);
+        Trace(traced.width, traced.height, description.camera, settings,
+              description.settings.causticPhotons);
+    if (downsample > 1) {
+        _pendingFrame.image =
+            UpsampleNearest(_pendingFrame.image, 4, traced.width, traced.height,
+                            description.width, description.height);
+    }
     TakeGuides(settings.guides, &_pendingFrame);
     _pendingFrame.denoiseAlbedo = std::move(_lastDenoiseAlbedo);
     _pendingFrame.denoiseNormal = std::move(_lastDenoiseNormal);
@@ -4281,16 +4318,17 @@ void PathTracer::TakeGuides(const GuideReads& reads, FrameResult* frame)
     }
 }
 
-void PathTracer::PrepareGuideReadbacks(FrameSlot& slot, VkDeviceSize paths,
-                                       const GuideReads& reads)
+void PathTracer::PrepareGuideReadbacks(FrameSlot& slot, const GuideReads& reads)
 {
+    // For the whole frame even when this one is downsampled: they are kept, and
+    // the next one may be it.
     const auto prepare = [&](bool wanted, VulkanBuffer& buffer,
                              VkDeviceSize stride, const char* name) {
         if (!wanted || buffer.Valid()) {
             return;
         }
         BufferDescription description;
-        description.size = paths * stride;
+        description.size = _pathCapacity * stride;
         description.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         description.domain = BufferDomain::HostReadback;
         description.debugName = name;
@@ -4379,7 +4417,7 @@ bool PathTracer::FetchGuides(const GuideReads& reads, FrameResult* frame)
     }
     FrameSlot& slot = _slots[_lastSlot];
     const VkDeviceSize paths = static_cast<VkDeviceSize>(_width) * _height;
-    PrepareGuideReadbacks(slot, paths, reads);
+    PrepareGuideReadbacks(slot, reads);
     _context.SubmitImmediate([&](VkCommandBuffer command) {
         RecordGuideCopies(command, slot, paths, reads);
     });
@@ -4440,7 +4478,8 @@ void PathTracer::UseWorkingColorSpace(const std::string& name)
 
 std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
                                      const RenderCamera& camera,
-                                     const RenderSettings& settings)
+                                     const RenderSettings& settings,
+                                     std::uint32_t photonCapacity)
 {
     _context.RequireLive("PathTracer::Trace");
     UseWorkingColorSpace(settings.workingColorSpace);
@@ -4498,7 +4537,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
             --_causticIdleCalls;
         } else {
             causticPhotons = settings.causticPhotons;
-            EnsureCaustics(causticPhotons);
+            EnsureCaustics(photonCapacity);
         }
     }
     _lastSlot = static_cast<std::size_t>(_frameIndex % kFrameSlots);
@@ -4586,8 +4625,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
 
     // Clear the film once; samples accumulate into it. A progressive caller
     // asks not to, and its samples land on top of what is already there.
-    // EnsureResolution reallocates on a resolution change, so a continued
-    // accumulation can never read a film of the wrong size.
+    // A change of extent restarts the film (InvalidateFor), so a continued
+    // accumulation can never read one of another shape.
     if (settings.resetAccumulation || allocateGuides) {
         _context.SubmitImmediate([&](VkCommandBuffer command) {
             if (settings.resetAccumulation) {
@@ -4843,7 +4882,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     _causticGuided = _causticGuided || causticPhotons > 0;
 
     // One sample's photons, from the light to where they are stored, in batches
-    // no larger than the path state they borrow.
+    // no larger than the path state they borrow, all of it: a downsampled frame
+    // has room for more photons than it has paths.
     const auto tracePhotons = [&](VkCommandBuffer command) {
         vkCmdFillBuffer(command, _causticBuckets.Handle(), 0, VK_WHOLE_SIZE, 0);
         vkCmdFillBuffer(command, _causticGuide.Handle(), 0, 4, 0);
@@ -4856,7 +4896,8 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         Barrier(command);
         push.mode = 1;
         for (; push.first < causticPhotons; push.first += push.count) {
-            push.count = std::min(paths, causticPhotons - push.first);
+            push.count = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                _pathCapacity, causticPhotons - push.first));
             vkCmdFillBuffer(command, slot.counters.Handle(), 0, 16, 0);
             Barrier(command);
             _caustics.Dispatch(command, causticsSet, (push.count + 63) / 64, 1, 1,
@@ -5240,7 +5281,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
     }
 
     // --- Resolve ------------------------------------------------------------
-    PrepareGuideReadbacks(slot, paths, settings.guides);
+    PrepareGuideReadbacks(slot, settings.guides);
     _context.SubmitImmediate([&](VkCommandBuffer command) {
         VkBufferCopy region{};
         region.size = static_cast<VkDeviceSize>(paths) * 16;

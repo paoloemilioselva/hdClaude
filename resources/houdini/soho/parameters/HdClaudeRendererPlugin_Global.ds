@@ -78,6 +78,50 @@
         disablewhen "{ maxBounces_control == block } { maxBounces_control == none }"
     }
     parm {
+        name    "previewDownsample_control"
+        label   "Preview downsample"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "previewDownsample"
+        label   "Preview downsample"
+        type    int
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ previewDownsample_control == block } { previewDownsample_control == none }"
+    }
+    parm {
+        name    "previewSamples_control"
+        label   "Preview samples"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "previewSamples"
+        label   "Preview samples"
+        type    int
+        size    1
+        default { 4 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ previewSamples_control == block } { previewSamples_control == none }"
+    }
+    parm {
         name    "exposure_control"
         label   "Exposure"
         type    string

@@ -17,6 +17,7 @@
 #include "hdclaude/gpu/glsl_compiler.h"
 #include "hdclaude/gpu/vertex_frames.h"
 #include "hdclaude/core/spectrum.h"
+#include "hdclaude/core/downsample.h"
 #include "hdclaude/core/image_metrics.h"
 #include "hdclaude/gpu/path_tracer.h"
 #include "hdclaude/gpu/scene.h"
@@ -1698,6 +1699,79 @@ int main()
             FrameResult older = bare;
             tracer.EndFrame(tracer.BeginFrame(description));
             CHECK(!tracer.FetchGuides(GuideReads{}, &older));
+        }
+
+        // --- A frame traced at a part of its size -------------------------------
+        if (Selected("A downsampled frame is shown whole and leaves nothing behind")) {
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 0, true});
+            tracer.SetScene(scene, materials);
+            FrameDescription description;
+            description.width = kWidth;
+            description.height = kHeight;
+            description.camera = LookDownZWithClip(4.0f, 1.0f, 100.0f);
+            description.settings = settings;
+            description.settings.samplesPerPixel = 2;
+            const FrameResult whole =
+                tracer.EndFrame(tracer.BeginFrame(description));
+            const std::uint64_t held = allocator.DeviceLocalBytesUsed();
+
+            // Three does not divide the frame, and its picture is not shifted
+            // for it: a hit is where the whole frame has one, away from edges.
+            for (const std::uint32_t factor : {2u, 3u, 16u}) {
+                description.downsample = factor;
+                const FrameResult part =
+                    tracer.EndFrame(tracer.BeginFrame(description));
+                CHECK(part.Valid() && part.accumulationReset);
+                CHECK_EQ(part.width, kWidth);
+                CHECK_EQ(part.height, kHeight);
+                CHECK_EQ(part.renderWidth, (kWidth + factor - 1) / factor);
+                CHECK_EQ(part.renderHeight, (kHeight + factor - 1) / factor);
+                CHECK_EQ(part.image.size(), whole.image.size());
+                CHECK_EQ(part.depth.size(),
+                         std::size_t(part.renderWidth) * part.renderHeight);
+                CHECK_EQ(tracer.LastTracedPixels(),
+                         std::uint64_t(part.renderWidth) * part.renderHeight);
+                const std::vector<float> depth = hdclaude::UpsampleNearest(
+                    part.depth, 1, part.renderWidth, part.renderHeight, kWidth,
+                    kHeight);
+                std::size_t disagree = 0;
+                std::size_t hits = 0;
+                for (std::size_t i = 0; i < depth.size(); ++i) {
+                    hits += whole.depth[i] < 1.0f ? 1 : 0;
+                    disagree += (depth[i] < 1.0f) != (whole.depth[i] < 1.0f) ? 1 : 0;
+                }
+                // An edge is off by one traced pixel at most, on each side.
+                CHECK(hits > 0);
+                CHECK(disagree <= std::size_t(4) * factor * std::max(kWidth, kHeight));
+                std::printf("  one pixel in %u: %zu of %zu pixels hit, %zu at the "
+                            "edge disagree\n",
+                            factor, hits, depth.size(), disagree);
+
+                // The room for the whole frame was kept, so going from one to
+                // the other allocates nothing.
+                CHECK_EQ(allocator.DeviceLocalBytesUsed(), held);
+
+                // And the frame after it is the one there would have been,
+                // though its caller did not ask for the film to be cleared.
+                description.downsample = 1;
+                description.settings.resetAccumulation = false;
+                const FrameResult after =
+                    tracer.EndFrame(tracer.BeginFrame(description));
+                CHECK(after.accumulationReset);
+                CHECK(after.image == whole.image);
+                CHECK(after.depth == whole.depth);
+                CHECK(after.pick == whole.pick);
+                description.settings.resetAccumulation = true;
+            }
+
+            // An interactive frame's extents are its backend's to choose.
+            description.mode = hdclaude::RenderMode::Interactive;
+            description.downsample = 4;
+            const FrameResult interactive =
+                tracer.EndFrame(tracer.BeginFrame(description));
+            CHECK_EQ(interactive.renderWidth, kWidth);
         }
 
         // --- Working colour space ---------------------------------------------
@@ -7864,6 +7938,31 @@ int main()
                             scatters ? "murky" : "clear", found, sent, hidden);
                 CHECK_NEAR(sent, found, (scatters ? 0.05 : 0.03) * found);
                 CHECK_NEAR(hidden, sent, 0.02 * sent);
+            }
+
+            // A frame traced at a part of its size sends as many fewer photons
+            // and gathers them from as much further away: as bright.
+            {
+                pool(clear, 0.0, 0.005f);
+                settings.maxBounces = 2;
+                settings.causticRadius = 1.5f;
+                settings.samplesPerPixel = 16;
+                hdclaude::FrameDescription frame;
+                frame.width = kWidth;
+                frame.height = kHeight;
+                frame.camera = LookDownZ(6.0f);
+                frame.settings = settings;
+                const double whole =
+                    mean(tracer.EndFrame(tracer.BeginFrame(frame)).image, one);
+                const std::uint32_t sent = tracer.CausticPhotonsStored();
+                frame.downsample = 2;
+                const double part =
+                    mean(tracer.EndFrame(tracer.BeginFrame(frame)).image, one);
+                std::printf("  caustics at one pixel in 2: %.4f, and %.4f whole, of "
+                            "%u photons and %u\n",
+                            part, whole, tracer.CausticPhotonsStored(), sent);
+                CHECK_NEAR(part, whole, 0.03 * whole);
+                CHECK(tracer.CausticPhotonsStored() < sent / 2);
             }
 
             // A view with no caustic in it says nothing about the next one. A

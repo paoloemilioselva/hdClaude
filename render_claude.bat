@@ -37,6 +37,10 @@ IF "%~1"=="" (
   ECHO   HDCLAUDE_SAMPLES_PER_PIXEL     default 64    samples in the image
   ECHO   HDCLAUDE_SAMPLES_PER_FRAME     default 4     samples per progressive update
   ECHO   HDCLAUDE_MAX_BOUNCES           default 8     path length
+  ECHO   HDCLAUDE_PREVIEW_DOWNSAMPLE    1-16, default 1, none. In a viewport, the
+  ECHO                                  first samples after a change trace one
+  ECHO                                  pixel in this many each way. Not used here
+  ECHO   HDCLAUDE_PREVIEW_SAMPLES       default 4     how many samples that lasts
   ECHO   HDCLAUDE_SUBDIVISION_LEVEL     0-10, default 0, 0 disables refinement
   ECHO   HDCLAUDE_ADAPTIVE_SUBDIVISION  default off; the level per mesh from its
   ECHO                                  projected size, the above as a ceiling

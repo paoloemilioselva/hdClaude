@@ -42,6 +42,26 @@
         parmtag { "usdvaluetype" "int" }
     }
     parm {
+        name    "previewDownsample"
+        label   "Preview downsample"
+        type    int
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+    }
+    parm {
+        name    "previewSamples"
+        label   "Preview samples"
+        type    int
+        size    1
+        default { 4 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+    }
+    parm {
         name    "exposure"
         label   "Exposure"
         type    float

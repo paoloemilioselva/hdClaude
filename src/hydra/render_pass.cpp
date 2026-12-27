@@ -2,6 +2,7 @@
 #include "render_settings.h"
 
 #include "hdclaude/core/color_space.h"
+#include "hdclaude/core/downsample.h"
 #include "hdclaude/core/environment.h"
 
 #include <cstdlib>
@@ -74,6 +75,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (causticLamps)
                          (causticPhotons)
                          (causticRadius)
+                         (previewDownsample)
+                         (previewSamples)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -560,6 +563,50 @@ void HdClaudeRenderPass::ResolveCaustics(hdclaude::RenderSettings& settings)
     }
     if (report != _reportedCaustics) {
         _reportedCaustics = report;
+        if (!report.empty()) {
+            TF_WARN("hdClaude: %s.", report.c_str());
+        }
+    }
+}
+
+void HdClaudeRenderPass::ResolvePreview(bool reconstructing,
+                                        const std::string& reconstructionName)
+{
+    const int downsample =
+        _renderDelegate->GetRenderSetting<int>(_tokens->previewDownsample, 1);
+    const int samples =
+        _renderDelegate->GetRenderSetting<int>(_tokens->previewSamples, 4);
+
+    std::string report;
+    _previewDownsample =
+        static_cast<std::uint32_t>(std::clamp(downsample, 1, kMostPreviewDownsample));
+    if (downsample != static_cast<int>(_previewDownsample)) {
+        report = TfStringPrintf("a preview downsample of %d is not between 1 and %d, "
+                                "so %u is used",
+                                downsample, kMostPreviewDownsample, _previewDownsample);
+    }
+    _previewSamples = static_cast<std::uint32_t>(std::max(samples, 1));
+    if (samples < 1) {
+        report += std::string(report.empty() ? "" : "; ") +
+                  TfStringPrintf("%d preview samples is not a number of samples, so "
+                                 "1 is used", samples);
+    }
+    if (reconstructing && _previewDownsample > 1) {
+        report += std::string(report.empty() ? "" : "; ") +
+                  "the preview downsample is for a render without reconstruction, "
+                  "and Reconstruction \"" + reconstructionName +
+                  "\" chooses what to trace, so it is not used";
+        _previewDownsample = 1;
+    }
+    // A host that will keep only the finished frame says so: usdrecord does,
+    // and everything else built on UsdAppUtilsFrameRecorder. What such a render
+    // is given first is seen by nobody.
+    if (!_renderDelegate->GetRenderSetting<bool>(
+            HdRenderSettingsTokens->enableInteractive, true)) {
+        _previewDownsample = 1;
+    }
+    if (report != _reportedPreview) {
+        _reportedPreview = report;
         if (!report.empty()) {
             TF_WARN("hdClaude: %s.", report.c_str());
         }
@@ -1094,6 +1141,8 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
+    ResolvePreview(reconstruction.on, reconstructionName);
+
     // --- Framing --------------------------------------------------------------
     HdClaudeCameraResult cameraResult = HdClaudeMakeRenderCamera(
         renderPassState->GetWorldToViewMatrix(),
@@ -1321,6 +1370,7 @@ void HdClaudeRenderPass::_Execute(
         _framing = framing;
         _hasFraming = true;
         _samplesCompleted = 0;
+        _previewCompleted = 0;
     }
     _targetSamples = targetSamples;
 
@@ -1690,13 +1740,24 @@ void HdClaudeRenderPass::_Execute(
             channel = background;
         }
     }
-    settings.firstSample = _samplesCompleted;
-    settings.samplesPerPixel =
-        std::min(samplesPerFrame, _targetSamples - _samplesCompleted);
+    // The first samples of a new frame at a part of its resolution, so that a
+    // camera on the move is followed. They are of another film than the rest:
+    // the full resolution starts from its own first sample, and finishes as the
+    // frame it would have been without them.
+    const bool previewing = _previewDownsample > 1 && _samplesCompleted == 0 &&
+                            _previewCompleted < _previewSamples;
+    settings.firstSample = previewing ? _previewCompleted : _samplesCompleted;
+    settings.samplesPerPixel = std::min(
+        samplesPerFrame, previewing ? _previewSamples - _previewCompleted
+                                    : _targetSamples - _samplesCompleted);
+    if (previewing) {
+        // Too few of them to be worth denoising, and gone at the next frame.
+        denoise.on = false;
+    }
     // A restart clears the film; a continuation adds to it. The two are decided
     // by the same comparison that decided whether to reset the sample count, so
     // they cannot disagree.
-    settings.resetAccumulation = (_samplesCompleted == 0);
+    settings.resetAccumulation = (settings.firstSample == 0);
     if (settings.resetAccumulation) {
         _accumulationStart = std::chrono::steady_clock::now();
     }
@@ -1745,10 +1806,15 @@ void HdClaudeRenderPass::_Execute(
     settings.readDenoiseGuides = denoiseThisFrame;
     settings.guides = GuidesFor(bound);
 
-    HdClaudeTrace("tracing %ux%u, samples %u..%u of %u, %u bounces", width,
-                  height, settings.firstSample,
+    // One pixel in this many each way, and what that leaves to trace.
+    const std::uint32_t downsample = previewing ? _previewDownsample : 1u;
+    const std::uint32_t tracedWidth = hdclaude::DownsampledExtent(width, downsample);
+    const std::uint32_t tracedHeight = hdclaude::DownsampledExtent(height, downsample);
+    HdClaudeTrace("tracing %ux%u, samples %u..%u of %u, %u bounces%s", tracedWidth,
+                  tracedHeight, settings.firstSample,
                   settings.firstSample + settings.samplesPerPixel,
-                  _targetSamples, settings.maxBounces);
+                  previewing ? _previewSamples : _targetSamples, settings.maxBounces,
+                  previewing ? ", a preview" : "");
 
     // The frame-scoped entry point, not a bare Render.
     //
@@ -1761,6 +1827,7 @@ void HdClaudeRenderPass::_Execute(
     description.height = height;
     description.camera = framing.camera;
     description.settings = settings;
+    description.downsample = downsample;
     description.sceneRevision = framing.sceneRevision;
     // Reconstruction is honoured in interactive mode alone, by contract, so
     // asking for it is what selects the mode. Nothing else in this pass chooses
@@ -1774,7 +1841,8 @@ void HdClaudeRenderPass::_Execute(
     // that needs an accumulator in the counters buffer and one readback after
     // the frame, which is recorded rather than estimated.
     _renderDelegate->StageStats().cameraRays.fetch_add(
-        static_cast<std::uint64_t>(width) * height * settings.samplesPerPixel,
+        static_cast<std::uint64_t>(tracedWidth) * tracedHeight *
+            settings.samplesPerPixel,
         std::memory_order_relaxed);
 
     const auto start = std::chrono::steady_clock::now();
@@ -1857,7 +1925,13 @@ void HdClaudeRenderPass::_Execute(
     }
     _consecutiveFailures = 0;
     ++_framesTraced;
-    _samplesCompleted += settings.samplesPerPixel;
+    if (previewing) {
+        _previewCompleted += settings.samplesPerPixel;
+        _renderDelegate->StageStats().previewFrames.fetch_add(
+            1, std::memory_order_relaxed);
+    } else {
+        _samplesCompleted += settings.samplesPerPixel;
+    }
 
     // What actually reconstructed the frame, or why nothing did.
     //
@@ -2004,9 +2078,25 @@ void HdClaudeRenderPass::_Execute(
     // This execute's projection is the one the frame was traced with, since a
     // new projection starts a new frame.
     if (linearDepth && !frame.depth.empty() &&
-        frame.renderWidth == width && frame.renderHeight == height) {
-        LinearizeDepth(renderPassState->GetProjectionMatrix(), width, height,
-                       bound.depthMiss, &frame.depth);
+        frame.renderWidth == tracedWidth && frame.renderHeight == tracedHeight) {
+        LinearizeDepth(renderPassState->GetProjectionMatrix(), tracedWidth,
+                       tracedHeight, bound.depthMiss, &frame.depth);
+    }
+    // The guides of a preview over the pixels each stands for, as its image
+    // already is: a host reads depth and ids under the cursor whatever the
+    // resolution they were traced at.
+    if (downsample > 1) {
+        const auto whole = [&](auto& guide, std::size_t components) {
+            guide = hdclaude::UpsampleNearest(guide, components, tracedWidth,
+                                              tracedHeight, width, height);
+        };
+        whole(frame.depth, 1);
+        whole(frame.normalRoughness, 4);
+        whole(frame.diffuseAlbedo, 3);
+        whole(frame.specularAlbedo, 3);
+        whole(frame.pick, 2);
+        frame.renderWidth = width;
+        frame.renderHeight = height;
     }
     WriteFrame(bound, frame, width, height, /*onlyEmpty=*/false);
     // Kept, so a buffer the host binds or reallocates after the frame has
@@ -2037,8 +2127,8 @@ void HdClaudeRenderPass::_Execute(
                     static_cast<unsigned long long>(tracer->NonFiniteSamples() -
                                                     _nonFiniteSeen),
                     static_cast<unsigned long long>(
-                        static_cast<std::uint64_t>(frame.renderWidth) *
-                        frame.renderHeight * settings.samplesPerPixel));
+                        static_cast<std::uint64_t>(tracer->LastTracedPixels()) *
+                        settings.samplesPerPixel));
         }
         _nonFiniteSeen = tracer->NonFiniteSamples();
 
@@ -2176,7 +2266,7 @@ void HdClaudeRenderPass::_Execute(
                 << (traced - _frameLogTracedRays) << ' '
                 << (shadow - _frameLogShadowRays) << ' '
                 << tracer->HitHash() << ' ' << tracer->RayHash() << ' '
-                << width << ' ' << height << ' '
+                << tracedWidth << ' ' << tracedHeight << ' '
                 // The memory picture, per frame.
                 //
                 // A device-local allocation can be *evicted* to system

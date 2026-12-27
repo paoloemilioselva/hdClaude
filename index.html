@@ -248,7 +248,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
 <div class="wrap">
 
 <header>
-  <div class="brand"><span class="ticks" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="eyebrow">Executive brief · <!-- BEGIN GENERATED asof-header -->26 December 2026<!-- END GENERATED asof-header --></span></div>
+  <div class="brand"><span class="ticks" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="eyebrow">Executive brief · <!-- BEGIN GENERATED asof-header -->28 December 2026<!-- END GENERATED asof-header --></span></div>
   <h1>hdClaude</h1>
   <p class="lede">A spectral, wavefront GPU path tracer that plugs into OpenUSD's Hydra. Any USD stage opened in usdview, usdrecord or Houdini Solaris can be rendered by it. Its materials are MaterialX's own generated code, compiled and run on the GPU, and its light is carried as wavelengths rather than RGB.</p>
   <div class="meta">
@@ -302,7 +302,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
 <div class="fig"><span class="v">0.57<small>%</small></span><span class="l">worst error against an independent radiosity solution of the measured Cornell box</span></div>
 <div class="fig"><span class="v">22</span><span class="l">MaterialX closure nodes with importance sampling, validated for energy on the GPU</span></div>
 <div class="fig"><span class="v">22</span><span class="l">gallery scenes rendered, timed and gated against baselines after every change</span></div>
-<div class="fig"><span class="v">37</span><span class="l">test suites, from unit tests to end-to-end USD renders</span></div>
+<div class="fig"><span class="v">38</span><span class="l">test suites, from unit tests to end-to-end USD renders</span></div>
 <!-- END GENERATED figures -->
   </div>
 </section>
@@ -584,6 +584,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
           <li>The predecessor renderer let three setters each guess what the others implied, and four shipped defects came from that. This design rules it out.</li>
           <li>Reference and interactive rendering never share a buffer.</li>
           <li>The interactive preview traces fewer samples and bounces with the same four-wavelength estimator. It is not a cheaper, different estimator, which a temporal reconstructor would lock in as bias.</li>
+          <li>While the camera moves, a viewport can trace one pixel in 4, or up to one in 16, along each axis. The finished frame starts again from its own first sample.</li>
         </ul>
         <p class="where">BeginFrame(FrameDescription) / EndFrame(FrameHandle) · InvalidateFor · src/gpu/path_tracer.cpp</p>
       </div>
@@ -891,7 +892,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
 </section>
 
 <footer>
-  hdClaude · OpenUSD Hydra render delegate · MIT licence · Figures from the project's gallery, test suite and phase tracker as of <!-- BEGIN GENERATED asof-footer -->26 December 2026<!-- END GENERATED asof-footer -->. Timings are wall-clock on one NVIDIA GeForce RTX 5060 Ti.
+  hdClaude · OpenUSD Hydra render delegate · MIT licence · Figures from the project's gallery, test suite and phase tracker as of <!-- BEGIN GENERATED asof-footer -->28 December 2026<!-- END GENERATED asof-footer -->. Timings are wall-clock on one NVIDIA GeForce RTX 5060 Ti.
 </footer>
 
 </div>

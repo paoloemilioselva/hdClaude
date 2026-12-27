@@ -43,7 +43,8 @@ PLUGIN = "HdClaudeRendererPlugin"
 
 # Folder, in display order, and the settings in it.
 FOLDERS = [
-    ("Sampling", ["samplesPerPixel", "samplesPerFrame", "maxBounces"]),
+    ("Sampling", ["samplesPerPixel", "samplesPerFrame", "maxBounces",
+                  "previewDownsample", "previewSamples"]),
     ("Lighting", ["exposure", "fallbackLighting", "fallbackBackground",
                   "environmentIntensity", "sunIntensity", "upAxis",
                   "metersPerUnit", "lightGeometry",

@@ -63,6 +63,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (causticLamps)
                          (causticPhotons)
                          (causticRadius)
+                         (previewDownsample)
+                         (previewSamples)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -121,6 +123,8 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->samplesPerPixel, "HDCLAUDE_SAMPLES_PER_PIXEL"},
         {_tokens->samplesPerFrame, "HDCLAUDE_SAMPLES_PER_FRAME"},
         {_tokens->maxBounces, "HDCLAUDE_MAX_BOUNCES"},
+        {_tokens->previewDownsample, "HDCLAUDE_PREVIEW_DOWNSAMPLE"},
+        {_tokens->previewSamples, "HDCLAUDE_PREVIEW_SAMPLES"},
         {_tokens->exposure, "HDCLAUDE_EXPOSURE"},
         {_tokens->environmentIntensity, "HDCLAUDE_ENVIRONMENT_INTENSITY"},
         {_tokens->sunIntensity, "HDCLAUDE_SUN_INTENSITY"},
@@ -378,6 +382,9 @@ HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
                 << '\n'
                 << "texturesAuthoredCompressed "
                 << stages.texturesAuthoredCompressed.load(std::memory_order_relaxed)
+                << '\n'
+                << "previewFrames "
+                << stages.previewFrames.load(std::memory_order_relaxed)
                 << '\n'
                 << "denoisedFrames "
                 << stages.denoisedFrames.load(std::memory_order_relaxed)
@@ -984,6 +991,16 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
          VtValue(TfGetenvInt("HDCLAUDE_MAX_BOUNCES", 8))},
         {"Samples per frame", _tokens->samplesPerFrame,
          VtValue(TfGetenvInt("HDCLAUDE_SAMPLES_PER_FRAME", 4))},
+        // The first look at a view that has just changed, so that a camera on
+        // the move is followed: one pixel in this many along each axis, for
+        // this many samples, and then the whole frame from its own first
+        // sample. 4 traces a sixteenth of the pixels; 1, the default, has no
+        // preview. The finished frame is the one there would be without it, and
+        // a host that keeps only that one, as usdrecord does, is given none.
+        {"Preview downsample", _tokens->previewDownsample,
+         VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_DOWNSAMPLE", 1))},
+        {"Preview samples", _tokens->previewSamples,
+         VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_SAMPLES", 4))},
 
         // What a stage with no lights of its own -- no UsdLux light, no dome --
         // renders with. Emissive geometry does not count as a light.
@@ -1596,6 +1613,8 @@ VtDictionary HdClaudeRenderDelegate::GetRenderStats() const
         _stageStats.texturesNotCompressed.load(std::memory_order_relaxed)));
     stats["texturesAuthoredCompressed"] = VtValue(double(
         _stageStats.texturesAuthoredCompressed.load(std::memory_order_relaxed)));
+    stats["previewFrames"] = VtValue(
+        double(_stageStats.previewFrames.load(std::memory_order_relaxed)));
     stats["denoisedFrames"] = VtValue(
         double(_stageStats.denoisedFrames.load(std::memory_order_relaxed)));
     stats["denoiseMilliseconds"] = VtValue(

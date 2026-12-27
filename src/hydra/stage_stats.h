@@ -135,6 +135,10 @@ struct HdClaudeStageStats {
     /// PathTracer::TexturesAuthoredCompressed.
     std::atomic<std::uint64_t> texturesAuthoredCompressed{0};
 
+    /// Frames traced at a part of their resolution, for the first look at a view
+    /// that has just changed (the `previewDownsample` setting).
+    std::atomic<std::uint64_t> previewFrames{0};
+
     /// Frames the denoiser produced, and the time it took over them, guides
     /// cleaned included. See docs/denoising.md.
     std::atomic<std::uint64_t> denoisedFrames{0};
@@ -285,6 +289,7 @@ struct HdClaudeStageStats {
         texturesCompressed.store(0, std::memory_order_relaxed);
         texturesNotCompressed.store(0, std::memory_order_relaxed);
         texturesAuthoredCompressed.store(0, std::memory_order_relaxed);
+        previewFrames.store(0, std::memory_order_relaxed);
         denoisedFrames.store(0, std::memory_order_relaxed);
         denoiseMilliseconds.store(0.0, std::memory_order_relaxed);
         cameraRays.store(0, std::memory_order_relaxed);

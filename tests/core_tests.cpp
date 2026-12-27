@@ -7,6 +7,7 @@
 #include "hdclaude/core/gaussian_splats.h"
 #include "hdclaude/core/environment.h"
 #include "hdclaude/core/display.h"
+#include "hdclaude/core/downsample.h"
 #include "hdclaude/core/image_metrics.h"
 #include "hdclaude/core/photometry.h"
 #include "hdclaude/core/quad_tessellation.h"
@@ -1664,6 +1665,52 @@ void TestCurveNormalsFollowTheirInterpolation()
         CHECK_NEAR(linear.normals[eight.size() - 3], 1.0f, 1.0e-6);
     }
     std::printf("  curve normals follow vertex, varying, uniform and constant\n");
+}
+
+/// A frame traced at a part of its size is shown over all of it, whatever the
+/// size: every traced pixel somewhere, in order, and none of them shifted.
+void TestDownsampledFramesCoverThePicture()
+{
+    using namespace hdclaude;
+    CHECK(DownsampledExtent(1920, 4) == 480u);
+    CHECK(DownsampledExtent(1921, 4) == 481u);
+    CHECK(DownsampledExtent(3, 16) == 1u);
+    CHECK(DownsampledExtent(7, 1) == 7u);
+    CHECK(DownsampledExtent(7, 0) == 7u);
+
+    for (std::uint32_t extent = 1; extent <= 130; ++extent) {
+        for (std::uint32_t factor = 1; factor <= 16; ++factor) {
+            const std::uint32_t traced = DownsampledExtent(extent, factor);
+            std::uint32_t last = 0;
+            bool ordered = DownsampledIndex(0, extent, traced) == 0;
+            for (std::uint32_t x = 0; x < extent; ++x) {
+                const std::uint32_t at = DownsampledIndex(x, extent, traced);
+                ordered = ordered && at < traced && (at == last || at == last + 1);
+                // The centre of the pixel lies in the traced one, both of them
+                // as fractions of the picture.
+                const double centre = (x + 0.5) / extent;
+                ordered = ordered && centre >= double(at) / traced - 1e-12 &&
+                          centre <= double(at + 1) / traced + 1e-12;
+                last = at;
+            }
+            if (!ordered || last != traced - 1) {
+                std::printf("  %u pixels at one in %u\n", extent, factor);
+                CHECK(false);
+            }
+        }
+    }
+
+    // Two components, five by three from three by two.
+    const std::vector<int> small = {1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6};
+    const std::vector<int> large = UpsampleNearest(small, 2, 3, 2, 5, 3);
+    const std::vector<int> expected = {
+        1, -1, 1, -1, 2, -2, 3, -3, 3, -3,
+        4, -4, 4, -4, 5, -5, 6, -6, 6, -6,
+        4, -4, 4, -4, 5, -5, 6, -6, 6, -6};
+    CHECK(large == expected);
+    // A guide nobody asked for stays one.
+    CHECK(UpsampleNearest(std::vector<int>{}, 2, 3, 2, 5, 3).empty());
+    CHECK(UpsampleNearest(small, 1, 3, 2, 5, 3).empty());
 }
 
 /// SSIM against the cases where its value is known without measuring it.
@@ -3870,6 +3917,7 @@ int main()
     TestCurveNormalsFollowTheirInterpolation();
     TestCubicCurveBasesMatchTheirDefinitions();
     TestSsimMatchesItsDefinition();
+    TestDownsampledFramesCoverThePicture();
     TestTemporalInstabilityMeasuresFlicker();
     TestShiftEstimatorRecoversAKnownDisplacement();
     TestSphericalHarmonicsAreOrthonormal();

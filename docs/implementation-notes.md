@@ -10003,3 +10003,35 @@ GPU time a sample, photons included from here on: the pool 48 to 24 ms, gum 109 
 88 and honey 118 to 91, against the build before any of these changes. Gathering is
 still most of honey: with `causticLamps` off a sample is 31 ms. It gathers at every
 collision of a walk, so fewer gathers is the next thing to try, not cheaper ones.
+
+## 2026-12-28 -- A coarse first look, for a camera on the move
+
+`previewDownsample` traces the first samples of a changed view at a part of the
+resolution (docs/architecture.md 5). Milliseconds for one update of a moving
+camera, 1280 by 720, 4 samples an update, 8 bounces, usdview's engine:
+
+| | whole | 1 in 2 | 1 in 4 |
+|---|---:|---:|---:|
+| Honey | 190 | 83 | 43 |
+| Terrarium | 94 | 48 | 32 |
+| Cornell box | 56 | 33 | 24 |
+| Kitchen Set | 31 | 25 | 19 |
+
+A sixteenth of the pixels is not a sixteenth of the time. About 12 ms of each
+update is outside the trace, in the engine and in the copies to the AOVs, and a
+trace has costs that do not go with its pixels. One in 8 was hardly faster than
+one in 4.
+
+**What had to be true for it to be cheap.** A change of size used to allocate
+every per-pixel buffer again, which would have come at each start and each stop.
+They keep the whole frame's room now, and the update after the camera stops takes
+what it took before. The caustic photons had to become fewer with the pixels:
+each pixel's reach is that much wider, so with all of them sent, gathering costs
+what it does for the whole frame. And photons are traced in batches as large as
+the room there is, not as the pixels, or a small frame would trace them in
+sixteen batches.
+
+**What validation caught.** The buffers the guides are read back through are made
+when first asked for, at the size of the frame that asked. The first frame was
+now a small one, and the next copied a whole frame's depth into its room. The
+picture was right all the same; the validation layer was not quiet.
