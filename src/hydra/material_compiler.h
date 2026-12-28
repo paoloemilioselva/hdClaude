@@ -116,6 +116,16 @@ class HdClaudeMaterialCompiler {
     /// it as though nothing did, with its displayColor.
     Result Compile(const HdMaterialNetworkMap& network, const SdfPath& path);
 
+    /// The primvars `network` reads by name, sorted: what its `geompropvalue`,
+    /// `UsdPrimvarReader`, `texcoord` and `geomcolor` nodes name, and those
+    /// inside the nodegraphs that define its other nodes. The texture
+    /// coordinates `st` are not among them; every mesh has those loaded.
+    ///
+    /// From the network rather than from the compiled program, because the
+    /// prims that bind the material load them before it is compiled.
+    std::vector<hdclaude::PrimvarRead> PrimvarsRead(
+        const HdMaterialNetworkMap& network);
+
     /// A diffuse material of a given colour, with no authored network behind
     /// it. Used for unbound geometry and as the delegate's fallback.
     /// The one material for unbound geometry: diffuse, coloured by each
@@ -163,6 +173,22 @@ class HdClaudeMaterialCompiler {
     /// CompileMaterialSource, counted: a glslang run, or a SPIR-V cache hit.
     hdclaude::GlslCompileResult CompileSource(
         const std::string& source, const hdclaude::GlslCompileOptions& options);
+
+    /// A geometry-reading node inside a node's definition: which it is, and
+    /// where the name or index it reads comes from.
+    struct DefinitionRead {
+        std::string category;
+        std::string type;
+        /// The interface input that supplies it, or empty when `value` does.
+        std::string interfaceName;
+        std::string value;
+    };
+    /// Those of nodedef `identifier`, itself included. Remembered by
+    /// identifier: a stage repeats a few dozen node types across thousands of
+    /// materials. Caller holds _mutex.
+    const std::vector<DefinitionRead>& DefinitionReads(const std::string& identifier,
+                                                       int depth = 0);
+    std::map<std::string, std::vector<DefinitionRead>> _definitionReads;
 
     HdClaudeStageStats* _stats = nullptr;
 

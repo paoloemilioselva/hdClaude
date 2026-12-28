@@ -1362,6 +1362,30 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
+    // A prim loads the primvars its materials read when it is synced. One whose
+    // material has since been edited to read others, or that has been bound to
+    // another, has to be synced again, and Hydra does not take that request
+    // while it is syncing: so it is made here, and this update left undrawn
+    // rather than drawn with the materials' defaults. What was drawn before
+    // stays until the next.
+    if (const std::vector<SdfPath> missing = store->TakePrimsMissingPrimvars();
+        !missing.empty() && GetRenderIndex() != nullptr) {
+        if (HdClaudeRetessellationSceneIndex* index =
+                HdClaudeFindRetessellationSceneIndex(GetRenderIndex())) {
+            index->DirtyPrimvars(missing);
+        } else {
+            for (const SdfPath& prim : missing) {
+                GetRenderIndex()->GetChangeTracker().MarkRprimDirty(
+                    prim, HdChangeTracker::DirtyPrimvar);
+            }
+        }
+        HdClaudeTrace("%zu prims' materials read primvars they were not synced "
+                      "with; asked for them again",
+                      missing.size());
+        markConverged(false);
+        return;
+    }
+
     const bool restart = !_hasFraming || framing != _framing;
     if (restart) {
         _framing = framing;

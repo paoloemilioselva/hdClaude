@@ -46,6 +46,9 @@ layout(push_constant) uniform DisplaceParams {
     /// undisplaced mesh survives -- a refit needs it, and a displacement that
     /// changed would otherwise be applied on top of the previous one.
     uint64_t displaced;
+    /// The primvars the program reads by name, one value a vertex or one for
+    /// the mesh (primvars.glsl).
+    uint64_t primvars;
 
     uint vertexCount;
     /// hdclaude::DisplacementSpace. Which of MaterialX's two constructors the
@@ -57,7 +60,11 @@ layout(push_constant) uniform DisplaceParams {
     /// published, not every frame.
     float currentFrame;
     float currentTime;
+    uint primvarCount;
+    uint reserved;
 } displaceParams;
+
+#include "primvars.glsl"
 
 void main()
 {
@@ -137,6 +144,11 @@ void main()
     // For the same reason there is no hdclaude_set_spaces: a transform between
     // object and world keeps the identity it is declared with, and one to or
     // from camera space does too, since no camera exists at publication.
+#ifdef HDCLAUDE_READS_PRIMVARS
+    hdclaude_primvars = PrimvarSite(
+        displaceParams.primvars, displaceParams.primvarCount, 0u, uvec3(vertex),
+        uvec3(0u), vec3(1.0, 0.0, 0.0), HDCLAUDE_PRIMVAR_NONE);
+#endif
     hdclaude_set_surface_hit(P, N, T, B, P, N, T, B, uv, vec3(0.5), -N);
     hdclaude_material_displace();
 

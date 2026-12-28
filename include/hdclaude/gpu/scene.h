@@ -15,6 +15,7 @@
 
 #include "hdclaude/core/shared_vector.h"
 #include "hdclaude/core/gaussian_splats.h"
+#include "hdclaude/core/primvar.h"
 #include "hdclaude/core/ray_visibility.h"
 
 #include <cstdint>
@@ -49,6 +50,26 @@ enum class OpacityClass : std::uint8_t {
     Cutout,
 };
 
+/// A primvar a material reads by name, laid out over one prototype.
+///
+/// The adapter resolves whatever the scene authored -- indices, half floats,
+/// face-varying values on a polygon mesh, values on a subdivision cage or a
+/// curve's control points -- into one of five layouts the kernels index
+/// directly (PrimvarInterpolation).
+struct MeshPrimvar {
+    std::string name;
+    PrimvarKind kind;
+    PrimvarInterpolation interpolation = PrimvarInterpolation::Constant;
+    /// The components of every element in order: the bits of a float or of an
+    /// integer, as `kind` says.
+    SharedVector<std::uint32_t> values;
+
+    std::size_t ElementCount() const
+    {
+        return kind.components == 0 ? 0 : values.size() / kind.components;
+    }
+};
+
 /// One object-space mesh prototype.
 struct MeshPrototype {
     /// Interleaved xyz, three floats per vertex.
@@ -67,7 +88,9 @@ struct MeshPrototype {
     /// True when `normals` holds one normal per triangle corner rather than
     /// per vertex, which is how a face-varying or uniform primvar arrives.
     bool normalsPerCorner = false;
-    /// Interleaved uv. May be empty.
+    /// Interleaved uv. May be empty. On a curve set, one pair per segment, or
+    /// -- with `uvsPerCorner` -- two, one at each of its ends; where empty, a
+    /// curve's coordinates are around and along it.
     ///
     /// Two per *vertex* normally, and two per triangle *corner* when
     /// `uvsPerCorner` is set. Face-varying is not a variant hdClaude can
@@ -110,6 +133,11 @@ struct MeshPrototype {
     /// uses the instance's material. The curve counterpart of
     /// `triangleMaterials`.
     SharedVector<std::uint32_t> segmentMaterials;
+
+    /// What its materials read by name. Not part of the fingerprints: no
+    /// acceleration structure holds any of it, so a primvar that changes --
+    /// an animated colour, a painted mask -- rebuilds nothing.
+    std::vector<MeshPrimvar> primvars;
 
     OpacityClass opacity = OpacityClass::Opaque;
     std::string debugName;

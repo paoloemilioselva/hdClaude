@@ -87,13 +87,21 @@ class DisplacementPass {
     /// than computed here so a caller displacing one prototype with several
     /// materials pays for the frame once.
     ///
+    /// `reads` are the primvars the program asks for by name. Each is handed
+    /// over as one value a vertex, since a vertex is displaced once: where a
+    /// primvar has several there -- a face-varying seam, two faces' uniform
+    /// values -- the first triangle's is used, as it is for the texture
+    /// coordinates. One that varies by placement has no value on a prototype,
+    /// and the program's default stands.
+    ///
     /// Returns an empty vector, having done nothing, when the prototype is a
     /// curve, when the frames do not describe it, or when this pass is not
     /// valid. A caller that gets nothing back keeps the positions it had,
     /// which is the undisplaced mesh rather than no mesh.
     std::vector<float> Displace(VulkanAllocator& allocator,
                                 const MeshPrototype& prototype,
-                                const VertexFrames& frames) const;
+                                const VertexFrames& frames,
+                                const std::vector<PrimvarRead>& reads = {}) const;
 
   private:
     const VulkanContext* _context = nullptr;

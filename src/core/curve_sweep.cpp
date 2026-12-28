@@ -567,6 +567,147 @@ const char* BasisName(CurveBasis basis)
 
 }  // namespace
 
+std::vector<float> EvaluateCurvePrimvar(
+    const std::vector<int>& vertexCounts, const std::vector<float>& values,
+    int width, CurveInterpolation interpolation, CurveBasis basis, bool periodic,
+    int samplesPerSegment, const char* what, std::string* reason)
+{
+    const auto fail = [&](const std::string& why) {
+        if (reason != nullptr) {
+            *reason = why;
+        }
+        return std::vector<float>{};
+    };
+    const auto w = static_cast<std::size_t>(width > 0 ? width : 1);
+    if (values.size() % w != 0) {
+        return fail(std::string(what) + " array is not a whole number of values");
+    }
+
+    // The count, against the one the interpolation implies. A mismatch is the
+    // asset's to fix, so it is named rather than read past or reinterpreted as
+    // some other interpolation.
+    const std::size_t given = values.size() / w;
+    std::size_t expected = 0;
+    const char* name = "vertex";
+    std::vector<int> segmentCounts(vertexCounts.size(), 0);
+    for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
+        segmentCounts[curve] = SegmentCount(vertexCounts[curve], basis, periodic);
+        if (segmentCounts[curve] < 0) {
+            return fail(std::string("curve ") + std::to_string(curve) + " has " +
+                        std::to_string(vertexCounts[curve]) +
+                        " vertices, which is not a whole number of " +
+                        BasisName(basis) + " segments" +
+                        (periodic ? " for a periodic curve" : ""));
+        }
+    }
+    // One varying value per segment end. A linear curve's are its vertices,
+    // which is what the same count comes to.
+    const auto varyingCount = [&](std::size_t curve) {
+        return static_cast<std::size_t>(periodic ? segmentCounts[curve]
+                                                 : segmentCounts[curve] + 1);
+    };
+    switch (interpolation) {
+        case CurveInterpolation::Constant:
+            expected = 1;
+            name = "constant";
+            break;
+        case CurveInterpolation::Uniform:
+            expected = vertexCounts.size();
+            name = "uniform";
+            break;
+        case CurveInterpolation::Vertex:
+            for (const int count : vertexCounts) {
+                expected += static_cast<std::size_t>(count);
+            }
+            break;
+        case CurveInterpolation::Varying:
+            name = "varying";
+            for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
+                expected += varyingCount(curve);
+            }
+            break;
+    }
+    if (given != expected) {
+        return fail(std::to_string(given) + " " + name + " " + what +
+                    " where the curves need " + std::to_string(expected));
+    }
+
+    // On a linear curve varying and vertex data are both one value a vertex,
+    // and the vertices are the polyline.
+    const bool linear = basis == CurveBasis::Linear;
+    const bool perVertex = interpolation == CurveInterpolation::Vertex;
+    if (linear && (perVertex || interpolation == CurveInterpolation::Varying)) {
+        return values;
+    }
+
+    const int step = VertexStep(basis);
+    const int samples = samplesPerSegment > 1 ? samplesPerSegment : 1;
+    std::vector<float> out;
+    std::vector<double> value(w, 0.0);
+    std::size_t base = 0;
+    std::size_t varyingBase = 0;
+    for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
+        const auto count = static_cast<std::size_t>(vertexCounts[curve]);
+        const int segments = segmentCounts[curve];
+        if (interpolation == CurveInterpolation::Constant ||
+            interpolation == CurveInterpolation::Uniform) {
+            const std::size_t at =
+                interpolation == CurveInterpolation::Constant ? 0 : curve;
+            const std::size_t emitted =
+                linear ? count
+                       : static_cast<std::size_t>(segments * samples +
+                                                  (periodic ? 0 : 1));
+            for (std::size_t i = 0; i < emitted; ++i) {
+                out.insert(out.end(), values.begin() + at * w,
+                           values.begin() + (at + 1) * w);
+            }
+            continue;
+        }
+        for (int segment = 0; segment < segments; ++segment) {
+            const int last =
+                (!periodic && segment + 1 == segments) ? samples : samples - 1;
+            for (int sample = 0; sample <= last; ++sample) {
+                const double t =
+                    static_cast<double>(sample) / static_cast<double>(samples);
+                std::fill(value.begin(), value.end(), 0.0);
+                if (perVertex) {
+                    // Through the basis's weights, exactly as the positions.
+                    double weight[4];
+                    BasisWeights(basis, t, weight);
+                    for (int control = 0; control < 4; ++control) {
+                        std::size_t index =
+                            static_cast<std::size_t>(segment * step + control);
+                        if (periodic) {
+                            index %= count;
+                        }
+                        for (std::size_t c = 0; c < w; ++c) {
+                            value[c] += weight[control] *
+                                        values[(base + index) * w + c];
+                        }
+                    }
+                } else {
+                    // Linear between the segment's two ends.
+                    const std::size_t a =
+                        varyingBase + static_cast<std::size_t>(segment);
+                    const std::size_t b =
+                        varyingBase + (static_cast<std::size_t>(segment) + 1) %
+                                          varyingCount(curve);
+                    for (std::size_t c = 0; c < w; ++c) {
+                        value[c] = (1.0 - t) * values[a * w + c] +
+                                   t * values[b * w + c];
+                    }
+                }
+                for (const double component : value) {
+                    out.push_back(static_cast<float>(component));
+                }
+            }
+        }
+        base += count;
+        varyingBase += varyingCount(curve);
+    }
+    return out;
+}
+
 CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
                               const std::vector<float>& points,
                               const std::vector<float>& widths,
@@ -613,101 +754,19 @@ CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
                     " points but " + std::to_string(pointCount) + " were given");
     }
 
-    // The normals' count, against the one their interpolation implies. A
-    // mismatch is the asset's to fix, so it is named rather than read past or
-    // reinterpreted as some other interpolation.
-    if (normals.size() % 3 != 0) {
-        return fail("normals array is not a whole number of xyz triples");
-    }
-    const std::size_t normalCount = normals.size() / 3;
-    if (normalCount != 0) {
-        std::size_t expected = 0;
-        const char* name = "vertex";
-        switch (normalsInterpolation) {
-            case CurveInterpolation::Constant:
-                expected = 1;
-                name = "constant";
-                break;
-            case CurveInterpolation::Uniform:
-                expected = vertexCounts.size();
-                name = "uniform";
-                break;
-            case CurveInterpolation::Vertex:
-                expected = pointCount;
-                break;
-            case CurveInterpolation::Varying:
-                name = "varying";
-                for (const int count : vertexCounts) {
-                    const int segments = SegmentCount(count, basis, periodic);
-                    if (segments < 0) {
-                        // The evaluation below reports the curve by name.
-                        expected = normalCount;
-                        break;
-                    }
-                    expected += static_cast<std::size_t>(
-                        periodic ? segments : segments + 1);
-                }
-                break;
-        }
-        if (normalCount != expected) {
-            return fail(std::to_string(normalCount) + " " + name +
-                        " normals where the curves need " +
-                        std::to_string(expected));
+    // The normals go through the evaluation by themselves: they are a primvar
+    // like any other, and their count is checked there.
+    std::vector<float> evaluatedNormals;
+    if (!normals.empty()) {
+        std::string why;
+        evaluatedNormals =
+            EvaluateCurvePrimvar(vertexCounts, normals, 3, normalsInterpolation,
+                                 basis, periodic, samplesPerSegment, "normals",
+                                 &why);
+        if (evaluatedNormals.empty()) {
+            return fail(why);
         }
     }
-
-    // One normal for the evaluated point at segment `segment`, parameter `t`,
-    // of a curve whose vertices start at `base`, whose varying values start
-    // at `varyingBase`, and of which there are `count` vertices and
-    // `segments` segments. Vertex normals go through the basis's weights like
-    // the positions; varying ones are linear between the segment's two ends.
-    const auto normalAt = [&](std::size_t curve, std::size_t base,
-                              std::size_t varyingBase, int count, int segments,
-                              int segment, const double weight[4], double t,
-                              int step, std::vector<float>& out) {
-        double n[3] = {0.0, 0.0, 0.0};
-        switch (normalsInterpolation) {
-            case CurveInterpolation::Constant:
-            case CurveInterpolation::Uniform: {
-                const std::size_t at =
-                    normalsInterpolation == CurveInterpolation::Constant ? 0
-                                                                         : curve;
-                for (int axis = 0; axis < 3; ++axis) {
-                    n[axis] = normals[at * 3 + axis];
-                }
-                break;
-            }
-            case CurveInterpolation::Varying: {
-                const int values = periodic ? segments : segments + 1;
-                const std::size_t a =
-                    varyingBase + static_cast<std::size_t>(segment);
-                const std::size_t b =
-                    varyingBase +
-                    static_cast<std::size_t>((segment + 1) % values);
-                for (int axis = 0; axis < 3; ++axis) {
-                    n[axis] = (1.0 - t) * normals[a * 3 + axis] +
-                              t * normals[b * 3 + axis];
-                }
-                break;
-            }
-            case CurveInterpolation::Vertex:
-                for (int control = 0; control < 4; ++control) {
-                    std::size_t index =
-                        static_cast<std::size_t>(segment * step + control);
-                    if (periodic) {
-                        index %= static_cast<std::size_t>(count);
-                    }
-                    const std::size_t at = base + index;
-                    for (int axis = 0; axis < 3; ++axis) {
-                        n[axis] += weight[control] * normals[at * 3 + axis];
-                    }
-                }
-                break;
-        }
-        for (int axis = 0; axis < 3; ++axis) {
-            out.push_back(static_cast<float>(n[axis]));
-        }
-    };
 
     // A linear set is already a polyline. Returned rather than refused so a
     // caller can hand every set through without first asking which basis it is.
@@ -716,28 +775,7 @@ CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
         through.vertexCounts = vertexCounts;
         through.points = points;
         through.widths = widths;
-        if (normalCount != 0) {
-            // On a linear curve varying and vertex data are both one value a
-            // vertex, and constant and uniform ones are repeated onto every
-            // vertex they cover.
-            if (normalsInterpolation == CurveInterpolation::Vertex ||
-                normalsInterpolation == CurveInterpolation::Varying) {
-                through.normals = normals;
-            } else {
-                through.normals.reserve(pointCount * 3);
-                for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
-                    const std::size_t at =
-                        normalsInterpolation == CurveInterpolation::Constant
-                            ? 0
-                            : curve;
-                    for (int i = 0; i < vertexCounts[curve]; ++i) {
-                        through.normals.insert(through.normals.end(),
-                                               normals.begin() + at * 3,
-                                               normals.begin() + at * 3 + 3);
-                    }
-                }
-            }
-        }
+        through.normals = std::move(evaluatedNormals);
         return through;
     }
 
@@ -752,7 +790,6 @@ CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
     result.vertexCounts.reserve(vertexCounts.size());
 
     std::size_t base = 0;
-    std::size_t varyingBase = 0;
     for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
         const int count = vertexCounts[curve];
 
@@ -826,20 +863,15 @@ CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
                     result.widths.push_back(
                         static_cast<float>(width > 0.0 ? width : 0.0));
                 }
-                if (normalCount != 0) {
-                    normalAt(curve, base, varyingBase, count, segments, segment,
-                             weight, t, step, result.normals);
-                }
             }
         }
         base += static_cast<std::size_t>(count);
-        varyingBase +=
-            static_cast<std::size_t>(periodic ? segments : segments + 1);
     }
 
     if (!widthsPerPoint) {
         result.widths = widths;
     }
+    result.normals = std::move(evaluatedNormals);
     return result;
 }
 

@@ -3,6 +3,7 @@
 #include "material_compiler.h"
 #include "render_param.h"
 
+#include <algorithm>
 #include <chrono>
 #include "scene_store.h"
 #include "texture_loader.h"
@@ -57,6 +58,10 @@ void HdClaudeMaterial::Sync(HdSceneDelegate* sceneDelegate,
     if (resource.IsHolding<HdMaterialNetworkMap>()) {
         entry.network = resource.UncheckedGet<HdMaterialNetworkMap>();
         entry.pending = true;
+        if (param->MaterialCompiler() != nullptr) {
+            entry.primvarReads =
+                param->MaterialCompiler()->PrimvarsRead(entry.network);
+        }
     } else {
         // Nothing to defer: there is no network to compile, and saying so at
         // Sync is as useful as saying it later.
@@ -111,6 +116,21 @@ CompiledPending CompileMaterial(HdClaudeRenderParam* param,
     result.entry.compiled = std::move(compiled.material);
     result.entry.fallbackReason = std::move(compiled.fallbackReason);
     result.entry.shareKey = std::move(compiled.contentKey);
+    // What binds it was synced from a scan of the network. A program that reads
+    // something the scan missed would get its default everywhere, in silence.
+    const std::vector<hdclaude::PrimvarRead> loaded =
+        param->SceneStore()->PrimvarsRead({id});
+    for (const auto* reads : {&result.entry.compiled.primvarReads,
+                              &result.entry.compiled.displacePrimvarReads}) {
+        for (const hdclaude::PrimvarRead& read : *reads) {
+            if (!std::binary_search(loaded.begin(), loaded.end(), read)) {
+                TF_WARN("hdClaude: <%s> reads primvar \"%s\" (%s) through a node "
+                        "hdClaude did not find it in; its default is used",
+                        id.GetText(), read.name.c_str(),
+                        hdclaude::PrimvarKindName(read.kind).c_str());
+            }
+        }
+    }
     result.surfaceTextures = std::move(compiled.texturePaths);
     result.displaceTextures = std::move(compiled.displacementTexturePaths);
 

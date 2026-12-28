@@ -18,6 +18,21 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+/// A primvar on the control cage, to be refined with it.
+///
+/// USD's three interpolations that vary across a face, which refine by three
+/// different rules: vertex data as the positions do, varying data linearly
+/// between the cage's vertices, and face-varying data within each face,
+/// against a topology of its own.
+struct HdClaudeCagePrimvar {
+    enum class Kind { Vertex, Varying, FaceVarying };
+    Kind kind = Kind::Vertex;
+    /// Floats per element.
+    int width = 1;
+    /// One element per control vertex, or per face vertex.
+    std::vector<float> values;
+};
+
 /// A refined mesh: triangles, and where each came from.
 struct HdClaudeRefinedMesh {
     /// Interleaved xyz, three floats per refined vertex.
@@ -34,6 +49,10 @@ struct HdClaudeRefinedMesh {
     /// The *coarse* face each triangle descends from, so a GeomSubset authored
     /// on the control cage still selects the right refined triangles.
     std::vector<int> coarseFaces;
+    /// The cage's primvars, in the order given: per refined vertex, or per
+    /// refined triangle corner for a face-varying one. Empty for one whose
+    /// count did not describe the cage.
+    std::vector<std::vector<float>> primvars;
 
     bool Valid() const { return !indices.empty(); }
 };
@@ -82,7 +101,8 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
                                       const std::vector<float>& points,
                                       int level,
                                       const std::vector<float>& uvs = {},
-                                      const std::vector<float>& faceVaryingUvs = {});
+                                      const std::vector<float>& faceVaryingUvs = {},
+                                      const std::vector<HdClaudeCagePrimvar>& primvars = {});
 
 /// One corner of a ptex face, named so that two faces sharing it agree.
 ///
@@ -164,6 +184,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const std::vector<int>& edgeRates, int isolationLevel,
     const std::vector<float>& uvs = {},
     const std::vector<float>& faceVaryingUvs = {},
-    float* worstSeamGap = nullptr);
+    float* worstSeamGap = nullptr,
+    const std::vector<HdClaudeCagePrimvar>& primvars = {});
 
 PXR_NAMESPACE_CLOSE_SCOPE

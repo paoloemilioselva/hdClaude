@@ -740,6 +740,96 @@ HdMaterialNetwork2 TranslateUsdNodeTypes(const HdMaterialNetwork2& network)
     return translated;
 }
 
+/// Give the connections USD's preview nodes make between a colour and a vector
+/// the `convert` that MaterialX needs there.
+///
+/// The UsdPreviewSurface specification wires a texture's `float3 outputs:rgb`
+/// into `color3f inputs:diffuseColor` and into `normal3f inputs:normal`, and a
+/// `UsdPrimvarReader_float3` is how it has a colour primvar read: in USD the
+/// three are one type in different roles. MaterialX's definitions of the same
+/// nodes give a texture's `rgb` as `color3`, a reader's result as `vector3` and
+/// `normal` as `vector3`, and its specification connects only equal types, so
+/// the wiring one of them prescribes the other cannot express.
+///
+/// Between USD's own nodes and no others. In a graph of MaterialX's nodes the
+/// same connection is a mistake by the only specification it is written to, and
+/// PruneUndeclaredInputs reports it.
+void ConvertUsdRoles(const mx::DocumentPtr& document)
+{
+    const auto isUsd = [](const mx::NodePtr& node) {
+        return node && node->getCategory().rfind("Usd", 0) == 0;
+    };
+    struct Connection {
+        mx::NodePtr node;
+        mx::InputPtr input;
+        std::string declared;
+    };
+    std::vector<Connection> connections;
+    for (const mx::ElementPtr& element : document->traverseTree()) {
+        const mx::NodePtr node = element ? element->asA<mx::Node>() : nullptr;
+        if (!isUsd(node)) {
+            continue;
+        }
+        for (const mx::InputPtr& input : node->getInputs()) {
+            mx::NodePtr source = input->getConnectedNode();
+            if (const mx::OutputPtr output = input->getConnectedOutput();
+                !source && output) {
+                source = output->getConnectedNode();
+            }
+            if (!isUsd(source)) {
+                continue;
+            }
+            // By category and type: the usual lookup fails because of the very
+            // mismatch this is here for.
+            for (const mx::NodeDefPtr& candidate :
+                 document->getMatchingNodeDefs(node->getCategory())) {
+                const mx::InputPtr declared =
+                    candidate->getType() == node->getType()
+                        ? candidate->getActiveInput(input->getName())
+                        : nullptr;
+                if (!declared) {
+                    continue;
+                }
+                const std::string& from = input->getType();
+                const std::string& to = declared->getType();
+                if ((from == "color3" && to == "vector3") ||
+                    (from == "vector3" && to == "color3")) {
+                    connections.push_back({node, input, to});
+                }
+                break;
+            }
+        }
+    }
+
+    for (const Connection& connection : connections) {
+        const mx::InputPtr& input = connection.input;
+        const mx::GraphElementPtr graph =
+            connection.node->getParent()->asA<mx::GraphElement>();
+        if (!graph) {
+            continue;
+        }
+        const mx::NodePtr convert = graph->addNode(
+            "convert",
+            graph->createValidChildName(connection.node->getName() + "_" +
+                                        input->getName() + "_role"),
+            connection.declared);
+        convert->setNodeDefString("ND_convert_" + input->getType() + "_" +
+                                  connection.declared);
+        const mx::InputPtr in = convert->addInput("in", input->getType());
+        for (const std::string& attribute :
+             {mx::PortElement::NODE_NAME_ATTRIBUTE,
+              mx::PortElement::NODE_GRAPH_ATTRIBUTE,
+              mx::PortElement::OUTPUT_ATTRIBUTE}) {
+            if (input->hasAttribute(attribute)) {
+                in->setAttribute(attribute, input->getAttribute(attribute));
+                input->removeAttribute(attribute);
+            }
+        }
+        input->setType(connection.declared);
+        input->setNodeName(convert->getName());
+    }
+}
+
 /// Turn `UsdPrimvarReader` nodes into the `geompropvalue` nodes they wrap.
 ///
 /// MaterialX implements `ND_UsdPrimvarReader_*` as a nodegraph containing a
@@ -1524,6 +1614,9 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDocument(
         if (const auto* pt = dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
                 generator.get())) {
             result.readsTime = pt->ReadsTime();
+            result.readsTexcoord = pt->ReadsTexcoord();
+            result.primvarReads.assign(pt->PrimvarReads().begin(),
+                                       pt->PrimvarReads().end());
         }
 
         const std::string generated = shader->getSourceCode(mx::Stage::PIXEL);
@@ -1637,6 +1730,9 @@ bool HdClaudeMaterialCompiler::CompileDisplacement(
         if (const auto* pt = dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
                 generator.get())) {
             material->displaceReadsTime = pt->ReadsTime();
+            material->readsTexcoord = material->readsTexcoord || pt->ReadsTexcoord();
+            material->displacePrimvarReads.assign(pt->PrimvarReads().begin(),
+                                                  pt->PrimvarReads().end());
             material->readsTime = material->readsTime || pt->ReadsTime();
 
         }
@@ -1724,6 +1820,138 @@ mx::InputPtr AddDiffuseMaterial(const mx::DocumentPtr& document)
 
 }  // namespace
 
+const std::vector<HdClaudeMaterialCompiler::DefinitionRead>&
+HdClaudeMaterialCompiler::DefinitionReads(const std::string& identifier, int depth)
+{
+    const auto known = _definitionReads.find(identifier);
+    if (known != _definitionReads.end()) {
+        return known->second;
+    }
+    std::vector<DefinitionRead> reads;
+    const mx::NodeDefPtr definition = _libraries->getNodeDef(identifier);
+    // Bounded, because a definition that contains itself is a broken library
+    // and not something to hang on.
+    if (definition && depth < 16) {
+        const std::string& category = definition->getNodeString();
+        const char* const input = category == "geompropvalue" ? "geomprop"
+                                  : category == "texcoord" ||
+                                          category == "geomcolor"
+                                      ? "index"
+                                      : nullptr;
+        if (input != nullptr) {
+            const mx::InputPtr declared = definition->getActiveInput(input);
+            reads.push_back({category, definition->getType(), input,
+                             declared ? declared->getValueString() : std::string()});
+        } else if (const mx::InterfaceElementPtr implementation =
+                       definition->getImplementation()) {
+            if (const mx::NodeGraphPtr graph = implementation->asA<mx::NodeGraph>()) {
+                for (const mx::NodePtr& node : graph->getNodes()) {
+                    const mx::NodeDefPtr inner = node->getNodeDef();
+                    if (!inner) {
+                        continue;
+                    }
+                    for (DefinitionRead read :
+                         DefinitionReads(inner->getName(), depth + 1)) {
+                        // What the inner definition takes from its interface is
+                        // what this node hands it: a value, or this graph's own
+                        // interface.
+                        const mx::InputPtr given =
+                            read.interfaceName.empty()
+                                ? nullptr
+                                : node->getInput(read.interfaceName);
+                        read.interfaceName.clear();
+                        if (given && given->hasInterfaceName()) {
+                            read.interfaceName = given->getInterfaceName();
+                            const mx::InputPtr declared =
+                                definition->getActiveInput(read.interfaceName);
+                            if (declared && declared->hasValueString()) {
+                                read.value = declared->getValueString();
+                            }
+                        } else if (given && given->hasValueString()) {
+                            read.value = given->getValueString();
+                        }
+                        reads.push_back(std::move(read));
+                    }
+                }
+            }
+        }
+    }
+    return _definitionReads.emplace(identifier, std::move(reads)).first->second;
+}
+
+std::vector<hdclaude::PrimvarRead> HdClaudeMaterialCompiler::PrimvarsRead(
+    const HdMaterialNetworkMap& networkMap)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!Ready()) {
+        return {};
+    }
+    static const std::map<std::string, hdclaude::PrimvarKind> kKinds = {
+        {"float", {1, false}},   {"vector2", {2, false}}, {"color3", {3, false}},
+        {"vector3", {3, false}}, {"color4", {4, false}},  {"vector4", {4, false}},
+        {"integer", {1, true}},  {"boolean", {1, true}},
+    };
+
+    std::set<hdclaude::PrimvarRead> found;
+    for (const auto& [terminal, network] : networkMap.map) {
+        for (const HdMaterialNode& node : network.nodes) {
+            const auto translated = UsdNodeTypeTranslations().find(node.identifier);
+            const std::string& identifier =
+                translated == UsdNodeTypeTranslations().end()
+                    ? node.identifier.GetString()
+                    : translated->second.GetString();
+            if (identifier.rfind("ND_geompropvalueuniform_", 0) == 0) {
+                TF_WARN("hdClaude: <%s> picks a file or a string by a primvar "
+                        "(geompropvalueuniform), which is not supported",
+                        node.path.GetText());
+            }
+            for (const DefinitionRead& read : DefinitionReads(identifier)) {
+                const auto kind = kKinds.find(read.type);
+                if (kind == kKinds.end()) {
+                    continue;   // a string, which is no primvar of a surface
+                }
+                std::string value = read.value;
+                if (!read.interfaceName.empty()) {
+                    const auto authored =
+                        node.parameters.find(TfToken(read.interfaceName));
+                    if (authored != node.parameters.end()) {
+                        const VtValue& given = authored->second;
+                        if (given.IsHolding<TfToken>()) {
+                            value = given.UncheckedGet<TfToken>().GetString();
+                        } else if (given.IsHolding<std::string>()) {
+                            value = given.UncheckedGet<std::string>();
+                        } else if (given.IsHolding<int>()) {
+                            value = std::to_string(given.UncheckedGet<int>());
+                        }
+                    }
+                }
+                // As the generator reads each (PathTracerGeomPropValueNode and
+                // the two after it).
+                if (read.category == "geompropvalue") {
+                    if (!value.empty() &&
+                        !(value == "st" &&
+                          kind->second == hdclaude::PrimvarKind{2, false})) {
+                        found.insert({value, kind->second});
+                    }
+                    continue;
+                }
+                const std::string set = value.empty() || value == "0" ? "" : value;
+                if (read.category == "texcoord") {
+                    if (!set.empty() || kind->second.components != 2) {
+                        found.insert({"st" + set, kind->second});
+                    }
+                } else {
+                    found.insert({"displayColor" + set, {3, false}});
+                    if (kind->second.components == 4) {
+                        found.insert({"displayOpacity" + set, {1, false}});
+                    }
+                }
+            }
+        }
+    }
+    return {found.begin(), found.end()};
+}
+
 hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDisplayColor(
     const std::string& name)
 {
@@ -1740,7 +1968,8 @@ hdclaude::CompiledMaterial HdClaudeMaterialCompiler::CompileDisplayColor(
     if (!color || !displayColor || !displayColor->getNodeDef()) {
         return {};
     }
-    displayColor->addInputFromNodeDef("geomprop")->setValueString("displayColor");
+    displayColor->addInputFromNodeDef("geomprop")->setValueString(
+        hdclaude::kPlacementColorGeomProp);
     displayColor->addInputFromNodeDef("default")->setValue(
         mx::Color3(0.5f, 0.5f, 0.5f));
     color->setConnectedNode(displayColor);
@@ -1907,6 +2136,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
                 } else {
                     std::map<std::string, std::string> resolved =
                         ResolvedTexturePaths(translated, mxHdData);
+                    ConvertUsdRoles(document);
                     ResolvePrimvarReaders(document, name);
                     PruneUndeclaredInputs(document, name);
                     std::vector<std::string> diagnostics;
@@ -2013,6 +2243,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
             translated, translatedTerminal->second, terminalPath, path,
             _libraries, &mxHdData);
         resolvedTextures = ResolvedTexturePaths(translated, mxHdData);
+        ConvertUsdRoles(document);
         ResolvePrimvarReaders(document, name);
         PruneUndeclaredInputs(document, name);
         if (!spectralInputs.empty()) {
@@ -2108,6 +2339,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
                 } else {
                     std::map<std::string, std::string> displaceTextures =
                         ResolvedTexturePaths(translated, displaceHdData);
+                    ConvertUsdRoles(displaceDocument);
                     ResolvePrimvarReaders(displaceDocument, name);
                     PruneUndeclaredInputs(displaceDocument, name);
 
@@ -2240,6 +2472,8 @@ HdClaudeMaterialCompiler::Traversal HdClaudeMaterialCompiler::CompileTraversal(
                     dynamic_cast<const hdclaude::PathTracerShaderGenerator*>(
                         generator.get())) {
                 result.programs.readsTime = pt->ReadsTime();
+                result.programs.primvarReads.assign(pt->PrimvarReads().begin(),
+                                                    pt->PrimvarReads().end());
             }
             if (!dumpDir.empty()) {
                 std::ofstream out(std::filesystem::path(dumpDir) / (name + ".glsl"));

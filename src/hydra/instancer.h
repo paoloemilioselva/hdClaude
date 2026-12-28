@@ -36,6 +36,16 @@ class HdClaudeInstancer : public HdInstancer {
     /// so a prototype under two levels of instancing appears once per pair.
     VtMatrix4dArray ComputeInstanceTransforms(const SdfPath& prototypeId);
 
+    /// The instance-rate primvar `name` as `prototypeId`'s placements see it:
+    /// the authored array, and which of its elements each placement has, in the
+    /// order ComputeInstanceTransforms returns them. False when no instancer in
+    /// the chain has it.
+    ///
+    /// The instancer nearest the prototype that has the primvar supplies it,
+    /// as the nearest opinion does down a namespace.
+    bool ComputeInstancePrimvar(const SdfPath& prototypeId, const TfToken& name,
+                                VtValue* value, std::vector<int>* elements);
+
     /// The light-linking categories of each instance of `prototypeId`, in the
     /// same order `ComputeInstanceTransforms` returns them.
     ///
@@ -71,6 +81,12 @@ class HdClaudeInstancer : public HdInstancer {
 std::vector<std::vector<TfToken>> HdClaudeRprimCategories(
     HdSceneDelegate* delegate, const SdfPath& id, const SdfPath& instancerId,
     std::size_t instanceCount);
+
+/// ComputeInstancePrimvar for rprim `id`, placed by `instancerId`; false when
+/// it has no instancer.
+bool HdClaudeInstancePrimvar(HdSceneDelegate* delegate, const SdfPath& id,
+                             const SdfPath& instancerId, const TfToken& name,
+                             VtValue* value, std::vector<int>* elements);
 
 struct HdClaudeStageStats;
 

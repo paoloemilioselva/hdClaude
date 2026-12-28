@@ -302,7 +302,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
 <div class="fig"><span class="v">0.57<small>%</small></span><span class="l">worst error against an independent radiosity solution of the measured Cornell box</span></div>
 <div class="fig"><span class="v">22</span><span class="l">MaterialX closure nodes with importance sampling, validated for energy on the GPU</span></div>
 <div class="fig"><span class="v">22</span><span class="l">gallery scenes rendered, timed and gated against baselines after every change</span></div>
-<div class="fig"><span class="v">38</span><span class="l">test suites, from unit tests to end-to-end USD renders</span></div>
+<div class="fig"><span class="v">39</span><span class="l">test suites, from unit tests to end-to-end USD renders</span></div>
 <!-- END GENERATED figures -->
   </div>
 </section>
@@ -339,7 +339,7 @@ footer { font: 400 0.8rem/1.6 var(--mono); color: var(--muted); border-top: 1px 
         <p>USD composes layers, references and payloads into one stage. hdClaude asks only for what the stage declares, using standard schemas.</p>
         <ul>
           <li>Geometry: meshes with subdivision and subsets, curves, point instancers, Gaussian splat fields.</li>
-          <li>MaterialX and UsdPreviewSurface materials.</li>
+          <li>MaterialX and UsdPreviewSurface materials, reading any primvar of the geometry by name.</li>
           <li>UsdLux lights, including the draft physical-lighting APIs for spectra, lumens and lux.</li>
           <li>Cameras with physical exposure.</li>
           <li>Stage metadata: <code>metersPerUnit</code> and <code>upAxis</code>.</li>

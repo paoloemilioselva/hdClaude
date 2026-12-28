@@ -56,6 +56,78 @@ struct RefinableUv {
     }
 };
 
+/// One component of a primvar of any width. Refining a component at a time
+/// keeps one refinable type for every width, at the cost of walking the
+/// stencils once per component.
+struct RefinableScalar {
+    float value = 0.0f;
+
+    void Clear() { value = 0.0f; }
+
+    void AddWithWeight(const RefinableScalar& source, float weight)
+    {
+        value += weight * source.value;
+    }
+};
+
+/// Carry one component of `primvar` through every level of `refiner`, into a
+/// buffer holding all of them, one after another, with `extra` elements spare
+/// at the end. A face-varying one is refined in `channel`.
+std::vector<RefinableScalar> RefineComponent(
+    const OpenSubdiv::Far::TopologyRefiner& refiner,
+    const HdClaudeCagePrimvar& primvar, int component, int channel,
+    std::size_t extra)
+{
+    const bool faceVarying =
+        primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying;
+    const auto elements = [&](int level) {
+        return faceVarying ? refiner.GetLevel(level).GetNumFVarValues(channel)
+                           : refiner.GetLevel(level).GetNumVertices();
+    };
+    std::vector<RefinableScalar> values(
+        static_cast<std::size_t>(faceVarying
+                                     ? refiner.GetNumFVarValuesTotal(channel)
+                                     : refiner.GetNumVerticesTotal()) +
+        extra);
+    const auto width = static_cast<std::size_t>(primvar.width);
+    for (std::size_t i = 0; i < primvar.values.size() / width; ++i) {
+        values[i].value =
+            primvar.values[i * width + static_cast<std::size_t>(component)];
+    }
+    const OpenSubdiv::Far::PrimvarRefiner primvarRefiner(refiner);
+    RefinableScalar* source = values.data();
+    for (int level = 1; level <= refiner.GetMaxLevel(); ++level) {
+        RefinableScalar* destination = source + elements(level - 1);
+        switch (primvar.kind) {
+            case HdClaudeCagePrimvar::Kind::Vertex:
+                primvarRefiner.Interpolate(level, source, destination);
+                break;
+            case HdClaudeCagePrimvar::Kind::Varying:
+                primvarRefiner.InterpolateVarying(level, source, destination);
+                break;
+            case HdClaudeCagePrimvar::Kind::FaceVarying:
+                primvarRefiner.InterpolateFaceVarying(level, source, destination,
+                                                      channel);
+                break;
+        }
+        source = destination;
+    }
+    return values;
+}
+
+/// Whether a primvar has one element for everything of the cage its kind has
+/// one for.
+bool DescribesCage(const HdClaudeCagePrimvar& primvar, std::size_t vertices,
+                   std::size_t faceVertices)
+{
+    const std::size_t elements =
+        primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying ? faceVertices
+                                                               : vertices;
+    return primvar.width > 0 && elements > 0 &&
+           primvar.values.size() ==
+               elements * static_cast<std::size_t>(primvar.width);
+}
+
 }  // namespace
 
 std::size_t HdClaudeCoarseFaceCount(const HdMeshTopology& topology)
@@ -121,7 +193,8 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
                                       const std::vector<float>& points,
                                       int level,
                                       const std::vector<float>& uvs,
-                                      const std::vector<float>& faceVaryingUvs)
+                                      const std::vector<float>& faceVaryingUvs,
+                                      const std::vector<HdClaudeCagePrimvar>& primvars)
 {
     HdClaudeRefinedMesh result;
 
@@ -135,7 +208,18 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
     // what preserves a seam. Hydra hands over the coordinates already
     // flattened -- one per face vertex, indices resolved -- so the channel's
     // topology is the identity.
-    const std::size_t faceVaryingCount = faceVaryingUvs.size() / 2;
+    //
+    // One channel serves the coordinates and every other face-varying primvar:
+    // flattened, they all have the same topology.
+    const auto faceVertexCount =
+        static_cast<std::size_t>(topology.GetFaceVertexIndices().size());
+    std::size_t faceVaryingCount = faceVaryingUvs.size() / 2;
+    for (const HdClaudeCagePrimvar& primvar : primvars) {
+        if (primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying &&
+            faceVaryingCount == 0) {
+            faceVaryingCount = faceVertexCount;
+        }
+    }
     std::vector<VtIntArray> faceVaryingTopologies;
     if (faceVaryingCount > 0) {
         VtIntArray identity(faceVaryingCount);
@@ -225,7 +309,7 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
     // --- Face-varying texture coordinates ------------------------------------
     std::vector<RefinableUv> refinedFaceVarying;
     RefinableUv* faceVaryingSource = nullptr;
-    if (faceVaryingCount > 0 && refiner->GetNumFVarChannels() > 0 &&
+    if (!faceVaryingUvs.empty() && refiner->GetNumFVarChannels() > 0 &&
         static_cast<std::size_t>(refiner->GetLevel(0).GetNumFVarValues(0)) ==
             faceVaryingCount) {
         refinedFaceVarying.resize(
@@ -266,6 +350,38 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
         }
     }
 
+    // --- Other primvars -------------------------------------------------------
+    // Vertex and varying ones are done here, one value per refined vertex. A
+    // face-varying one is only refined here, and written per corner below.
+    result.primvars.resize(primvars.size());
+    std::vector<std::vector<float>> cornerPrimvars(primvars.size());
+    for (std::size_t p = 0; p < primvars.size(); ++p) {
+        const HdClaudeCagePrimvar& primvar = primvars[p];
+        const bool faceVarying =
+            primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying;
+        if (!DescribesCage(primvar, coarseVertexCount, faceVertexCount) ||
+            (faceVarying &&
+             (refiner->GetNumFVarChannels() == 0 ||
+              static_cast<std::size_t>(refiner->GetLevel(0).GetNumFVarValues(0)) !=
+                  faceVertexCount))) {
+            continue;
+        }
+        const auto width = static_cast<std::size_t>(primvar.width);
+        const auto count = static_cast<std::size_t>(
+            faceVarying ? refined.GetNumFVarValues(0) : refinedVertexCount);
+        std::vector<float>& out =
+            faceVarying ? cornerPrimvars[p] : result.primvars[p];
+        out.resize(count * width);
+        for (std::size_t c = 0; c < width; ++c) {
+            const std::vector<RefinableScalar> values =
+                RefineComponent(*refiner, primvar, static_cast<int>(c), 0, 0);
+            const std::size_t first = values.size() - count;
+            for (std::size_t i = 0; i < count; ++i) {
+                out[i * width + c] = values[first + i].value;
+            }
+        }
+    }
+
     // --- Faces ----------------------------------------------------------------
     // Catmull-Clark gives quads, Loop gives triangles, and bilinear preserves
     // the coarse valence, so the fan below has to handle any n rather than
@@ -292,7 +408,7 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
         }
 
         OpenSubdiv::Far::ConstIndexArray faceVaryingCorners;
-        if (faceVaryingSource != nullptr) {
+        if (refiner->GetNumFVarChannels() > 0) {
             faceVaryingCorners = refined.GetFaceFVarValues(face, 0);
         }
 
@@ -314,6 +430,20 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
                 for (const int value : fan) {
                     result.uvs.push_back(faceVaryingSource[value].u);
                     result.uvs.push_back(faceVaryingSource[value].v);
+                }
+            }
+            for (std::size_t p = 0; p < primvars.size(); ++p) {
+                if (cornerPrimvars[p].empty() ||
+                    faceVaryingCorners.size() != corners.size()) {
+                    continue;
+                }
+                const auto width = static_cast<std::ptrdiff_t>(primvars[p].width);
+                for (const int value :
+                     {faceVaryingCorners[0], faceVaryingCorners[corner],
+                      faceVaryingCorners[corner + 1]}) {
+                    const auto from = cornerPrimvars[p].begin() + value * width;
+                    result.primvars[p].insert(result.primvars[p].end(), from,
+                                              from + width);
                 }
             }
         }
@@ -558,7 +688,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdMeshTopology& topology, const std::vector<float>& points,
     const std::vector<int>& edgeRates, int isolationLevel,
     const std::vector<float>& uvs, const std::vector<float>& faceVaryingUvs,
-    float* worstSeamGap)
+    float* worstSeamGap, const std::vector<HdClaudeCagePrimvar>& primvars)
 {
     HdClaudeRefinedMesh result;
     if (worstSeamGap != nullptr) {
@@ -597,6 +727,29 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     std::vector<VtIntArray> channelTopologies;
     if (!channelValues.empty()) {
         channelTopologies.push_back(channelIndices);
+    }
+
+    // Any other face-varying primvar needs a channel of one value per face
+    // vertex: the coordinates' own where they are face-varying too, and one
+    // more otherwise.
+    const auto faceVertexCount = static_cast<std::size_t>(faceVertexIndices.size());
+    int primvarChannel = -1;
+    for (const HdClaudeCagePrimvar& primvar : primvars) {
+        if (primvar.kind != HdClaudeCagePrimvar::Kind::FaceVarying ||
+            !DescribesCage(primvar, coarseVertexCount, faceVertexCount)) {
+            continue;
+        }
+        if (!channelValues.empty() && !faceVaryingUvs.empty()) {
+            primvarChannel = 0;
+        } else {
+            VtIntArray identity(faceVertexCount);
+            for (std::size_t i = 0; i < identity.size(); ++i) {
+                identity[i] = static_cast<int>(i);
+            }
+            primvarChannel = static_cast<int>(channelTopologies.size());
+            channelTopologies.push_back(std::move(identity));
+        }
+        break;
     }
 
     PxOsdTopologyRefinerSharedPtr refiner;
@@ -639,9 +792,10 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     patchOptions.useInfSharpPatch = true;
     patchOptions.generateFVarTables = !channelTopologies.empty();
     const int channel = 0;
+    const int channels[2] = {0, 1};
     if (patchOptions.generateFVarTables) {
-        patchOptions.numFVarChannels = 1;
-        patchOptions.fvarChannelIndices = &channel;
+        patchOptions.numFVarChannels = static_cast<int>(channelTopologies.size());
+        patchOptions.fvarChannelIndices = channels;
         patchOptions.SetFVarPatchPrecision<float>();
     }
 
@@ -714,7 +868,57 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
         result.uvsPerCorner = true;
     }
 
+    // The other primvars' control points, a component at a time. A varying one
+    // has none: it is linear between the corners of the ptex face, which are
+    // cage vertices and their averages (HdClaudePtexCorner).
+    std::vector<std::vector<std::vector<RefinableScalar>>> primvarPoints(
+        primvars.size());
+    result.primvars.resize(primvars.size());
+    for (std::size_t p = 0; p < primvars.size(); ++p) {
+        const HdClaudeCagePrimvar& primvar = primvars[p];
+        if (primvar.kind == HdClaudeCagePrimvar::Kind::Varying ||
+            !DescribesCage(primvar, coarseVertexCount, faceVertexCount)) {
+            continue;
+        }
+        const bool faceVarying =
+            primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying;
+        for (int c = 0; c < primvar.width; ++c) {
+            const int locals =
+                faceVarying ? patchTable->GetNumLocalPointsFaceVarying(primvarChannel)
+                            : patchTable->GetNumLocalPoints();
+            std::vector<RefinableScalar> values =
+                RefineComponent(*refiner, primvar, c, primvarChannel,
+                                static_cast<std::size_t>(locals));
+            if (locals > 0) {
+                RefinableScalar* local = values.data() + values.size() - locals;
+                if (faceVarying) {
+                    patchTable->ComputeLocalPointValuesFaceVarying(
+                        values.data(), local, primvarChannel);
+                } else {
+                    patchTable->ComputeLocalPointValues(values.data(), local);
+                }
+            }
+            primvarPoints[p].push_back(std::move(values));
+        }
+    }
+
     // --- Tessellate and evaluate ---------------------------------------------
+    // Where each ptex face's coarse face starts in the face vertices, and which
+    // of its corners this ptex face is, for the varying primvars.
+    std::vector<std::size_t> faceStart;
+    {
+        std::size_t cursor = 0;
+        for (const int count : topology.GetFaceVertexCounts()) {
+            faceStart.push_back(cursor);
+            cursor += static_cast<std::size_t>(std::max(count, 0));
+        }
+    }
+    std::vector<int> ptexCorner(ptexFaces.size(), 0);
+    for (std::size_t face = 1; face < ptexFaces.size(); ++face) {
+        if (ptexFaces[face].coarseFace == ptexFaces[face - 1].coarseFace) {
+            ptexCorner[face] = ptexCorner[face - 1] + 1;
+        }
+    }
     std::map<SeamKey, std::array<float, 3>> seam;
     for (std::size_t face = 0; face < ptexFaces.size(); ++face) {
         int rates[4];
@@ -726,6 +930,10 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
         if (!domain.Valid()) {
             continue;
         }
+
+        const int cornerOfFace = ptexCorner[face];
+        // Face-varying values at this face's samples, written per corner below.
+        std::vector<std::vector<float>> samplePrimvars(primvars.size());
 
         const auto base = static_cast<std::uint32_t>(result.positions.size() / 3);
         const std::size_t firstSample = result.positions.size() / 3;
@@ -742,6 +950,14 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                 patchMap.FindPatch(static_cast<int>(face), u, v);
             if (handle == nullptr) {
                 result.positions.insert(result.positions.end(), {0.0f, 0.0f, 0.0f});
+                for (std::size_t p = 0; p < primvars.size(); ++p) {
+                    std::vector<float>& out =
+                        primvars[p].kind == HdClaudeCagePrimvar::Kind::FaceVarying
+                            ? samplePrimvars[p]
+                            : result.primvars[p];
+                    out.insert(out.end(),
+                               static_cast<std::size_t>(primvars[p].width), 0.0f);
+                }
                 continue;
             }
 
@@ -778,6 +994,80 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                 }
                 sampleUvs[sample * 2 + 0] = coordinate.u;
                 sampleUvs[sample * 2 + 1] = coordinate.v;
+            }
+
+            for (std::size_t p = 0; p < primvars.size(); ++p) {
+                const HdClaudeCagePrimvar& primvar = primvars[p];
+                if (primvar.kind == HdClaudeCagePrimvar::Kind::Varying) {
+                    if (!DescribesCage(primvar, coarseVertexCount,
+                                       faceVertexCount)) {
+                        continue;
+                    }
+                    const auto coarse =
+                        static_cast<std::size_t>(ptexFaces[face].coarseFace);
+                    const int count = topology.GetFaceVertexCounts()[coarse];
+                    const auto at = [&](int corner, int c) {
+                        const int vertex =
+                            faceVertexIndices[faceStart[coarse] +
+                                              static_cast<std::size_t>(
+                                                  (corner + count) % count)];
+                        return primvar.values[static_cast<std::size_t>(vertex) *
+                                                  static_cast<std::size_t>(
+                                                      primvar.width) +
+                                              static_cast<std::size_t>(c)];
+                    };
+                    for (int c = 0; c < primvar.width; ++c) {
+                        float corners[4];
+                        if (count == 4) {
+                            for (int i = 0; i < 4; ++i) {
+                                corners[i] = at(i, c);
+                            }
+                        } else {
+                            // The corner, half way to the next, the centre,
+                            // and half way to the one before.
+                            const float here = at(cornerOfFace, c);
+                            float centre = 0.0f;
+                            for (int i = 0; i < count; ++i) {
+                                centre += at(i, c) / static_cast<float>(count);
+                            }
+                            corners[0] = here;
+                            corners[1] = 0.5f * (here + at(cornerOfFace + 1, c));
+                            corners[2] = centre;
+                            corners[3] = 0.5f * (here + at(cornerOfFace - 1, c));
+                        }
+                        result.primvars[p].push_back(
+                            (1.0f - v) * ((1.0f - u) * corners[0] + u * corners[1]) +
+                            v * ((1.0f - u) * corners[3] + u * corners[2]));
+                    }
+                    continue;
+                }
+                if (primvarPoints[p].empty()) {
+                    continue;
+                }
+                const bool faceVarying =
+                    primvar.kind == HdClaudeCagePrimvar::Kind::FaceVarying;
+                float primvarWeights[20];
+                Far::ConstIndexArray primvarControls = controls;
+                if (faceVarying) {
+                    float unusedDu[20];
+                    float unusedDv[20];
+                    patchTable->EvaluateBasisFaceVarying(
+                        *handle, u, v, primvarWeights, unusedDu, unusedDv,
+                        nullptr, nullptr, nullptr, primvarChannel);
+                    primvarControls =
+                        patchTable->GetPatchFVarValues(*handle, primvarChannel);
+                }
+                const float* const basis = faceVarying ? primvarWeights : weights;
+                for (const std::vector<RefinableScalar>& component :
+                     primvarPoints[p]) {
+                    RefinableScalar value;
+                    for (int i = 0; i < primvarControls.size(); ++i) {
+                        value.AddWithWeight(component[primvarControls[i]],
+                                            basis[i]);
+                    }
+                    (faceVarying ? samplePrimvars[p] : result.primvars[p])
+                        .push_back(value.value);
+                }
             }
         }
 
@@ -828,6 +1118,17 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                 if (haveChannel) {
                     result.uvs.push_back(sampleUvs[local * 2 + 0]);
                     result.uvs.push_back(sampleUvs[local * 2 + 1]);
+                }
+                for (std::size_t p = 0; p < primvars.size(); ++p) {
+                    const auto width =
+                        static_cast<std::ptrdiff_t>(primvars[p].width);
+                    if (samplePrimvars[p].empty()) {
+                        continue;
+                    }
+                    const auto from = samplePrimvars[p].begin() +
+                                      static_cast<std::ptrdiff_t>(local) * width;
+                    result.primvars[p].insert(result.primvars[p].end(), from,
+                                              from + width);
                 }
             }
             result.coarseFaces.push_back(ptexFaces[face].coarseFace);

@@ -185,6 +185,19 @@ CurvePolylines EvaluateCurves(const std::vector<int>& vertexCounts,
                               CurveBasis basis, bool periodic,
                               int samplesPerSegment, std::string* reason);
 
+/// One value of a curve primvar for every point `EvaluateCurves` makes of the
+/// same curves: `width` floats an element, laid out as `interpolation` says,
+/// evaluated through the basis when it is vertex data, linearly across each
+/// segment when it is varying, and repeated when it is constant or uniform.
+///
+/// The count must be the one UsdGeomBasisCurves gives the interpolation. Any
+/// other is refused with an empty result and a `reason` that calls the values
+/// `what`.
+std::vector<float> EvaluateCurvePrimvar(
+    const std::vector<int>& vertexCounts, const std::vector<float>& values,
+    int width, CurveInterpolation interpolation, CurveBasis basis, bool periodic,
+    int samplesPerSegment, const char* what, std::string* reason);
+
 /// Curves as ribbons: what UsdGeomBasisCurves draws when a set authors
 /// normals ("Tubes and Ribbons": curves with widths and normals are "imaged as
 /// ribbons oriented in the direction of the interpolated normal vectors", and

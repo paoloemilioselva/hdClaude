@@ -1,7 +1,11 @@
 #pragma once
 
+#include "hdclaude/core/primvar.h"
+
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/imaging/hd/mesh.h"
+
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -36,6 +40,15 @@ class HdClaudeMesh final : public HdMesh {
     /// so that moving it changes its geometry and a placement-only sync
     /// would keep a refinement chosen for where it was.
     bool _refinementFollowsPlacement = true;
+
+    /// What the last full sync loaded primvars for: the materials its subsets
+    /// bind, and the primvars its materials read by name. A new binding that
+    /// reads others needs them loaded, which a placement-only sync does not do.
+    std::vector<SdfPath> _subsetMaterials;
+    std::vector<hdclaude::PrimvarRead> _primvarReads;
+    /// Whether any of them has a value per placement, so that a changed
+    /// instancer changes it.
+    bool _hasInstancePrimvars = false;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

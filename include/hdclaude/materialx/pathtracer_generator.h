@@ -22,6 +22,7 @@
 // MaterialX 1.39.3 header layout -- the version inside OpenUSD 26.03. 1.39.6
 // moved the hardware-generator pieces into MaterialXGenHw and renamed
 // SurfaceNodeGlsl to HwSurfaceNode; see docs/implementation-notes.md.
+#include "hdclaude/core/primvar.h"
 #include "hdclaude/gpu/scene.h"
 
 #include <MaterialXGenGlsl/GlslShaderGenerator.h>
@@ -34,6 +35,7 @@
 #include <cstdint>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,7 +49,7 @@ namespace mx = MaterialX;
 /// Bumped whenever the entry-point signature, the BSDF struct, or the ClosureData
 /// struct changes. It is part of the shader cache key, so a change here
 /// invalidates every cached module by construction rather than by remembering.
-inline constexpr std::uint32_t kMaterialAbiVersion = 5;
+inline constexpr std::uint32_t kMaterialAbiVersion = 6;
 
 /// Name of the generated entry point the `shade` kernel calls.
 inline constexpr const char* kMaterialShadeEntryPoint = "hdclaude_material_shade";
@@ -64,6 +66,14 @@ inline constexpr const char* kMaterialShadeEntryPoint = "hdclaude_material_shade
 /// node because that is already the one way a value reaches a MaterialX graph
 /// from the integrator.
 inline constexpr const char* kSpectralGeomProp = "hdclaude_spectral_input";
+
+/// The geomprop the shared material for unbound geometry reads its colour
+/// from: the mesh's `displayColor` where it varies over the mesh, and the
+/// placement's one colour otherwise. A name of its own because an authored
+/// graph that reads `displayColor` means the primvar and nothing else -- on
+/// geometry without one it gets the `default` its author gave, not the grey
+/// unbound geometry is drawn in.
+inline constexpr const char* kPlacementColorGeomProp = "hdclaude_placement_color";
 
 /// `void hdclaude_set_spectral_value(vec3 value)`: sets what the spectral input
 /// reads, until the next call or the next `hdclaude_set_surface_hit`, which
@@ -280,6 +290,24 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     /// new picture when only the frame changes, with nothing recompiled.
     bool ReadsTime() const { return _readsTime; }
 
+    /// The primvars the last generated program asks for by name
+    /// (`hdclaude_primvar`), each once, in name order. Not the texture
+    /// coordinates, which the kernel hands over with the hit; see
+    /// ReadsTexcoord.
+    const std::set<PrimvarRead>& PrimvarReads() const { return _primvarReads; }
+
+    /// Whether the last generated program reads the mesh's own texture
+    /// coordinates, through a `texcoord` node or a geomprop named `st`.
+    bool ReadsTexcoord() const { return _readsTexcoord; }
+
+    /// Note that the program being generated reads `read`. For the node
+    /// implementations, which learn it while the shader is being created --
+    /// before anything is emitted, so the declarations can come first.
+    void RecordPrimvar(PrimvarRead read) const
+    {
+        _primvarReads.insert(std::move(read));
+    }
+
     /// The UDIM tiles each filename uniform resolves to, keyed by the uniform
     /// name MaterialX will give it.
     ///
@@ -326,6 +354,8 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     mutable std::vector<TextureSlot> _textureOrder;
     mutable bool _readsTime = false;
     mutable bool _readsSpaces = false;
+    mutable bool _readsTexcoord = false;
+    mutable std::set<PrimvarRead> _primvarReads;
 
     /// Set by the caller before generation; see SetUdimTiles.
     mutable std::map<std::string, std::vector<int>> _udimTiles;

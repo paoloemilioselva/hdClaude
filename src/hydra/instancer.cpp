@@ -296,6 +296,63 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
     return composed;
 }
 
+bool HdClaudeInstancer::ComputeInstancePrimvar(const SdfPath& prototypeId,
+                                               const TfToken& name,
+                                               VtValue* value,
+                                               std::vector<int>* elements)
+{
+    elements->clear();
+    // As ComputeInstanceTransforms, so the two stay the same length.
+    if (!_visible) {
+        return false;
+    }
+    HdSceneDelegate* delegate = GetDelegate();
+    const SdfPath& id = GetId();
+    const VtIntArray indices = delegate->GetInstanceIndices(id, prototypeId);
+    auto* parent =
+        GetParentId().IsEmpty()
+            ? nullptr
+            : dynamic_cast<HdClaudeInstancer*>(
+                  delegate->GetRenderIndex().GetInstancer(GetParentId()));
+
+    const auto own = _primvars.find(name);
+    if (own != _primvars.end()) {
+        *value = own->second;
+        // Once for each placement of this instancer.
+        const std::size_t outer =
+            parent == nullptr ? 1 : parent->ComputeInstanceTransforms(id).size();
+        elements->reserve(outer * indices.size());
+        for (std::size_t i = 0; i < outer; ++i) {
+            elements->insert(elements->end(), indices.begin(), indices.end());
+        }
+        return true;
+    }
+    std::vector<int> outer;
+    if (parent == nullptr ||
+        !parent->ComputeInstancePrimvar(id, name, value, &outer)) {
+        return false;
+    }
+    elements->reserve(outer.size() * indices.size());
+    for (const int element : outer) {
+        elements->insert(elements->end(), indices.size(), element);
+    }
+    return true;
+}
+
+bool HdClaudeInstancePrimvar(HdSceneDelegate* delegate, const SdfPath& id,
+                             const SdfPath& instancerId, const TfToken& name,
+                             VtValue* value, std::vector<int>* elements)
+{
+    elements->clear();
+    if (instancerId.IsEmpty()) {
+        return false;
+    }
+    auto* instancer = dynamic_cast<HdClaudeInstancer*>(
+        delegate->GetRenderIndex().GetInstancer(instancerId));
+    return instancer != nullptr &&
+           instancer->ComputeInstancePrimvar(id, name, value, elements);
+}
+
 namespace {
 
 /// `into` with every token of `from` it does not already hold.

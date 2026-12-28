@@ -29,6 +29,7 @@
 #include "pxr/pxr.h"
 
 #include <cstddef>
+#include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -58,6 +59,10 @@ class HdClaudeRetessellationSceneIndex final
     /// differently now". Naming the whole prim is the honest statement, and
     /// this happens when a setting changes rather than per frame.
     std::size_t DirtyGeometry();
+
+    /// Declare the primvars of `prims` dirty: what a material edited to read
+    /// others of them asks for.
+    void DirtyPrimvars(const std::vector<SdfPath>& prims);
 
   protected:
     explicit HdClaudeRetessellationSceneIndex(

@@ -128,6 +128,26 @@ SurfacePoint hdclaude_reconstruct(ivec4 record, vec3 rayDirection, vec3 hitPosit
         float angle = atan(dot(around, up), dot(around, side));
         point.uv = vec2(angle * (0.5 / 3.14159265358979323846) + 0.5,
                         mix(va, vb, along));
+        // Unless the curves carry their own: a hair's `st` is usually where it
+        // grows on the skin, which is how a groom takes its colour from a map
+        // painted on the body.
+        if (geometry.uvs != 0ul)
+        {
+            UvBuffer uvs = UvBuffer(geometry.uvs);
+            uint segment = uint(record.y);
+            point.uv = geometry.uvsPerCorner != 0u
+                           ? mix(uvs.values[segment * 2u],
+                                 uvs.values[segment * 2u + 1u], along)
+                           : uvs.values[segment];
+        }
+
+#ifdef HDCLAUDE_READS_PRIMVARS
+        uint firstEnd = uint(record.y) * 2u;
+        hdclaude_primvars = PrimvarSite(
+            geometry.primvars, geometry.primvarCount, uint(record.y), uvec3(0u),
+            uvec3(firstEnd, firstEnd + 1u, firstEnd + 1u),
+            vec3(1.0 - along, along, 0.0), uint(record.x));
+#endif
 
         point.objectPosition = objectPoint;
         point.objectNormal = objectNormal;
@@ -168,6 +188,13 @@ SurfacePoint hdclaude_reconstruct(ivec4 record, vec3 rayDirection, vec3 hitPosit
     float w = 1.0 - u - v;
 
     point.position = hitPosition;
+
+#ifdef HDCLAUDE_READS_PRIMVARS
+    hdclaude_primvars = PrimvarSite(
+        geometry.primvars, geometry.primvarCount, uint(record.y),
+        uvec3(i0, i1, i2), uint(record.y) * 3u + uvec3(0u, 1u, 2u),
+        vec3(w, u, v), uint(record.x));
+#endif
 
     // Object-space geometric normal, then to world through the inverse
     // transpose. Using the transform directly would be wrong under non-uniform

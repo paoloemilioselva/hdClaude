@@ -566,6 +566,9 @@ struct InstanceGeometry {
     /// This cloud's majorant grid, a `SplatVolume`, or zero. Per cloud rather
     /// than per instance, so a mesh does not carry a splat cloud's grid.
     uint64_t splatVolume;
+    /// The prototype's primvar table (primvars.glsl), and its rows.
+    uint64_t primvars;
+    uint primvarCount;
     mat3x4 objectToWorld;
     mat3x4 worldToObject;
     // The previous frame's placement. With worldToObject it takes a hit point
@@ -647,7 +650,7 @@ uint hdclaude_material_of(InstanceGeometry geometry, int primitive)
     return geometry.material;
 }
 /// What every placement of one prototype shares. Mirrors PrototypeGeometry in
-/// path_tracer.cpp: nine addresses and six words, 96 bytes.
+/// path_tracer.cpp: ten addresses and six words, 104 bytes.
 struct PrototypeGeometry {
     uint64_t positions;
     uint64_t indices;
@@ -658,12 +661,13 @@ struct PrototypeGeometry {
     uint64_t splats;
     uint64_t harmonics;
     uint64_t splatVolume;
+    uint64_t primvars;
     uint uvsPerCorner;
     uint normalsPerCorner;
     uint harmonicsDegree;
     uint splatKernel;
     uint indices16;
-    uint reserved;
+    uint primvarCount;
 };
 
 /// What is a placement's own: its prototype, and the attributes it shares
@@ -802,6 +806,8 @@ InstanceGeometry hdclaude_instance(int index)
     geometry.splats = prototype.splats;
     geometry.harmonics = prototype.harmonics;
     geometry.splatVolume = prototype.splatVolume;
+    geometry.primvars = prototype.primvars;
+    geometry.primvarCount = prototype.primvarCount;
     geometry.objectToWorld = objectToWorld;
     geometry.worldToObject = hdclaude_invert_transform(objectToWorld);
     geometry.previousObjectToWorld =
@@ -817,6 +823,8 @@ InstanceGeometry hdclaude_instance(int index)
     geometry.displayColor = attributes.displayColor;
     return geometry;
 }
+
+#include "primvars.glsl"
 
 #ifdef HDCLAUDE_READS_SPACES
 /// The four matrices a MaterialX space transform in the material code reads

@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <set>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -875,6 +876,8 @@ struct PrototypeGeometry {
     std::uint64_t harmonics;
     /// This cloud's majorant grid, or zero. Non-zero only alongside `splats`.
     std::uint64_t splatVolume;
+    /// This prototype's PrimvarEntry rows, or zero.
+    std::uint64_t primvars;
     /// 1 when `uvs` holds one coordinate per triangle corner.
     std::uint32_t uvsPerCorner;
     /// 1 when `normals` holds one normal per triangle corner.
@@ -887,10 +890,10 @@ struct PrototypeGeometry {
     std::uint32_t splatKernel;
     /// 1 when `indices` holds 16-bit indices, two to a 32-bit word.
     std::uint32_t indices16;
-    std::uint32_t reserved;
+    std::uint32_t primvarCount;
 };
-static_assert(sizeof(PrototypeGeometry) == 96,
-              "PrototypeGeometry must be 96 bytes with no implicit padding; "
+static_assert(sizeof(PrototypeGeometry) == 104,
+              "PrototypeGeometry must be 104 bytes with no implicit padding; "
               "path_state.glsl mirrors this layout member for member");
 
 /// What is a placement's own: which prototype, and which attributes. Mirrors
@@ -966,6 +969,29 @@ VulkanBuffer MakeStorage(VulkanAllocator& allocator, VkDeviceSize size,
     description.domain = BufferDomain::DeviceLocal;
     description.debugName = name;
     return VulkanBuffer(allocator, description);
+}
+
+/// A device-local copy of a host array, through a staging buffer released as
+/// soon as the copy has completed.
+VulkanBuffer UploadStorage(const VulkanContext& context,
+                           VulkanAllocator& allocator, const void* data,
+                           VkDeviceSize size, const char* name)
+{
+    BufferDescription staging;
+    staging.size = size;
+    staging.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    staging.domain = BufferDomain::HostUpload;
+    staging.debugName = std::string(name) + ".staging";
+    VulkanBuffer source(allocator, staging);
+    source.Write(data, size);
+    VulkanBuffer destination = MakeStorage(allocator, size, name);
+    context.SubmitImmediate([&](VkCommandBuffer command) {
+        VkBufferCopy region{};
+        region.size = size;
+        vkCmdCopyBuffer(command, source.Handle(), destination.Handle(), 1,
+                        &region);
+    });
+    return destination;
 }
 
 /// A sphere around everything in `scene` a ray can meet: centre and radius,
@@ -2122,7 +2148,20 @@ const Scene& PathTracer::ApplyDisplacement(
             program = HashCombine(program, slot);
         }
 
-        const std::uint64_t geometry = prototype.Fingerprint();
+        // The geometry, and the primvars the program reads by name, which the
+        // fingerprint leaves out because no acceleration structure holds them.
+        std::uint64_t geometry = prototype.Fingerprint();
+        for (const PrimvarRead& read : material.displacePrimvarReads) {
+            for (const MeshPrimvar& primvar : prototype.primvars) {
+                if (primvar.name == read.name && primvar.kind == read.kind) {
+                    geometry = HashCombine(geometry, PrimvarNameHash(primvar.name));
+                    geometry = HashCombine(
+                        geometry, PrimvarEntry::Format(primvar.kind,
+                                                       primvar.interpolation));
+                    geometry = HashCombine(geometry, primvar.values.ContentHash());
+                }
+            }
+        }
         const std::uint64_t key = HashCombine(geometry, program);
 
         const auto report = [&](const char* why) {
@@ -2222,7 +2261,8 @@ const Scene& PathTracer::ApplyDisplacement(
 
         const VertexFrames frames = ComputeVertexFrames(prototype);
         std::vector<float> displaced =
-            pass->second.Displace(_allocator, prototype, frames);
+            pass->second.Displace(_allocator, prototype, frames,
+                                  material.displacePrimvarReads);
         if (displaced.size() != prototype.positions.size()) {
             report("the displacement pass produced nothing for it");
             continue;
@@ -2280,6 +2320,161 @@ const Scene& PathTracer::ApplyDisplacement(
         return scene;
     }
     return *storage;
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> PathTracer::UploadPrimvars(
+    const Scene& scene, const std::vector<CompiledMaterial>& materials,
+    const TraversalPrograms& traversal)
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> runs(
+        scene.prototypes.size(), {0u, 0u});
+    std::map<std::pair<std::uint64_t, std::size_t>, VulkanBuffer> used;
+
+    std::set<PrimvarRead> wanted;
+    for (const CompiledMaterial& material : materials) {
+        wanted.insert(material.primvarReads.begin(), material.primvarReads.end());
+    }
+    wanted.insert(traversal.primvarReads.begin(), traversal.primvarReads.end());
+
+    // Where each prototype's placements are, for the primvars that have one
+    // value a placement. Found only when there is such a primvar: a stage can
+    // have fifty million placements.
+    struct Placements {
+        std::size_t first = 0;
+        std::size_t last = 0;
+        std::size_t count = 0;
+    };
+    std::vector<Placements> placements;
+    const auto placementsOf = [&](std::size_t prototype) -> const Placements& {
+        if (placements.empty()) {
+            placements.resize(scene.prototypes.size());
+            for (std::size_t i = 0; i < scene.instances.size(); ++i) {
+                if (scene.instances[i].prototype >= placements.size()) {
+                    continue;
+                }
+                Placements& entry = placements[scene.instances[i].prototype];
+                if (entry.count++ == 0) {
+                    entry.first = i;
+                }
+                entry.last = i;
+            }
+        }
+        return placements[prototype];
+    };
+
+    // Small primvars -- a constant, a few hundred instances' colours -- are
+    // packed into one buffer: a stage can have a constant on every one of tens
+    // of thousands of meshes, and a buffer each would run into the device's
+    // allocation limit before its memory.
+    constexpr std::size_t kOwnBuffer = 16384;   // words
+    std::vector<std::uint32_t> pool;
+    std::map<std::pair<std::uint64_t, std::size_t>, std::size_t> pooled;
+    std::vector<PrimvarEntry> table;
+    std::vector<std::pair<std::size_t, std::size_t>> inPool;   // row, offset
+
+    for (std::size_t p = 0; p < scene.prototypes.size() && !wanted.empty(); ++p) {
+        const MeshPrototype& prototype = scene.prototypes[p];
+        const std::size_t first = table.size();
+        for (const MeshPrimvar& primvar : prototype.primvars) {
+            if (wanted.count({primvar.name, primvar.kind}) == 0) {
+                continue;
+            }
+            // The kernels index these with nothing to stop them, so a count
+            // that does not describe the prototype is refused here.
+            std::size_t expected = 1;
+            std::size_t firstPlacement = 0;
+            switch (primvar.interpolation) {
+                case PrimvarInterpolation::Constant:
+                    break;
+                case PrimvarInterpolation::Primitive:
+                    expected = prototype.PrimitiveCount();
+                    break;
+                case PrimvarInterpolation::Vertex:
+                    expected = prototype.IsCurve() ? 0 : prototype.VertexCount();
+                    break;
+                case PrimvarInterpolation::Corner:
+                    expected = prototype.PrimitiveCount() *
+                               (prototype.IsCurve() ? 2 : 3);
+                    break;
+                case PrimvarInterpolation::Instance: {
+                    const Placements& placed = placementsOf(p);
+                    firstPlacement = placed.first;
+                    expected = placed.count == 0 ||
+                                       placed.last - placed.first + 1 == placed.count
+                                   ? placed.count
+                                   : 0;
+                    break;
+                }
+            }
+            if (expected == 0 || primvar.ElementCount() != expected ||
+                primvar.values.size() != expected * primvar.kind.components) {
+                if (expected != 0 || primvar.ElementCount() != 0) {
+                    std::fprintf(stderr,
+                                 "hdClaude: prototype '%s' has %zu values of "
+                                 "primvar '%s' where %zu are needed; the "
+                                 "material's default is used\n",
+                                 prototype.debugName.c_str(),
+                                 primvar.ElementCount(), primvar.name.c_str(),
+                                 expected);
+                }
+                continue;
+            }
+
+            PrimvarEntry entry;
+            entry.name = PrimvarNameHash(primvar.name);
+            entry.format =
+                PrimvarEntry::Format(primvar.kind, primvar.interpolation);
+            entry.firstPlacement = static_cast<std::uint32_t>(firstPlacement);
+
+            const std::pair<std::uint64_t, std::size_t> key{
+                primvar.values.ContentHash(), primvar.values.size()};
+            if (primvar.values.size() < kOwnBuffer) {
+                const auto [found, inserted] = pooled.try_emplace(key, pool.size());
+                if (inserted) {
+                    pool.insert(pool.end(), primvar.values.begin(),
+                                primvar.values.end());
+                }
+                inPool.emplace_back(table.size(), found->second);
+            } else {
+                auto found = used.find(key);
+                if (found == used.end()) {
+                    const auto kept = _primvarBuffers.find(key);
+                    VulkanBuffer buffer =
+                        kept != _primvarBuffers.end()
+                            ? std::move(kept->second)
+                            : UploadStorage(_context, _allocator,
+                                            primvar.values.data(),
+                                            primvar.values.size() *
+                                                sizeof(std::uint32_t),
+                                            "primvar");
+                    found = used.emplace(key, std::move(buffer)).first;
+                }
+                entry.values = found->second.DeviceAddress();
+            }
+            table.push_back(entry);
+        }
+        runs[p] = {static_cast<std::uint32_t>(first),
+                   static_cast<std::uint32_t>(table.size() - first)};
+    }
+
+    _primvarBuffers = std::move(used);
+    _primvarPool = VulkanBuffer();
+    _primvarTable = VulkanBuffer();
+    if (!pool.empty()) {
+        _primvarPool = UploadStorage(_context, _allocator, pool.data(),
+                                     pool.size() * sizeof(std::uint32_t),
+                                     "primvarPool");
+        for (const auto& [row, offset] : inPool) {
+            table[row].values =
+                _primvarPool.DeviceAddress() + offset * sizeof(std::uint32_t);
+        }
+    }
+    if (!table.empty()) {
+        _primvarTable = UploadStorage(_context, _allocator, table.data(),
+                                      table.size() * sizeof(PrimvarEntry),
+                                      "primvarTable");
+    }
+    return runs;
 }
 
 void PathTracer::SetScene(const Scene& publishedScene,
@@ -2554,6 +2749,13 @@ void PathTracer::SetScene(const Scene& publishedScene,
         });
     }
 
+    // --- Primvars ------------------------------------------------------------
+    // Beside the acceleration structures rather than in them, as the
+    // per-triangle materials are and for the same reason: which primvars are
+    // read, and what they hold, changes without the geometry changing.
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> primvarRuns =
+        UploadPrimvars(scene, materials, traversal);
+
     // One volume record per splat prototype, uploaded once and pointed at by
     // every placement of that cloud.
     std::vector<SplatVolume> volumes(scene.splatPrototypes.size());
@@ -2639,6 +2841,11 @@ void PathTracer::SetScene(const Scene& publishedScene,
         entry.uvsPerCorner = scene.prototypes[p].uvsPerCorner ? 1u : 0u;
         entry.normalsPerCorner = scene.prototypes[p].normalsPerCorner ? 1u : 0u;
         entry.indices16 = blas->Indices16() ? 1u : 0u;
+        if (primvarRuns[p].second > 0) {
+            entry.primvars = _primvarTable.DeviceAddress() +
+                             primvarRuns[p].first * sizeof(PrimvarEntry);
+            entry.primvarCount = primvarRuns[p].second;
+        }
     }
     for (std::size_t p = 0; p < splatPrototypes; ++p) {
         const BottomLevelStructure* blas =
@@ -2792,25 +2999,9 @@ void PathTracer::SetScene(const Scene& publishedScene,
     _instanceCount = static_cast<std::uint32_t>(placements);
     _historySlots = history.size() / 12;
 
-    // Device-local copies of three host arrays, each through its own staging
-    // buffer, released as soon as the copy has completed.
     const auto uploadTable = [&](const void* data, VkDeviceSize size,
                             const char* name) {
-        BufferDescription staging;
-        staging.size = size;
-        staging.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        staging.domain = BufferDomain::HostUpload;
-        staging.debugName = std::string(name) + ".staging";
-        VulkanBuffer source(_allocator, staging);
-        source.Write(data, size);
-        VulkanBuffer destination = MakeStorage(_allocator, size, name);
-        _context.SubmitImmediate([&](VkCommandBuffer command) {
-            VkBufferCopy region{};
-            region.size = size;
-            vkCmdCopyBuffer(command, source.Handle(), destination.Handle(), 1,
-                            &region);
-        });
-        return destination;
+        return UploadStorage(_context, _allocator, data, size, name);
     };
 
     _prototypeTable =

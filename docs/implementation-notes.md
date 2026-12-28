@@ -10035,3 +10035,40 @@ sixteen batches.
 when first asked for, at the size of the frame that asked. The first frame was
 now a small one, and the next copied a whole frame's depth into its room. The
 picture was right all the same; the validation layer was not quiet.
+
+## 2026-12-29 -- Primvars, and who may ask for a prim again
+
+A material can now read any primvar its geometry has
+([materialx-codegen.md](materialx-codegen.md), Primvars). Before, every one but
+`st` read as zero without a word, `displayColor` was one colour a mesh, and a
+second set of texture coordinates could not be reached.
+
+**A renderer cannot dirty a prim while Hydra syncs.** An edit that makes a
+material read another primvar needs the prims that bind it synced again, and the
+place that sees the edit is the material's own `Sync`, which comes before Hydra
+asks which rprims are dirty. The order is right and it is still refused:
+`HdChangeTracker::MarkRprimDirty` "requires emulation" in a scene-index pipeline,
+and 26.08 fails a verification, "Unsafe scene index invalidation detected during
+SyncAll()", when a scene index sends the notice instead. 26.03 has no such check.
+So the render pass compares what each prim was synced with against what its
+materials read now, sends the notice outside the sync, and leaves that one update
+undrawn. It covers a new binding as well as an edit. A prim is asked for once
+for what it lacks, because one the pass excludes is never synced and would
+otherwise keep the frame from converging.
+
+**The two connections USD prescribes and MaterialX forbids.** The entry of
+2026-09-07 left a texture's `rgb` into `normal` dropped, since MaterialX connects
+only equal types. A `UsdPrimvarReader_float3` into `diffuseColor` turned out to
+be dropped for the same reason. Both are what the UsdPreviewSurface specification
+tells an asset to do: its example connects `float3 outputs:rgb` to `normal3f
+inputs:normal`, and it says a `color3f` primvar binds to the `float3` reader. The
+rule in that entry was that an equivalence a specification documents is
+supported, so between USD's own preview nodes these now go through a `convert`.
+In a graph of MaterialX's nodes they are still dropped and still reported. UsdPreviewSurface
+normal maps have an effect they did not have, so scenes that use them look
+different.
+
+**Colour noise in a flat emitter.** The first run of the test failed on values
+that were right: a surface that only emits still has noise in its colour, because
+each sample carries a few wavelengths. Radiance has to be averaged over some
+thousands of samples before it is compared with a number.

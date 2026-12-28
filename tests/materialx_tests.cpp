@@ -141,6 +141,11 @@ mx::DocumentPtr BuildOverriddenClosureMaterial(mx::DocumentPtr libraries)
 /// with this is what proves the ABI is callable, not merely that the text
 /// parses.
 const char* const kTestKernelHarness = R"(
+#ifdef HDCLAUDE_READS_PRIMVARS
+// What shaders/primvars.glsl supplies: here, a mesh that has none.
+vec4 hdclaude_primvar(uint name, uint components, vec4 fallback) { return fallback; }
+int hdclaude_primvar_int(uint name, int fallback) { return fallback; }
+#endif
 // --- test harness standing in for the wavefront shade kernel ----------------
 layout(local_size_x = 64) in;
 

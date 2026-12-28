@@ -4,6 +4,7 @@
 #include "hdclaude/core/hash.h"
 #include "hdclaude/core/shader_cache.h"
 #include "hdclaude/core/curve_sweep.h"
+#include "hdclaude/core/primvar.h"
 #include "hdclaude/core/gaussian_splats.h"
 #include "hdclaude/core/environment.h"
 #include "hdclaude/core/display.h"
@@ -1665,6 +1666,59 @@ void TestCurveNormalsFollowTheirInterpolation()
         CHECK_NEAR(linear.normals[eight.size() - 3], 1.0f, 1.0e-6);
     }
     std::printf("  curve normals follow vertex, varying, uniform and constant\n");
+}
+
+/// Any primvar goes along a curve as the positions or the normals do, at any
+/// width, closed curves included; and one whose count is wrong is refused by
+/// the name it was given.
+void TestCurvePrimvarsAreEvaluatedAtAnyWidth()
+{
+    // A closed B-spline of four vertices: four segments, one point each. A
+    // scalar carried as the x coordinate is comes out as the x coordinate does.
+    const std::vector<int> closed = {4};
+    const std::vector<float> square = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                       1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    std::string reason;
+    const hdclaude::CurvePolylines ring = hdclaude::EvaluateCurves(
+        closed, square, {}, {}, hdclaude::CurveInterpolation::Vertex,
+        hdclaude::CurveBasis::BSpline, true, 3, &reason);
+    const std::vector<float> x = hdclaude::EvaluateCurvePrimvar(
+        closed, {0.0f, 1.0f, 1.0f, 0.0f}, 1, hdclaude::CurveInterpolation::Vertex,
+        hdclaude::CurveBasis::BSpline, true, 3, "values", &reason);
+    CHECK(ring.Valid());
+    CHECK_EQ(x.size(), ring.points.size() / 3);
+    for (std::size_t i = 0; i < x.size() && i * 3 < ring.points.size(); ++i) {
+        CHECK_NEAR(x[i], ring.points[i * 3], 1.0e-6);
+    }
+
+    // Four components, varying over two open curves of one segment each: the
+    // second curve's values start where the first one's end.
+    std::vector<float> varying;
+    for (const float end : {0.0f, 2.0f, 10.0f, 20.0f}) {
+        varying.insert(varying.end(), {end, end + 1.0f, end + 2.0f, end + 3.0f});
+    }
+    const std::vector<float> four = hdclaude::EvaluateCurvePrimvar(
+        {4, 4}, varying, 4, hdclaude::CurveInterpolation::Varying,
+        hdclaude::CurveBasis::Bezier, false, 2, "values", &reason);
+    const float first[] = {0.0f, 1.0f, 2.0f, 10.0f, 15.0f, 20.0f};
+    CHECK_EQ(four.size(), std::size_t(6 * 4));
+    for (std::size_t i = 0; i < 6 && i * 4 + 3 < four.size(); ++i) {
+        CHECK_NEAR(four[i * 4], first[i], 1.0e-6);
+        CHECK_NEAR(four[i * 4 + 3], first[i] + 3.0f, 1.0e-6);
+    }
+
+    reason.clear();
+    CHECK(hdclaude::EvaluateCurvePrimvar(
+              closed, {1.0f, 2.0f}, 1, hdclaude::CurveInterpolation::Vertex,
+              hdclaude::CurveBasis::BSpline, true, 1, "ages", &reason)
+              .empty());
+    CHECK(reason.find("ages") != std::string::npos);
+
+    // FNV-1a's published values, since a name is known to the kernels by this.
+    CHECK_EQ(hdclaude::PrimvarNameHash(""), 0x811c9dc5u);
+    CHECK_EQ(hdclaude::PrimvarNameHash("a"), 0xe40c292cu);
+    CHECK_EQ(hdclaude::PrimvarNameHash("foobar"), 0xbf9cf968u);
+    std::printf("  curve primvars: any width, open and closed\n");
 }
 
 /// A frame traced at a part of its size is shown over all of it, whatever the
@@ -3915,6 +3969,7 @@ int main()
     TestCurveRibbonsFaceTheirNormals();
     TestCurveRibbonsReportWhatTheyCannotOrient();
     TestCurveNormalsFollowTheirInterpolation();
+    TestCurvePrimvarsAreEvaluatedAtAnyWidth();
     TestCubicCurveBasesMatchTheirDefinitions();
     TestSsimMatchesItsDefinition();
     TestDownsampledFramesCoverThePicture();

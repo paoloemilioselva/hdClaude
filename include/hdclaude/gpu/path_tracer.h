@@ -11,11 +11,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
 #include <array>
+#include <utility>
 #include <vector>
 
 #include "hdclaude/core/color_space.h"
@@ -437,6 +439,14 @@ struct CompiledMaterial {
     /// then moves vertices, which only a publication does; a surface that reads
     /// the time is shaded again with nothing published.
     bool displaceReadsTime = false;
+    /// The primvars its surface program reads by name. Of a prototype's
+    /// primvars, only the ones some program of the scene reads are uploaded.
+    std::vector<PrimvarRead> primvarReads;
+    /// The displacement program's own: a change to one of these moves
+    /// vertices.
+    std::vector<PrimvarRead> displacePrimvarReads;
+    /// Whether its programs read the mesh's own texture coordinates, `st`.
+    bool readsTexcoord = false;
 
     /// The material's cutout opacity, as the MaterialX document
     /// `AuthoredCutoutOpacity` extracts, or empty when the surface is opaque.
@@ -522,6 +532,8 @@ struct TraversalPrograms {
     std::vector<std::uint32_t> volumeMaterials;
     /// Whether any opacity or medium in the library reads the host's time.
     bool readsTime = false;
+    /// The primvars the library's opacities and media read by name.
+    std::vector<PrimvarRead> primvarReads;
 
     bool Valid() const { return !extendSpirv.empty() && !shadowSpirv.empty(); }
 };
@@ -1263,6 +1275,19 @@ class PathTracer {
     std::uint32_t _attributeCount = 0;
     std::uint32_t _instanceCount = 0;
     VulkanBuffer _triangleMaterials;
+
+    /// Upload the primvars `materials` and `traversal` read, and return each
+    /// prototype's run of the table as (first entry, count).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> UploadPrimvars(
+        const Scene& scene, const std::vector<CompiledMaterial>& materials,
+        const TraversalPrograms& traversal);
+    /// Every prototype's PrimvarEntry rows, one after another.
+    VulkanBuffer _primvarTable;
+    /// The values of the small ones, packed. Rebuilt with the scene.
+    VulkanBuffer _primvarPool;
+    /// The large ones, each in a buffer of its own that outlives a publication
+    /// it did not change in. Keyed on the content and its size.
+    std::map<std::pair<std::uint64_t, std::size_t>, VulkanBuffer> _primvarBuffers;
     /// One majorant-grid record per splat prototype, pointed at by every
     /// placement of that cloud.
     VulkanBuffer _splatVolumes;

@@ -134,6 +134,13 @@ set HDCLAUDE_WORKING_COLOR_SPACE=acescg :: the output's RGB; default lin_rec709
 set HDCLAUDE_DEVICE=5060              :: substring of the GPU to select
 ```
 
+**Primvars.** A material reads any primvar of its geometry by name, through
+`geompropvalue`, `UsdPrimvarReader`, `geomcolor` or `texcoord`: constant, per
+face, per vertex, per corner or per instance, on meshes, refined surfaces and
+curves, and as many sets of texture coordinates as the asset has. One whose type
+is not what the material asks for is reported, and the material's default used.
+See [materialx-codegen.md](docs/materialx-codegen.md).
+
 **Colour spaces.** Every colour space a MaterialX document declares -- on a
 value, on a texture, or on the document as its working space -- is converted
 to linear Rec.709 in the generated code by MaterialX's own colour library,

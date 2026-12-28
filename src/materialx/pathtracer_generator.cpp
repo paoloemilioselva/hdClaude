@@ -5,10 +5,16 @@
 // MaterialX 1.39.5 moved the hardware nodes into MaterialXGenHw; Houdini 22.0
 // ships that layout, a standalone OpenUSD 26.03 the earlier one.
 #if __has_include(<MaterialXGenHw/Nodes/HwImageNode.h>)
+#include <MaterialXGenHw/Nodes/HwGeomColorNode.h>
+#include <MaterialXGenHw/Nodes/HwGeomPropValueNode.h>
 #include <MaterialXGenHw/Nodes/HwImageNode.h>
+#include <MaterialXGenHw/Nodes/HwTexCoordNode.h>
 #include <MaterialXGenHw/Nodes/HwTransformNode.h>
 #else
+#include <MaterialXGenShader/Nodes/HwGeomColorNode.h>
+#include <MaterialXGenShader/Nodes/HwGeomPropValueNode.h>
 #include <MaterialXGenShader/Nodes/HwImageNode.h>
+#include <MaterialXGenShader/Nodes/HwTexCoordNode.h>
 #include <MaterialXGenShader/Nodes/HwTransformNode.h>
 #endif
 #include <MaterialXGenShader/DefaultColorManagementSystem.h>
@@ -139,21 +145,19 @@ bool IsUvGeomProp(const string& loweredVariable, const ShaderPort* port)
     return primvar == "st" || primvar == "uv";
 }
 
-/// True when a vertex-data port is a `geompropvalue` node reading displayColor.
-///
-/// Matched exactly, for the reason IsUvGeomProp gives, and as a three-component
-/// port: `displayColor` is a `color3f[]` primvar, and a graph may read it as a
-/// `color3` or a `vector3`.
-bool IsDisplayColorGeomProp(const string& loweredVariable, const ShaderPort* port)
+/// True when a vertex-data port is the unbound material's colour
+/// (kPlacementColorGeomProp). Matched exactly, for the reason IsUvGeomProp
+/// gives.
+bool IsPlacementColorGeomProp(const string& loweredVariable, const ShaderPort* port)
 {
-    if (port == nullptr ||
-        (port->getType() != Type::COLOR3 && port->getType() != Type::VECTOR3)) {
+    if (port == nullptr || port->getType() != Type::COLOR3) {
         return false;
     }
     const string marker = "geomprop_";
     const std::size_t at = loweredVariable.find(marker);
     return at != string::npos &&
-           loweredVariable.substr(at + marker.size()) == "displaycolor";
+           loweredVariable.substr(at + marker.size()) ==
+               kPlacementColorGeomProp;
 }
 
 /// True when a vertex-data port is the material's spectral input: a
@@ -493,6 +497,302 @@ class PathTracerTransformNode : public Base {
     }
 };
 
+// --- Primvars ---------------------------------------------------------------
+//
+// The stock nodes declare a vertex-shader varying per primvar, which a
+// rasteriser's host fills. Here nothing upstream of the material knows which
+// primvars it wants, so the node asks for the value itself: a call with the
+// hash of the name, the type, and the node's default for a mesh that has none
+// (shaders/primvars.glsl). The program then depends on the material alone and
+// not on the mesh it lands on, which is what lets it be compiled once.
+
+/// The primvar type a node's output is, or nothing where a primvar cannot be
+/// one.
+std::optional<PrimvarKind> PrimvarKindOf(const TypeDesc type)
+{
+    if (type == Type::FLOAT) return PrimvarKind{1, false};
+    if (type == Type::VECTOR2) return PrimvarKind{2, false};
+    if (type == Type::COLOR3 || type == Type::VECTOR3) return PrimvarKind{3, false};
+    if (type == Type::COLOR4 || type == Type::VECTOR4) return PrimvarKind{4, false};
+    if (type == Type::INTEGER || type == Type::BOOLEAN) return PrimvarKind{1, true};
+    return std::nullopt;
+}
+
+const PathTracerShaderGenerator& PathTracer(GenContext& context)
+{
+    return static_cast<const PathTracerShaderGenerator&>(context.getShaderGenerator());
+}
+
+/// The expression that reads primvar `name` as `kind`, with `fallback` -- a
+/// GLSL expression of the same type -- where the geometry has none.
+string PrimvarCall(const string& name, PrimvarKind kind, const string& fallback)
+{
+    // The name beside its hash, for whoever reads the generated code. A primvar
+    // name is an identifier with colons in it, so it cannot close the comment;
+    // one that is not an identifier is left out rather than trusted.
+    const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '_' || c == ':';
+    });
+    const string id = (plain ? "/*" + name + "*/ " : EMPTY_STRING) +
+                      std::to_string(PrimvarNameHash(name)) + "u";
+    if (kind.integer) {
+        return "hdclaude_primvar_int(" + id + ", " + fallback + ")";
+    }
+    static const char* const kPadding[] = {"", ", 0.0, 0.0, 0.0", ", 0.0, 0.0",
+                                           ", 0.0", ""};
+    static const char* const kSwizzle[] = {"", ".x", ".xy", ".xyz", ""};
+    const string padded =
+        kind.components == 4
+            ? fallback
+            : "vec4(" + fallback + kPadding[kind.components] + ")";
+    return "hdclaude_primvar(" + id + ", " +
+           std::to_string(static_cast<int>(kind.components)) + "u, " + padded +
+           ")" + kSwizzle[kind.components];
+}
+
+/// Emit `<output> = <expression>;`.
+void EmitAssignment(const ShaderNode& node, const string& expression,
+                    GenContext& context, ShaderStage& stage)
+{
+    const ShaderGenerator& generator = context.getShaderGenerator();
+    generator.emitLineBegin(stage);
+    generator.emitOutput(node.getOutput(), true, false, context, stage);
+    generator.emitString(" = " + expression, stage);
+    generator.emitLineEnd(stage);
+}
+
+/// The member of the hit struct a stock node reads, as an expression.
+string HitMember(const string& variable, GenContext& context, ShaderStage& stage)
+{
+    VariableBlock& vertexData = stage.getInputBlock(HW::VERTEX_DATA);
+    return PathTracer(context).getVertexDataPrefix(vertexData) +
+           vertexData[variable]->getVariable();
+}
+
+/// `geompropvalue`: any primvar, by name.
+///
+/// Three names are not looked up, or not only: `st`, which is the mesh's own
+/// texture coordinates and comes with the hit; `uv`, which is what a mesh with
+/// no `st` calls the same thing, so the hit's coordinates stand in where the
+/// mesh carries no primvar of that name besides them; and the two of
+/// hdClaude's own.
+class PathTracerGeomPropValueNode : public HwGeomPropValueNode {
+  public:
+    static ShaderNodeImplPtr create()
+    {
+        return std::make_shared<PathTracerGeomPropValueNode>();
+    }
+
+    void createVariables(const ShaderNode& node, GenContext& context,
+                         Shader& shader) const override
+    {
+        const string name = GeomProp(node);
+        const std::optional<PrimvarKind> kind =
+            PrimvarKindOf(node.getOutput()->getType());
+        const Source source = SourceOf(node, name);
+        if (name.empty() || !kind || source != Source::Primvar) {
+            // With no name the stock node says which node it is, and throws.
+            HwGeomPropValueNode::createVariables(node, context, shader);
+        }
+        if (kind && source != Source::Hit && !name.empty()) {
+            PathTracer(context).RecordPrimvar({LookedUp(name), *kind});
+        }
+    }
+
+    void emitFunctionCall(const ShaderNode& node, GenContext& context,
+                          ShaderStage& stage) const override
+    {
+        const string name = GeomProp(node);
+        const std::optional<PrimvarKind> kind =
+            PrimvarKindOf(node.getOutput()->getType());
+        const Source source = SourceOf(node, name);
+        if (!kind || source == Source::Hit) {
+            HwGeomPropValueNode::emitFunctionCall(node, context, stage);
+            return;
+        }
+        if (stage.getName() != Stage::PIXEL) {
+            return;
+        }
+        if (source == Source::HitOrPrimvar) {
+            EmitAssignment(node,
+                           PrimvarCall(LookedUp(name), *kind,
+                                       HitMember(HW::T_IN_GEOMPROP + "_" + name,
+                                                 context, stage)),
+                           context, stage);
+            return;
+        }
+
+        // The default can be a connection as well as a value, so it is emitted
+        // by the generator rather than printed here.
+        const bool boolean = node.getOutput()->getType() == Type::BOOLEAN;
+        const ShaderGenerator& generator = context.getShaderGenerator();
+        const ShaderInput* fallback = node.getInput("default");
+        const string call = PrimvarCall(name, *kind, "\x01");
+        const std::size_t hole = call.find('\x01');
+        generator.emitLineBegin(stage);
+        generator.emitOutput(node.getOutput(), true, false, context, stage);
+        generator.emitString(" = " + call.substr(0, hole), stage);
+        if (boolean) {
+            generator.emitString("int(", stage);
+        }
+        if (fallback != nullptr) {
+            generator.emitInput(fallback, context, stage);
+        } else {
+            generator.emitString(generator.getSyntax().getDefaultValue(
+                                     node.getOutput()->getType()),
+                                 stage);
+        }
+        generator.emitString(
+            (boolean ? string(")") : EMPTY_STRING) + call.substr(hole + 1) +
+                (boolean ? " != 0" : ""),
+            stage);
+        generator.emitLineEnd(stage);
+    }
+
+  private:
+    enum class Source {
+        /// Handed over with the hit.
+        Hit,
+        /// The primvar where the mesh carries it, and the hit's otherwise.
+        HitOrPrimvar,
+        Primvar,
+    };
+
+    static string GeomProp(const ShaderNode& node)
+    {
+        const ShaderInput* input = node.getInput("geomprop");
+        return input && input->getValue() ? input->getValue()->getValueString()
+                                          : EMPTY_STRING;
+    }
+
+    static Source SourceOf(const ShaderNode& node, const string& name)
+    {
+        const TypeDesc type = node.getOutput()->getType();
+        if ((name == "st" && type == Type::VECTOR2) ||
+            (name == kSpectralGeomProp && type == Type::COLOR3)) {
+            return Source::Hit;
+        }
+        if ((name == "uv" && type == Type::VECTOR2) ||
+            (name == kPlacementColorGeomProp && type == Type::COLOR3)) {
+            return Source::HitOrPrimvar;
+        }
+        return Source::Primvar;
+    }
+
+    /// The primvar a name is looked up as.
+    static string LookedUp(const string& name)
+    {
+        return name == kPlacementColorGeomProp ? string("displayColor") : name;
+    }
+};
+
+/// The `index` of a `texcoord` or `geomcolor` node, as text; "0" by default.
+string IndexOf(const ShaderNode& node)
+{
+    const ShaderInput* input = node.getInput("index");
+    return input && input->getValue() ? input->getValue()->getValueString()
+                                      : string("0");
+}
+
+/// `texcoord`: UV set 0 is the mesh's own texture coordinates, which come with
+/// the hit, and set N is the primvar `stN` -- USD's name for the first set with
+/// the number after it. A `vector3` of set 0 is `st` as three components where
+/// the mesh carries it so, and the two it has with a zero otherwise.
+class PathTracerTexCoordNode : public HwTexCoordNode {
+  public:
+    static ShaderNodeImplPtr create()
+    {
+        return std::make_shared<PathTracerTexCoordNode>();
+    }
+
+    void createVariables(const ShaderNode& node, GenContext& context,
+                         Shader& shader) const override
+    {
+        const string index = IndexOf(node);
+        const TypeDesc type = node.getOutput()->getType();
+        if (index == "0") {
+            HwTexCoordNode::createVariables(node, context, shader);
+            if (type == Type::VECTOR2) {
+                return;
+            }
+        }
+        PathTracer(context).RecordPrimvar({Name(index), *PrimvarKindOf(type)});
+    }
+
+    void emitFunctionCall(const ShaderNode& node, GenContext& context,
+                          ShaderStage& stage) const override
+    {
+        const string index = IndexOf(node);
+        const TypeDesc type = node.getOutput()->getType();
+        if (index == "0" &&
+            (type == Type::VECTOR2 || stage.getName() != Stage::PIXEL)) {
+            HwTexCoordNode::emitFunctionCall(node, context, stage);
+            return;
+        }
+        if (stage.getName() != Stage::PIXEL) {
+            return;
+        }
+        const string fallback =
+            index == "0" ? HitMember(HW::T_TEXCOORD + "_" + index, context, stage)
+                         : context.getShaderGenerator().getSyntax().getDefaultValue(type);
+        EmitAssignment(node,
+                       PrimvarCall(Name(index), *PrimvarKindOf(type), fallback),
+                       context, stage);
+    }
+
+  private:
+    static string Name(const string& index)
+    {
+        return index == "0" ? string("st") : "st" + index;
+    }
+};
+
+/// `geomcolor`: colour set 0 is `displayColor`, USD's one colour primvar, and
+/// set N is `displayColorN`. The alpha of a `color4` is `displayOpacity`'s, or
+/// one, and a `float` is the red channel, as in the stock node.
+class PathTracerGeomColorNode : public HwGeomColorNode {
+  public:
+    static ShaderNodeImplPtr create()
+    {
+        return std::make_shared<PathTracerGeomColorNode>();
+    }
+
+    void createVariables(const ShaderNode& node, GenContext& context,
+                         Shader&) const override
+    {
+        PathTracer(context).RecordPrimvar({Color(node), PrimvarKind{3, false}});
+        if (node.getOutput()->getType() == Type::COLOR4) {
+            PathTracer(context).RecordPrimvar({Opacity(node), PrimvarKind{1, false}});
+        }
+    }
+
+    void emitFunctionCall(const ShaderNode& node, GenContext& context,
+                          ShaderStage& stage) const override
+    {
+        if (stage.getName() != Stage::PIXEL) {
+            return;
+        }
+        const TypeDesc type = node.getOutput()->getType();
+        string value = PrimvarCall(Color(node), PrimvarKind{3, false}, "vec3(0.0)");
+        if (type == Type::COLOR4) {
+            value = "vec4(" + value + ", " +
+                    PrimvarCall(Opacity(node), PrimvarKind{1, false}, "1.0") + ")";
+        } else if (type == Type::FLOAT) {
+            value += ".x";
+        }
+        EmitAssignment(node, value, context, stage);
+    }
+
+  private:
+    static string Suffix(const ShaderNode& node)
+    {
+        const string index = IndexOf(node);
+        return index == "0" ? EMPTY_STRING : index;
+    }
+    static string Color(const ShaderNode& node) { return "displayColor" + Suffix(node); }
+    static string Opacity(const ShaderNode& node) { return "displayOpacity" + Suffix(node); }
+};
+
 using PathTracerTransformPointNode =
     PathTracerTransformNode<HwTransformPointNode, false>;
 using PathTracerTransformVectorNode =
@@ -536,6 +836,26 @@ PathTracerShaderGenerator::PathTracerShaderGenerator(TypeSystemPtr typeSystem)
     {
         registerImplementation("IM_image_" + type + "_" + TARGET,
                                mx::HwImageNode::create);
+    }
+
+    // Geometry data by name, from whatever primvars the mesh carries; see
+    // PathTracerGeomPropValueNode. Registered under the stock genglsl names,
+    // as the transforms below are.
+    for (const std::string& type : {"integer", "boolean", "float", "color3",
+                                    "color4", "vector2", "vector3", "vector4"})
+    {
+        registerImplementation("IM_geompropvalue_" + type + "_genglsl",
+                               PathTracerGeomPropValueNode::create);
+    }
+    for (const std::string& type : {"vector2", "vector3"})
+    {
+        registerImplementation("IM_texcoord_" + type + "_genglsl",
+                               PathTracerTexCoordNode::create);
+    }
+    for (const std::string& type : {"float", "color3", "color4"})
+    {
+        registerImplementation("IM_geomcolor_" + type + "_genglsl",
+                               PathTracerGeomColorNode::create);
     }
 
     // The space transforms gain a camera space; see PathTracerTransformNode.
@@ -590,6 +910,9 @@ ShaderPtr PathTracerShaderGenerator::generate(const string& name,
     // The graph as authored; see KeepAuthoredBsdfGraph.
     KeepAuthoredBsdfGraph(options);
 
+    // Filled while the shader is created, which is inside the call below.
+    _primvarReads.clear();
+    _readsTexcoord = false;
     return VkShaderGenerator::generate(name, element, context);
 }
 
@@ -848,6 +1171,16 @@ void PathTracerShaderGenerator::emitInputs(GenContext& context,
 {
     DEFINE_SHADER_STAGE(stage, Stage::PIXEL)
     {
+        if (!_primvarReads.empty()) {
+            // Defined by the kernel, from the primvars of whatever was hit;
+            // see shaders/primvars.glsl.
+            emitLine("#define HDCLAUDE_READS_PRIMVARS 1", stage, false);
+            emitLine("vec4 hdclaude_primvar(uint name, uint components, vec4 fallback)",
+                     stage);
+            emitLine("int hdclaude_primvar_int(uint name, int fallback)", stage);
+            emitLineBreak(stage);
+        }
+
         // MaterialX has already worked out exactly which geometric quantities
         // this material reads. Emitting that block as a struct means the
         // generated code declares precisely the geometry it uses, and the
@@ -965,11 +1298,15 @@ void PathTracerShaderGenerator::emitInputs(GenContext& context,
                 } else if (key.find("tangentobject") != string::npos) {
                     emitLine(instance + "." + variable + " = Tobj", stage);
                 } else if (key.find("texcoord") != string::npos) {
-                    // One UV set. A material that reads a second one gets the
-                    // first rather than an undefined value; carrying more than
-                    // one is a mesh-adapter change, recorded in
-                    // docs/roadmap.md phase 7.
-                    emitLine(instance + "." + variable + " = uv", stage);
+                    // UV set 0: the others are primvars, looked up by name
+                    // (PathTracerTexCoordNode). Three components where any
+                    // node reads it as a `vector3`.
+                    emitLine(instance + "." + variable +
+                                 (port->getType() == Type::VECTOR3
+                                      ? " = vec3(uv, 0.0)"
+                                      : " = uv"),
+                             stage);
+                    _readsTexcoord = true;
                 } else if (IsUvGeomProp(key, port)) {
                     // A `geompropvalue` node reading the UV primvar by name.
                     // That is how an asset asks for texture coordinates when it
@@ -979,15 +1316,14 @@ void PathTracerShaderGenerator::emitInputs(GenContext& context,
                     // Every pixel then sampled the same texel, which reads as a
                     // material with no texture at all rather than as a bug.
                     emitLine(instance + "." + variable + " = uv", stage);
-                } else if (IsDisplayColorGeomProp(key, port)) {
+                    _readsTexcoord = true;
+                } else if (IsPlacementColorGeomProp(key, port)) {
                     // The placement's displayColor, which the kernel reads from
-                    // the instance table. A `color3` port takes it as it is;
-                    // MaterialX declares both as `vec3`, so a `vector3` one
-                    // does too.
+                    // the instance table, for geometry nothing is bound to.
                     emitLine(instance + "." + variable + " = displayColor", stage);
                 } else {
-                    // A geomprop the kernel has no value for: a primvar the
-                    // mesh adapter does not carry yet, or a colour set.
+                    // Something the kernel has no value for. No node reaches
+                    // here now that primvars are looked up by name.
                     //
                     // It is assigned a defined zero rather than left alone. The
                     // struct is a global, so leaving a member unassigned is not

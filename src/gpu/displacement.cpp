@@ -15,11 +15,16 @@ struct DisplaceParams {
     VkDeviceAddress dpdv = 0;
     VkDeviceAddress uvs = 0;
     VkDeviceAddress displaced = 0;
+    VkDeviceAddress primvars = 0;
     std::uint32_t vertexCount = 0;
     std::uint32_t space = 0;
     float currentFrame = 0.0f;
     float currentTime = 0.0f;
+    std::uint32_t primvarCount = 0;
+    std::uint32_t reserved = 0;
 };
+static_assert(sizeof(DisplaceParams) == 80,
+              "displace.comp.glsl mirrors this block member for member");
 
 constexpr std::uint32_t kWorkgroupSize = 64;
 
@@ -91,9 +96,54 @@ void DisplacementPass::SetTextures(
     }
 }
 
-std::vector<float> DisplacementPass::Displace(VulkanAllocator& allocator,
-                                              const MeshPrototype& prototype,
-                                              const VertexFrames& frames) const
+namespace {
+
+/// `primvar` as one value a vertex, or unchanged where it is one value.
+/// Empty for one a prototype has no value of.
+std::vector<std::uint32_t> PerVertex(const MeshPrototype& prototype,
+                                     const MeshPrimvar& primvar)
+{
+    const std::size_t width = primvar.kind.components;
+    const std::vector<std::uint32_t>& values = primvar.values;
+    const std::size_t vertices = prototype.VertexCount();
+    switch (primvar.interpolation) {
+        case PrimvarInterpolation::Constant:
+            return values.size() >= width ? values : std::vector<std::uint32_t>{};
+        case PrimvarInterpolation::Vertex:
+            return values.size() == vertices * width ? values
+                                                     : std::vector<std::uint32_t>{};
+        case PrimvarInterpolation::Instance:
+            return {};
+        case PrimvarInterpolation::Primitive:
+        case PrimvarInterpolation::Corner:
+            break;
+    }
+    const bool corner = primvar.interpolation == PrimvarInterpolation::Corner;
+    const std::size_t corners = prototype.indices.size();
+    if (values.size() != (corner ? corners : corners / 3) * width) {
+        return {};
+    }
+    std::vector<std::uint32_t> out(vertices * width, 0u);
+    std::vector<bool> taken(vertices, false);
+    for (std::size_t i = 0; i < corners; ++i) {
+        const std::uint32_t vertex = prototype.indices[i];
+        if (vertex >= vertices || taken[vertex]) {
+            continue;
+        }
+        taken[vertex] = true;
+        const std::size_t from = corner ? i : i / 3;
+        for (std::size_t c = 0; c < width; ++c) {
+            out[vertex * width + c] = values[from * width + c];
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<float> DisplacementPass::Displace(
+    VulkanAllocator& allocator, const MeshPrototype& prototype,
+    const VertexFrames& frames, const std::vector<PrimvarRead>& reads) const
 {
     const std::size_t vertexCount = prototype.VertexCount();
     if (!Valid() || _context == nullptr || prototype.IsCurve() ||
@@ -123,6 +173,50 @@ std::vector<float> DisplacementPass::Displace(VulkanAllocator& allocator,
         uvs = UploadBuffer(allocator, frames.uvs.data(), uvBytes, "displace.uvs");
     }
 
+    // The primvars, in the table and the layout the shading kernels read
+    // (shaders/primvars.glsl), of the two interpolations a vertex can have.
+    std::vector<VulkanBuffer> primvarValues;
+    std::vector<PrimvarEntry> primvarTable;
+    for (const PrimvarRead& read : reads) {
+        for (const MeshPrimvar& primvar : prototype.primvars) {
+            if (primvar.name != read.name || primvar.kind != read.kind) {
+                continue;
+            }
+            const std::vector<std::uint32_t> values =
+                PerVertex(prototype, primvar);
+            if (values.empty()) {
+                break;
+            }
+            VulkanBuffer buffer =
+                UploadBuffer(allocator, values.data(),
+                             values.size() * sizeof(std::uint32_t),
+                             "displace.primvar");
+            if (!buffer.Valid()) {
+                return {};
+            }
+            PrimvarEntry entry;
+            entry.values = buffer.DeviceAddress();
+            entry.name = PrimvarNameHash(primvar.name);
+            entry.format = PrimvarEntry::Format(
+                primvar.kind,
+                primvar.interpolation == PrimvarInterpolation::Constant
+                    ? PrimvarInterpolation::Constant
+                    : PrimvarInterpolation::Vertex);
+            primvarTable.push_back(entry);
+            primvarValues.push_back(std::move(buffer));
+            break;
+        }
+    }
+    VulkanBuffer primvars;
+    if (!primvarTable.empty()) {
+        primvars = UploadBuffer(allocator, primvarTable.data(),
+                                primvarTable.size() * sizeof(PrimvarEntry),
+                                "displace.primvars");
+        if (!primvars.Valid()) {
+            return {};
+        }
+    }
+
     BufferDescription resultDescription;
     resultDescription.size = vectorBytes;
     resultDescription.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -143,6 +237,8 @@ std::vector<float> DisplacementPass::Displace(VulkanAllocator& allocator,
     params.dpdv = dpdv.DeviceAddress();
     params.uvs = uvs.Valid() ? uvs.DeviceAddress() : 0;
     params.displaced = result.DeviceAddress();
+    params.primvars = primvars.Valid() ? primvars.DeviceAddress() : 0;
+    params.primvarCount = static_cast<std::uint32_t>(primvarTable.size());
     params.vertexCount = static_cast<std::uint32_t>(vertexCount);
     params.space = static_cast<std::uint32_t>(_space);
     params.currentFrame = _frame;

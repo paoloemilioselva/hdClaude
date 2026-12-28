@@ -2,6 +2,7 @@
 
 #include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/sceneIndexPluginRegistry.h"
+#include "pxr/imaging/hd/primvarsSchema.h"
 #include "pxr/imaging/hd/tokens.h"
 
 #include <vector>
@@ -98,6 +99,18 @@ std::size_t HdClaudeRetessellationSceneIndex::DirtyGeometry()
         _SendPrimsDirtied(dirtied);
     }
     return dirtied.size();
+}
+
+void HdClaudeRetessellationSceneIndex::DirtyPrimvars(
+    const std::vector<SdfPath>& prims)
+{
+    HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+    for (const SdfPath& prim : prims) {
+        dirtied.emplace_back(prim, HdPrimvarsSchema::GetDefaultLocator());
+    }
+    if (!dirtied.empty()) {
+        _SendPrimsDirtied(dirtied);
+    }
 }
 
 namespace {

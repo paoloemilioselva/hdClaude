@@ -560,7 +560,7 @@ BottomLevelStructure::BottomLevelStructure(const VulkanContext& context,
                                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                      (name + ".normals").c_str());
     }
-    if (!curve && !prototype.uvs.empty()) {
+    if (!prototype.uvs.empty()) {
         _uvs = UploadDeviceLocal(context, allocator, prototype.uvs,
                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  (name + ".uvs").c_str());

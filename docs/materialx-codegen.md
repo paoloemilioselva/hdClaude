@@ -326,15 +326,65 @@ void hdclaude_set_surface_hit(vec3 P, vec3 N, vec3 T, vec3 B,
 returns `I`, as OSL's `I` is; without it the uniform stayed at zero and the
 node returned normalize(P), the direction from the world origin.
 
-`displayColor` is the placement's, from the instance table, and is what a
-`geompropvalue` reading `displayColor` receives. Unbound geometry is shaded by
-one shared diffuse material that reads it, rather than by a material compiled
-per colour.
+`displayColor` is the placement's, from the instance table. Unbound geometry is
+shaded by one shared diffuse material that reads it, or the mesh's own
+`displayColor` primvar where that varies, rather than by a material compiled per
+colour.
+
+### Primvars
+
+A material reads geometry data it names, and hdClaude does not know the names
+beforehand. What is emitted for each such node is a lookup:
+
+```glsl
+vec4 hdclaude_primvar(uint name, uint components, vec4 fallback);
+int  hdclaude_primvar_int(uint name, int fallback);
+```
+
+`name` is the FNV-1a hash of the primvar's name, and `fallback` the node's own
+`default`. Each prototype carries a table of the primvars it has, and the kernel
+sets which prototype, primitive and point on it the lookup is for before it calls
+the material (`shaders/primvars.glsl`, `include/hdclaude/core/primvar.h`). So a
+program depends on its material alone and is compiled once, whatever it lands on.
+
+| Node | Reads |
+|---|---|
+| `geompropvalue` of any float, vector, colour, integer or boolean type | the primvar it names |
+| `UsdPrimvarReader_*` | the same, through the `geompropvalue` it wraps |
+| `texcoord` with `index` 0 | `st` |
+| `texcoord` with `index` *N* | `st`*N*: `st1`, `st2` |
+| `geomcolor` with `index` 0, or *N* | `displayColor`, or `displayColor`*N*, with alpha from `displayOpacity` |
+
+MaterialX numbers its sets of coordinates and colours and USD names them, and
+neither says how the two correspond, so the `N` in the last three rows is
+hdClaude's convention. A set of another name -- `map1` -- is read with a
+`geompropvalue`.
+
+- **Where from.** The prim's own primvar, inherited ones included, and then an
+  instance-rate one on the instancer above it, the nearest first.
+- **Interpolation.** All of USD's: constant, uniform, varying, vertex,
+  face-varying, and one value per instance. On a subdivision surface each is
+  refined by its own rule, and on curves vertex data goes through the basis and
+  varying data linearly along each segment. An integer that varies across a face
+  cannot be refined, since there is nothing between two of them; it is reported.
+- **Types are matched, not converted.** `color3` and `vector3` both read three
+  floats, as `color3f` and `float3` are one type in USD. Anything else -- a
+  `float` primvar read as a colour, an integer read as a float -- is reported once
+  for the prim and the default used.
+- **Absent** is not an error: the default is what it is for.
+- **Which are loaded.** Only those a bound material reads. The material's network
+  is scanned as it syncs, before it is compiled, because the prims that bind it
+  are synced in between. A material edited to read another primvar has its prims
+  synced again, by the render pass: Hydra does not accept the request during a
+  sync.
+
+`geompropvalueuniform`, by which a prim picks a file or a string, is not
+supported, and a material that has one is reported.
 
 **Every member is assigned.** The struct is a global, so a member the setter
 skips is not "left for the kernel to fill" — nothing else fills it, and the
-material reads an undefined value. A member with no argument to take, such as a
-primvar the mesh adapter does not carry, is assigned its type's zero. This was
+material reads an undefined value. A member with no argument to take is assigned
+its type's zero. This was
 found the hard way: the object-space position was skipped, so every material
 with a 3D procedural node — `fractal3d`, `noise3d`, `worleynoise3d`, anything
 authored in object space — shaded from undefined memory and rendered black.

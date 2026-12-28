@@ -2,6 +2,7 @@
 
 #include "hdclaude/core/curve_sweep.h"
 #include "material_compiler.h"
+#include "primvars.h"
 #include "ray_visibility.h"
 #include "render_param.h"
 #include "scene_store.h"
@@ -18,6 +19,8 @@
 
 #include "instancer.h"
 
+#include <algorithm>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -97,6 +100,92 @@ GfVec3f DisplayColor(HdSceneDelegate* delegate, const SdfPath& id)
         }
     }
     return GfVec3f(0.5f, 0.5f, 0.5f);
+}
+
+/// A curve set's evaluated polylines as the primitives they became: segments,
+/// or the rings of a swept tube or the rows of a ribbon, `perPoint` vertices to
+/// each point and `perSpan` triangles between two.
+struct CurveLayout {
+    const std::vector<int>& vertexCounts;
+    bool periodic = false;
+    bool segments = false;
+    std::size_t perPoint = 0;
+    std::size_t perSpan = 1;
+
+    std::size_t Spans(std::size_t curve) const
+    {
+        const auto count = static_cast<std::size_t>(vertexCounts[curve]);
+        return periodic ? count : count - 1;
+    }
+};
+
+CurveLayout MakeLayout(const std::vector<int>& vertexCounts, bool periodic,
+                       const hdclaude::MeshPrototype& prototype)
+{
+    CurveLayout layout{vertexCounts, periodic, prototype.IsCurve(), 0, 1};
+    if (layout.segments) {
+        return layout;
+    }
+    // A closed curve's first ring is repeated, so that the coordinate along it
+    // can reach one.
+    std::size_t rings = 0;
+    std::size_t spans = 0;
+    for (std::size_t curve = 0; curve < vertexCounts.size(); ++curve) {
+        spans += layout.Spans(curve);
+        rings += layout.Spans(curve) + 1;
+    }
+    layout.perPoint = rings == 0 ? 0 : prototype.VertexCount() / rings;
+    layout.perSpan = spans == 0 ? 0 : prototype.TriangleCount() / spans;
+    return layout;
+}
+
+/// One element per point of the polylines, laid out over their primitives: two
+/// per segment, or one per vertex.
+std::vector<std::uint32_t> OverPoints(const CurveLayout& layout,
+                                      const std::vector<std::uint32_t>& points,
+                                      std::size_t width)
+{
+    std::vector<std::uint32_t> out;
+    std::size_t base = 0;
+    const auto append = [&](std::size_t point) {
+        const auto from = points.begin() + static_cast<std::ptrdiff_t>(point * width);
+        out.insert(out.end(), from, from + static_cast<std::ptrdiff_t>(width));
+    };
+    for (std::size_t curve = 0; curve < layout.vertexCounts.size(); ++curve) {
+        const auto count = static_cast<std::size_t>(layout.vertexCounts[curve]);
+        if ((base + count) * width > points.size()) {
+            return {};
+        }
+        for (std::size_t span = 0; span < layout.Spans(curve); ++span) {
+            if (layout.segments) {
+                append(base + span);
+                append(base + (span + 1) % count);
+            }
+        }
+        for (std::size_t ring = 0;
+             !layout.segments && ring <= layout.Spans(curve); ++ring) {
+            for (std::size_t i = 0; i < layout.perPoint; ++i) {
+                append(base + ring % count);
+            }
+        }
+        base += count;
+    }
+    return out;
+}
+
+/// One element per curve, repeated for each of its primitives.
+std::vector<std::uint32_t> OverCurves(const CurveLayout& layout,
+                                      const std::vector<std::uint32_t>& curves,
+                                      std::size_t width)
+{
+    std::vector<std::uint32_t> out;
+    for (std::size_t curve = 0; curve < layout.vertexCounts.size(); ++curve) {
+        const auto from = curves.begin() + static_cast<std::ptrdiff_t>(curve * width);
+        for (std::size_t i = 0; i < layout.Spans(curve) * layout.perSpan; ++i) {
+            out.insert(out.end(), from, from + static_cast<std::ptrdiff_t>(width));
+        }
+    }
+    return out;
 }
 
 }  // namespace
@@ -389,6 +478,146 @@ void HdClaudeBasisCurves::Sync(HdSceneDelegate* sceneDelegate,
             param->SceneStore()->RemoveMesh(id);
             *dirtyBits = HdChangeTracker::Clean;
             return;
+        }
+    }
+
+    // --- Primvars -------------------------------------------------------------
+    //
+    // The curves' own `st` -- on hair, usually where the strand grows on the
+    // skin -- and whatever else the material reads by name. Evaluated with the
+    // points: vertex data through the basis, varying data linearly along each
+    // segment.
+    {
+        static const TfToken st("st");
+        static const TfToken uv("uv");
+        std::vector<hdclaude::PrimvarRead> reads =
+            param->SceneStore()->PrimvarsRead({entry.material});
+        entry.primvarReads = reads;
+        const auto have = [&](const TfToken& name) {
+            for (const HdInterpolation interpolation :
+                 {HdInterpolationConstant, HdInterpolationUniform,
+                  HdInterpolationVarying, HdInterpolationVertex}) {
+                for (const HdPrimvarDescriptor& descriptor :
+                     GetPrimvarDescriptors(sceneDelegate, interpolation)) {
+                    if (descriptor.name == name) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const hdclaude::PrimvarRead coordinates{
+            (have(st) || !have(uv) ? st : uv).GetString(), {2, false}};
+        reads.erase(std::remove(reads.begin(), reads.end(), coordinates),
+                    reads.end());
+        reads.push_back(coordinates);
+
+        const CurveLayout layout =
+            MakeLayout(evaluated.vertexCounts, periodic, entry.prototype);
+        const std::size_t primitives = entry.prototype.PrimitiveCount();
+        for (HdClaudePrimvar& primvar : HdClaudeFindPrimvars(
+                 sceneDelegate, id, GetInstancerId(), reads)) {
+            const std::size_t width = primvar.values.kind.components;
+            const bool isCoordinates = primvar.name == coordinates.name &&
+                                       primvar.values.kind == coordinates.kind;
+            hdclaude::PrimvarInterpolation over =
+                hdclaude::PrimvarInterpolation::Constant;
+            std::vector<std::uint32_t> values;
+            std::string why;
+            switch (primvar.interpolation) {
+                case HdInterpolationConstant:
+                    if (primvar.values.Count() == 1) {
+                        values = std::move(primvar.values.bits);
+                    }
+                    break;
+                case HdInterpolationInstance:
+                    over = hdclaude::PrimvarInterpolation::Instance;
+                    if (primvar.values.Count() == entry.transforms.size()) {
+                        values = std::move(primvar.values.bits);
+                    }
+                    break;
+                case HdInterpolationUniform:
+                    over = hdclaude::PrimvarInterpolation::Primitive;
+                    if (primvar.values.Count() == vertexCounts.size()) {
+                        values = OverCurves(layout, primvar.values.bits, width);
+                    }
+                    break;
+                case HdInterpolationFaceVarying:
+                    why = "it is face-varying, and curves have no faces";
+                    break;
+                default: {
+                    over = layout.segments ? hdclaude::PrimvarInterpolation::Corner
+                                           : hdclaude::PrimvarInterpolation::Vertex;
+                    if (primvar.values.kind.integer) {
+                        // An integer has nothing between two values, so it can
+                        // vary only where the curve's own points are the ends
+                        // of its segments.
+                        if (basis != hdclaude::CurveBasis::Linear) {
+                            why = "it is an integer that varies along a cubic "
+                                  "curve, whose segments end between its points";
+                        } else if (primvar.values.Count() == points.size() / 3) {
+                            values = OverPoints(layout, primvar.values.bits, width);
+                        }
+                        break;
+                    }
+                    primvar.values.SetFloats(hdclaude::EvaluateCurvePrimvar(
+                        vertexCounts, primvar.values.Floats(),
+                        static_cast<int>(width),
+                        primvar.interpolation == HdInterpolationVarying
+                            ? hdclaude::CurveInterpolation::Varying
+                            : hdclaude::CurveInterpolation::Vertex,
+                        basis, periodic, param->CurveSegmentSamples(), "values",
+                        &why));
+                    values = OverPoints(layout, primvar.values.bits, width);
+                    break;
+                }
+            }
+            if (values.empty()) {
+                HdClaudeReportPrimvar(
+                    id, primvar.name,
+                    !why.empty() ? why
+                                 : "it has " +
+                                       std::to_string(primvar.values.Count()) +
+                                       " values, which is not what the curves "
+                                       "need for its interpolation");
+                continue;
+            }
+            if (!isCoordinates) {
+                entry.prototype.primvars.push_back(
+                    HdClaudeMakePrimvar(primvar, over, std::move(values)));
+                continue;
+            }
+
+            // Coordinates have two layouts: one pair a primitive or a vertex,
+            // or one for each corner.
+            const bool segments = layout.segments;
+            bool perCorner = over == hdclaude::PrimvarInterpolation::Corner;
+            if (over == hdclaude::PrimvarInterpolation::Constant ||
+                over == hdclaude::PrimvarInterpolation::Instance ||
+                (!segments && over == hdclaude::PrimvarInterpolation::Primitive)) {
+                if (over == hdclaude::PrimvarInterpolation::Instance) {
+                    HdClaudeReportPrimvar(id, primvar.name,
+                                          "texture coordinates with one value an "
+                                          "instance are not supported");
+                    continue;
+                }
+                perCorner = !segments;
+                const std::size_t repeat = segments ? 1 : 3;
+                std::vector<std::uint32_t> spread;
+                spread.reserve(primitives * repeat * 2);
+                for (std::size_t i = 0; i < primitives * repeat; ++i) {
+                    const std::size_t from =
+                        over == hdclaude::PrimvarInterpolation::Constant ? 0
+                                                                         : i / repeat;
+                    spread.push_back(values[from * 2]);
+                    spread.push_back(values[from * 2 + 1]);
+                }
+                values = std::move(spread);
+            }
+            std::vector<float>& uvs = entry.prototype.uvs.Mutable();
+            uvs.resize(values.size());
+            std::memcpy(uvs.data(), values.data(), values.size() * sizeof(float));
+            entry.prototype.uvsPerCorner = perCorner;
         }
     }
 

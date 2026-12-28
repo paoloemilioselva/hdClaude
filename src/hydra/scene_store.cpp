@@ -73,6 +73,7 @@ void HdClaudeSceneStore::PublishMesh(const SdfPath& id, HdClaudeMeshEntry entry)
 {
     std::lock_guard<std::mutex> lock(_mutex);
     _meshes[id] = std::move(entry);
+    _primvarsAskedFor.erase(id);
     ++_revision;
 }
 
@@ -102,6 +103,7 @@ void HdClaudeSceneStore::RemoveMesh(const SdfPath& id)
 {
     std::lock_guard<std::mutex> lock(_mutex);
     if (_meshes.erase(id) > 0) {
+        _primvarsAskedFor.erase(id);
         ++_revision;
     }
 }
@@ -128,6 +130,66 @@ void HdClaudeSceneStore::PublishMaterial(const SdfPath& id, HdClaudeMaterialEntr
     entry.generation = ++_materialGeneration;
     _materials[id] = std::move(entry);
     ++_revision;
+}
+
+std::vector<hdclaude::PrimvarRead> HdClaudeSceneStore::PrimvarsRead(
+    const std::vector<SdfPath>& materials) const
+{
+    std::set<hdclaude::PrimvarRead> reads;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        for (const SdfPath& id : materials) {
+            const auto found = _materials.find(id);
+            if (found != _materials.end()) {
+                reads.insert(found->second.primvarReads.begin(),
+                             found->second.primvarReads.end());
+            }
+        }
+    }
+    return {reads.begin(), reads.end()};
+}
+
+std::vector<SdfPath> HdClaudeSceneStore::TakePrimsMissingPrimvars()
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_primvarsCheckedAt == _revision) {
+        return {};
+    }
+    _primvarsCheckedAt = _revision;
+
+    std::vector<SdfPath> missing;
+    const auto readBy =
+        [&](const SdfPath& id) -> const std::vector<hdclaude::PrimvarRead>* {
+        const auto found = _materials.find(id);
+        return found == _materials.end() || found->second.primvarReads.empty()
+                   ? nullptr
+                   : &found->second.primvarReads;
+    };
+    for (const auto& [path, mesh] : _meshes) {
+        std::set<hdclaude::PrimvarRead> wanted;
+        const auto add = [&](const SdfPath& material) {
+            if (const auto* reads = readBy(material)) {
+                wanted.insert(reads->begin(), reads->end());
+            }
+        };
+        add(mesh.material);
+        for (const SdfPath& material : mesh.subsetMaterials) {
+            add(material);
+        }
+        // What was loaded and is no longer read costs nothing: the tracer
+        // uploads only what a program reads.
+        if (std::includes(mesh.primvarReads.begin(), mesh.primvarReads.end(),
+                          wanted.begin(), wanted.end())) {
+            continue;
+        }
+        std::vector<hdclaude::PrimvarRead> asked(wanted.begin(), wanted.end());
+        std::vector<hdclaude::PrimvarRead>& before = _primvarsAskedFor[path];
+        if (before != asked) {
+            before = std::move(asked);
+            missing.push_back(path);
+        }
+    }
+    return missing;
 }
 
 std::vector<HdClaudePendingMaterial>
@@ -168,6 +230,7 @@ void HdClaudeSceneStore::CompletePendingMaterial(const SdfPath& id,
         return;
     }
     compiled.generation = generation;
+    compiled.primvarReads = std::move(found->second.primvarReads);
     found->second = std::move(compiled);
     ++_revision;
 }
@@ -556,7 +619,7 @@ hdclaude::Scene HdClaudeSceneStore::Snapshot(
             const hdclaude::CompiledMaterial& bound = materials[material];
             const std::size_t images =
                 bound.textureSlots.size() + bound.displaceTextureSlots.size();
-            if (images > 0 && _reportedMissingUvs.insert(path).second) {
+            if (images > 0 && bound.readsTexcoord && _reportedMissingUvs.insert(path).second) {
                 TF_WARN(
                     "hdClaude: mesh <%s> has no texture coordinates, and its "
                     "material samples %zu image(s)%s. Every sample reads the "

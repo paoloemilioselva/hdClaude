@@ -31,6 +31,7 @@
 #include <MaterialXGenShader/Util.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -143,7 +144,33 @@ CompiledMaterial CompileMaterial(
     material.thinWalled = AuthoredThinWalled(doc);
     // Last, because it flattens the bound shader in the document.
     material.cutoutOpacity = AuthoredCutoutOpacity(doc);
+    if (const auto* pt =
+            dynamic_cast<const PathTracerShaderGenerator*>(generator.get())) {
+        material.readsTexcoord = pt->ReadsTexcoord();
+        material.primvarReads.assign(pt->PrimvarReads().begin(),
+                                     pt->PrimvarReads().end());
+    }
     return material;
+}
+
+/// A material that emits primvar "tint", or (0, 0, 1) where there is none.
+CompiledMaterial MakePrimvarEmitter(mx::DocumentPtr libraries,
+                                    const GlslCompiler& compiler,
+                                    const std::string& shadeKernel,
+                                    const std::string& name)
+{
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(libraries);
+    mx::NodePtr read = AddNode(doc, "geompropvalue", "read", "color3");
+    SetValue(read, "geomprop", std::string("tint"));
+    SetValue(read, "default", mx::Color3(0.0f, 0.0f, 1.0f));
+    mx::NodePtr edf = AddNode(doc, "uniform_edf", "e", "EDF");
+    Connect(edf, "color", read);
+    mx::NodePtr surface = AddNode(doc, "surface", "s", "surfaceshader");
+    Connect(surface, "edf", edf);
+    mx::NodePtr material = AddNode(doc, "surfacematerial", "m", "material");
+    Connect(material, "surfaceshader", surface);
+    return CompileMaterial(doc, compiler, shadeKernel, name);
 }
 
 /// A diffuse material that also displaces, by a constant along the normal.
@@ -2352,6 +2379,152 @@ int main()
 
             CHECK(right.r > left.r * 1.5f);
             CHECK(top.g > bottom.g * 1.5f);
+        }
+
+        // --- Primvars reach the material that names them ---------------------
+        //
+        // A quad emitting a primvar, once for each layout a prototype can hold
+        // it in, a prototype without it, one that has it under another type,
+        // and one whose values are too many to be packed with the others.
+        if (Selected("Primvars reach the material that names them")) {
+            const CompiledMaterial emitter = MakePrimvarEmitter(
+                libraries, compiler, tracer.ShadeKernelSource(), "primvar");
+            CHECK(!emitter.spirv.empty());
+            CHECK_EQ(emitter.primvarReads.size(), std::size_t(1));
+            CHECK(!emitter.readsTexcoord);
+
+            const auto bits = [](std::initializer_list<float> values) {
+                std::vector<std::uint32_t> out(values.size());
+                std::memcpy(out.data(), values.begin(),
+                            values.size() * sizeof(float));
+                return out;
+            };
+            const auto draw = [&](const MeshPrimvar* primvar) {
+                MeshPrototype quad = MakeQuad();
+                if (primvar != nullptr) {
+                    quad.primvars.push_back(*primvar);
+                }
+                Scene scene;
+                // One of something else first, so that a placement counted from
+                // the scene's start and not the prototype's shows.
+                scene.prototypes.push_back(MakeQuad());
+                scene.prototypes.push_back(quad);
+                scene.instances.push_back(
+                    {0, Transform(0.1f, 0.1f, 1.0f, 50.0f, 0.0f, 0.0f), 0, true});
+                scene.instances.push_back(
+                    {1, Transform(1.0f, 2.0f, 1.0f, -1.0f, 0.0f, 0.0f), 0, true});
+                scene.instances.push_back(
+                    {1, Transform(1.0f, 2.0f, 1.0f, 1.0f, 0.0f, 0.0f), 0, true});
+                tracer.SetScene(scene, {emitter});
+                return tracer.Render(kWidth, kHeight, LookDownZ(2.2f), settings);
+            };
+            // The lower-right triangle and the upper-left of the first quad, and
+            // the same of the second.
+            const auto check = [&](const char* what, const MeshPrimvar* primvar,
+                                   const std::array<std::array<float, 3>, 4>& want) {
+                const std::vector<float> image = draw(primvar);
+                const float at[4][2] = {{0.45f, 0.25f}, {0.05f, 0.75f},
+                                        {0.95f, 0.25f}, {0.55f, 0.75f}};
+                for (int i = 0; i < 4; ++i) {
+                    const Pixel pixel = Window(image, at[i][0], at[i][1], 3);
+                    const bool ok = std::abs(pixel.r - want[i][0]) < 0.02f &&
+                                    std::abs(pixel.g - want[i][1]) < 0.02f &&
+                                    std::abs(pixel.b - want[i][2]) < 0.02f;
+                    if (!ok) {
+                        std::fprintf(stderr,
+                                     "  primvar %s at %d: %.3f %.3f %.3f, "
+                                     "should be %.3f %.3f %.3f\n",
+                                     what, i, pixel.r, pixel.g, pixel.b,
+                                     want[i][0], want[i][1], want[i][2]);
+                    }
+                    CHECK(ok);
+                }
+            };
+            using Colour = std::array<float, 3>;
+            // A pixel's colour is of a few wavelengths a sample.
+            const PathSettings shared = settings;
+            settings.samplesPerPixel = 512;
+            settings.maxBounces = 1;
+            const Colour none = {0.0f, 0.0f, 1.0f};
+            const Colour a = {0.9f, 0.2f, 0.1f};
+            const Colour b = {0.1f, 0.7f, 0.3f};
+
+            MeshPrimvar tint;
+            tint.name = "tint";
+            tint.kind = {3, false};
+            check("absent", nullptr, {none, none, none, none});
+
+            tint.interpolation = PrimvarInterpolation::Constant;
+            tint.values = bits({0.9f, 0.2f, 0.1f});
+            check("constant", &tint, {a, a, a, a});
+
+            tint.interpolation = PrimvarInterpolation::Primitive;
+            tint.values = bits({0.9f, 0.2f, 0.1f, 0.1f, 0.7f, 0.3f});
+            check("primitive", &tint, {a, b, a, b});
+
+            tint.interpolation = PrimvarInterpolation::Instance;
+            check("instance", &tint, {a, a, b, b});
+
+            tint.interpolation = PrimvarInterpolation::Corner;
+            tint.values = bits({0.9f, 0.2f, 0.1f, 0.9f, 0.2f, 0.1f, 0.9f, 0.2f, 0.1f,
+                                0.1f, 0.7f, 0.3f, 0.1f, 0.7f, 0.3f, 0.1f, 0.7f, 0.3f});
+            check("corner", &tint, {a, b, a, b});
+
+            tint.interpolation = PrimvarInterpolation::Vertex;
+            tint.values = bits({0.9f, 0.2f, 0.1f, 0.9f, 0.2f, 0.1f,
+                                0.9f, 0.2f, 0.1f, 0.9f, 0.2f, 0.1f});
+            check("vertex", &tint, {a, a, a, a});
+
+            tint.kind = {4, false};
+            tint.values = bits({1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1});
+            check("another type", &tint, {none, none, none, none});
+
+            // As many values as geometry has, in a buffer of their own.
+            MeshPrototype sheet;
+            const int across = 100;
+            std::vector<float> values;
+            for (int row = 0; row <= across; ++row) {
+                for (int column = 0; column <= across; ++column) {
+                    const float u = float(column) / float(across);
+                    const float v = float(row) / float(across);
+                    const float corner[] = {2.0f * u - 1.0f, 2.0f * v - 1.0f, 0.0f};
+                    sheet.positions.Mutable().insert(sheet.positions.Mutable().end(),
+                                                     corner, corner + 3);
+                    values.insert(values.end(), {u, v, 0.5f});
+                    if (row < across && column < across) {
+                        const auto at = static_cast<std::uint32_t>(
+                            row * (across + 1) + column);
+                        const std::uint32_t up = at + across + 1;
+                        for (const std::uint32_t index :
+                             {at, at + 1, up + 1, at, up + 1, up}) {
+                            sheet.indices.Mutable().push_back(index);
+                        }
+                    }
+                }
+            }
+            tint.kind = {3, false};
+            std::vector<std::uint32_t> many(values.size());
+            std::memcpy(many.data(), values.data(), values.size() * sizeof(float));
+            tint.values = std::move(many);
+            sheet.primvars.push_back(tint);
+            Scene scene;
+            scene.prototypes.push_back(sheet);
+            scene.instances.push_back(
+                {0, Transform(2.0f, 2.0f, 1.0f, 0.0f, 0.0f, 0.0f), 0, true});
+            tracer.SetScene(scene, {emitter});
+            const std::vector<float> image =
+                tracer.Render(kWidth, kHeight, LookDownZ(2.2f), settings);
+            const Pixel left = Window(image, 0.2f, 0.3f, 3);
+            const Pixel right = Window(image, 0.8f, 0.7f, 3);
+            std::printf("  primvar sheet left %.3f %.3f, right %.3f %.3f\n",
+                        left.r, left.g, right.r, right.g);
+            CHECK(left.r < 0.45f && left.g < 0.5f);
+            CHECK(right.r > 0.55f && right.g > 0.5f);
+            // Symmetric about the middle, whatever the camera's framing.
+            CHECK_NEAR(left.r + right.r, 1.0f, 0.03f);
+            CHECK_NEAR(left.g + right.g, 1.0f, 0.03f);
+            CHECK_NEAR(left.b, 0.5f, 0.02f);
+            settings = shared;
         }
 
         // --- The tangent follows the UVs, not the triangle's first edge ------
@@ -8591,6 +8764,10 @@ int main()
 #else
             setenv("HDCLAUDE_PROFILE_KERNELS", "1", 1);
 #endif
+            Scene scene;
+            scene.prototypes.push_back(MakeQuad());
+            scene.instances.push_back({0, Transform3x4{}, 0, true});
+            tracer.SetScene(scene, materials);
             PathSettings profiled;
             for (const std::uint32_t bounces : {2u, 12u, 3u}) {
                 profiled.maxBounces = bounces;

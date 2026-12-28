@@ -70,6 +70,10 @@ struct HdClaudeMeshEntry {
     /// How many instancers stand above it (HdClaudeInstancingDepth): 0 when
     /// it is placed only by its own transform. For render stats.
     std::uint32_t instancingDepth = 0;
+
+    /// The primvars its materials read when it was synced, in order: those
+    /// `prototype` was given, as far as the prim has them.
+    std::vector<hdclaude::PrimvarRead> primvarReads;
 };
 
 /// Where the one material for unbound geometry is published.
@@ -140,6 +144,10 @@ struct HdClaudeMaterialEntry {
     /// share a material index in the snapshot, so the GPU builds one pipeline
     /// and runs one shading dispatch for all of them rather than one each.
     std::string shareKey;
+    /// The primvars the network reads by name, known when it is published --
+    /// before it is compiled -- because the prims that bind it are synced in
+    /// between, and load the primvars it reads.
+    std::vector<hdclaude::PrimvarRead> primvarReads;
 };
 
 /// A pending material something visible binds, ready to be compiled.
@@ -313,6 +321,21 @@ class HdClaudeSceneStore {
     void RemoveSplats(const SdfPath& id);
 
     void PublishMaterial(const SdfPath& id, HdClaudeMaterialEntry entry);
+
+    /// The primvars read by name by any of `materials`, each once, in order. A
+    /// path with no material reads none.
+    std::vector<hdclaude::PrimvarRead> PrimvarsRead(
+        const std::vector<SdfPath>& materials) const;
+
+    /// The prims whose materials read a primvar the prim was not synced with: a
+    /// material edited since, or another one bound. Each is given once for what
+    /// it lacks, so a prim Hydra does not sync again -- one its pass excludes --
+    /// is not asked for on every frame.
+    ///
+    /// For the render pass, which asks Hydra for them again. Not for a sprim's
+    /// Sync, where the edit is seen first: Hydra refuses an invalidation while
+    /// it is syncing.
+    std::vector<SdfPath> TakePrimsMissingPrimvars();
     void RemoveMaterial(const SdfPath& id);
 
     /// True if a material prim of this path has been published.
@@ -452,6 +475,10 @@ class HdClaudeSceneStore {
     std::set<SdfPath> _reportedMissingUvs;
     std::map<SdfPath, HdClaudeMaterialEntry> _materials;
     std::uint64_t _materialGeneration = 0;
+    /// TakePrimsMissingPrimvars's: the revision it last looked at, and what it
+    /// asked for that has not been synced since.
+    std::uint64_t _primvarsCheckedAt = ~std::uint64_t(0);
+    std::map<SdfPath, std::vector<hdclaude::PrimvarRead>> _primvarsAskedFor;
     std::map<SdfPath, HdClaudeLightEntry> _lights;
     std::map<SdfPath, HdClaudeCullVolumeEntry> _cullVolumes;
     HdSceneIndexBaseRefPtr _sceneIndex;
