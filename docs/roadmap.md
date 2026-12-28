@@ -428,6 +428,7 @@ reversed.
 | 2026-12-26 | Caustic photons are sorted by cell once a sample's are traced, in cells one to two radii across | Following a list read 52 bytes at a time from all over the buffer, mostly for photons turned down on distance or wavelength. Costs 48 bytes a photon and 8 MB for the grid. Two to four radii across was faster for the honey ball and slower for the pool; half to one was slower for both |
 | 2026-12-26 | A walk draws its free flight before its ray and traces no farther | The boundary beyond the next collision is of no use to it. The estimate is the same and the noise is not, so the gallery was rendered again |
 | 2026-12-28 | A viewport can show the first samples after a change at a part of the resolution (`previewDownsample`), off by default | Paolo's request, for following the camera. A film of its own, thrown away, so that the finished frame does not depend on it. Values are repeated and not blended, because the same is done to depth and ids. Off until asked for: a scene that is fast already gains little and would flash coarse at every edit |
+| 2026-12-28 | `previewDownsample` is 4 by default in an interactive render | Paolo's decision. Following the camera is worth the coarse look at each edit, and the finished frame does not change. A render that is not interactive has none, and neither has one with Reconstruction, which no longer warns of it: nobody asked for a default |
 
 ## Open questions
 

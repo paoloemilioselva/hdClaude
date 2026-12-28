@@ -240,12 +240,12 @@ hdCodex findings at once — stale descriptors, forced device stalls, allocation
 churn, and a submission ring that could not overlap. See
 [lessons](lessons-from-hdcodex.md), D2/N3/N5.
 
-**A coarse first look, in the reference contract.** With `previewDownsample`
-(`HDCLAUDE_PREVIEW_DOWNSAMPLE`, 1 to 16) above its default of 1, the first
-`previewSamples` (`HDCLAUDE_PREVIEW_SAMPLES`, 4) samples after anything changes
-trace one pixel in that many along each axis, and every pixel shows the traced
-one under it, in the image and in the depth, picking and guide AOVs. A camera on
-the move restarts at every update, so all it shows is previews.
+**A coarse first look, in the reference contract.** The first `previewSamples`
+(`HDCLAUDE_PREVIEW_SAMPLES`, 4) samples after anything changes trace one pixel in
+`previewDownsample` (`HDCLAUDE_PREVIEW_DOWNSAMPLE`, 1 to 16, 4 by default) along
+each axis, and every pixel shows the traced one under it, in the image and in the
+depth, picking and guide AOVs. A camera on the move restarts at every update, so
+all it shows is previews. A downsample of 1 has none.
 
 - They are a film of their own. The full resolution starts from its first
   sample, so the finished frame is the one there would be without a preview,
@@ -255,9 +255,12 @@ the move restarts at every update, so all it shows is previews.
   as the pixels are, since each pixel gathers from that much more area.
 - The buffers stay the size of the whole frame, so going from one to the other
   allocates nothing.
-- There is none where nobody would see it: in a host that sets Hydra's
-  `enableInteractive` to false, as usdrecord does; nor with a reconstruction
-  backend, which chooses its own extents.
+- There is none where nobody would see it, in a host that sets Hydra's
+  `enableInteractive` to false, as usdrecord does. A batch host that does not say
+  so is given one before its frame, for the rays of a quarter of a sample at the
+  defaults, and what it saves is still the finished frame.
+- There is none with a reconstruction backend, which chooses its own extents.
+  That is not reported, because the preview is a default and not a request.
 
 ## 6. Resource rules
 

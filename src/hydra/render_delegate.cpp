@@ -994,11 +994,12 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         // The first look at a view that has just changed, so that a camera on
         // the move is followed: one pixel in this many along each axis, for
         // this many samples, and then the whole frame from its own first
-        // sample. 4 traces a sixteenth of the pixels; 1, the default, has no
-        // preview. The finished frame is the one there would be without it, and
-        // a host that keeps only that one, as usdrecord does, is given none.
+        // sample. 4, the default, traces a sixteenth of the pixels; 1 has no
+        // preview. The finished frame is the one there would be without it. A
+        // host that says it keeps only that one, as usdrecord does, is given
+        // none, and neither is a render with Reconstruction.
         {"Preview downsample", _tokens->previewDownsample,
-         VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_DOWNSAMPLE", 1))},
+         VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_DOWNSAMPLE", 4))},
         {"Preview samples", _tokens->previewSamples,
          VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_SAMPLES", 4))},
 

@@ -569,11 +569,10 @@ void HdClaudeRenderPass::ResolveCaustics(hdclaude::RenderSettings& settings)
     }
 }
 
-void HdClaudeRenderPass::ResolvePreview(bool reconstructing,
-                                        const std::string& reconstructionName)
+void HdClaudeRenderPass::ResolvePreview(bool reconstructing)
 {
     const int downsample =
-        _renderDelegate->GetRenderSetting<int>(_tokens->previewDownsample, 1);
+        _renderDelegate->GetRenderSetting<int>(_tokens->previewDownsample, 4);
     const int samples =
         _renderDelegate->GetRenderSetting<int>(_tokens->previewSamples, 4);
 
@@ -591,11 +590,9 @@ void HdClaudeRenderPass::ResolvePreview(bool reconstructing,
                   TfStringPrintf("%d preview samples is not a number of samples, so "
                                  "1 is used", samples);
     }
-    if (reconstructing && _previewDownsample > 1) {
-        report += std::string(report.empty() ? "" : "; ") +
-                  "the preview downsample is for a render without reconstruction, "
-                  "and Reconstruction \"" + reconstructionName +
-                  "\" chooses what to trace, so it is not used";
+    // A reconstruction backend chooses what to trace. Nothing is reported: a
+    // preview is the default, so most who use one never asked for the other.
+    if (reconstructing) {
         _previewDownsample = 1;
     }
     // A host that will keep only the finished frame says so: usdrecord does,
@@ -1141,7 +1138,7 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
-    ResolvePreview(reconstruction.on, reconstructionName);
+    ResolvePreview(reconstruction.on);
 
     // --- Framing --------------------------------------------------------------
     HdClaudeCameraResult cameraResult = HdClaudeMakeRenderCamera(

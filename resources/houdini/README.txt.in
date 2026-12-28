@@ -77,6 +77,11 @@ The viewport's Display Options and the Render Settings LOP show hdClaude's
 settings. Each is also an HDCLAUDE_* environment variable; see
 docs/building.md in the repository.
 
+After any change, a viewport shows its first samples at a quarter of the
+resolution each way, so that it follows the camera, and then starts the whole
+frame. Set Preview downsample, under Sampling, to 1 to turn that off, or to 2 for
+a finer first look.
+
 Compiled shaders are cached on disk, so the first render of a new material
 takes longer than the ones after it.
 

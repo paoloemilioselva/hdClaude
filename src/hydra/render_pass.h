@@ -228,10 +228,10 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// The preview settings: how many pixels each way one is traced for, one
     /// where there is to be no preview, and how many samples it lasts.
     static constexpr int kMostPreviewDownsample = 16;
-    std::uint32_t _previewDownsample = 1;
+    std::uint32_t _previewDownsample = 4;
     std::uint32_t _previewSamples = 4;
     std::string _reportedPreview;
-    void ResolvePreview(bool reconstructing, const std::string& reconstructionName);
+    void ResolvePreview(bool reconstructing);
     std::string _reportedTextureBudget;
     bool _reportedMetersPerUnit = false;
     std::string _reportedUnavailable;

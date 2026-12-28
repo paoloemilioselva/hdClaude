@@ -46,7 +46,7 @@
         label   "Preview downsample"
         type    int
         size    1
-        default { 1 }
+        default { 4 }
         parmtag { "spare_category" "Sampling" }
         parmtag { "uiscope" "viewport" }
         parmtag { "usdvaluetype" "int" }

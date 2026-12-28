@@ -1,9 +1,11 @@
 """A viewport's first look at a view is coarse, soon, and gone without trace.
 
-With `previewDownsample` above one, the first `previewSamples` samples after
-anything changes are traced at a part of the resolution. Through one
-UsdImagingGL.Engine, whose camera is moved as a viewport's is:
+With `previewDownsample` above one, as it is by default, the first
+`previewSamples` samples after anything changes are traced at a part of the
+resolution. Through a UsdImagingGL.Engine, whose camera is moved as a viewport's
+is:
 
+  default   a viewport that asks for nothing has one, a quarter each way
   moving    every update of a camera on the move is a preview, and traces the
             pixels a preview has
   shown     a preview fills the frame, in blocks, with the picture that is there
@@ -29,6 +31,8 @@ os.environ["HDCLAUDE_RECONSTRUCTION"] = "off"
 os.environ["HDCLAUDE_DENOISER"] = "off"
 os.environ["HDCLAUDE_SAMPLES_PER_PIXEL"] = str(SAMPLES)
 os.environ["HDCLAUDE_SAMPLES_PER_FRAME"] = "2"
+for name in ("HDCLAUDE_PREVIEW_DOWNSAMPLE", "HDCLAUDE_PREVIEW_SAMPLES"):
+    os.environ.pop(name, None)
 
 from pxr import Gf, Usd, UsdGeom, UsdImagingGL, UsdLux
 
@@ -134,11 +138,21 @@ def main():
                 for y in range(image.height())]
 
     # Without a preview, and what the rest is held against.
-    plain = make_engine()
+    plain = make_engine(previewDownsample=1)
     look(plain, frustum_at(0.0))
-    check(settle(plain) == 0, "no preview unless one is asked for")
+    check(settle(plain) == 0, "no preview with a downsample of 1")
     reference = pixels("plain")
     del plain
+
+    unasked = make_engine()
+    look(unasked, frustum_at(0.0))
+    first = update(unasked)
+    check(first == (1, 2 * -(-WIDTH // 4) * -(-HEIGHT // 4)),
+          "default: a quarter each way, %s" % (first,))
+    # Four samples at two an update: one preview more, and then the frame.
+    check(settle(unasked) == 1, "default: for four samples")
+    check(pixels("default") == reference, "default: and the same frame")
+    del unasked
 
     engine = make_engine(previewDownsample=FACTOR, previewSamples=2)
     part = -(-WIDTH // FACTOR) * -(-HEIGHT // FACTOR)
@@ -209,7 +223,7 @@ def main():
     check(pixels("resized") == reference, "resized: and ends the same")
     del engine
 
-    batch = make_engine(previewDownsample=FACTOR, enableInteractive=False)
+    batch = make_engine(enableInteractive=False)
     look(batch, frustum)
     check(settle(batch) == 0, "batch: none for a host that is not interactive")
     check(pixels("batch") == reference, "batch: and the same frame")
