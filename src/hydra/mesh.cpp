@@ -308,22 +308,7 @@ std::vector<int> HdClaudePtexEdgeRates(
     const auto triangleCount = [&rates, &faces]() {
         std::size_t total = 0;
         for (std::size_t face = 0; face < faces.size(); ++face) {
-            int inner = 1;
-            int perimeter = 0;
-            for (int side = 0; side < 4; ++side) {
-                const int rate = rates[face * 4 + static_cast<std::size_t>(side)];
-                inner = std::max(inner, rate);
-                perimeter += rate;
-            }
-            // The interior grid plus the ring that stitches it to the sides:
-            // (inner-2)^2 quads and roughly the perimeter plus that ring in
-            // triangles. An estimate, and a generous one, which is what a
-            // budget wants to be.
-            const int span = std::max(inner - 1, 0);
-            const int interior = std::max(span - 1, 0);
-            total += static_cast<std::size_t>(interior) * interior * 2 +
-                     static_cast<std::size_t>(perimeter) +
-                     static_cast<std::size_t>(4 * span);
+            total += hdclaude::QuadTriangleCount(&rates[face * 4]);
         }
         return total;
     };

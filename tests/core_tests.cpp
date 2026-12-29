@@ -2394,6 +2394,13 @@ void TestQuadTessellationCoversItsDomain()
         CHECK(!degenerate);
     }
 
+    // A long thin face is cut along its length and not as finely across.
+    {
+        const int rates[4] = {2, 128, 2, 128};
+        CHECK_EQ(TessellateQuad(rates).TriangleCount(), std::size_t(512));
+        CHECK_EQ(hdclaude::QuadTriangleCount(rates), std::size_t(512));
+    }
+
     // Every combination of rates up to eight, which is 4096 quads and covers
     // every ordering of finer and coarser sides there is.
     const int choices[] = {1, 2, 4, 8, 3, 5};
@@ -2411,6 +2418,10 @@ void TestQuadTessellationCoversItsDomain()
                     if (!mesh.Valid()) {
                         anyBadIndex = true;
                         continue;
+                    }
+                    if (mesh.TriangleCount() !=
+                        hdclaude::QuadTriangleCount(rates)) {
+                        anyBadIndex = true;
                     }
                     bool degenerate = false;
                     worstArea = std::max(

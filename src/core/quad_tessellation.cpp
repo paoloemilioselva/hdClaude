@@ -20,6 +20,19 @@ void OnSide(int side, float t, float* u, float* v)
     *v = from[1] + (to[1] - from[1]) * t;
 }
 
+/// How finely the inside is cut along u and along v: each at the larger of the
+/// two sides that run its way. With anything cut at all there is at least one
+/// point inside, for the sides to be stitched to.
+void InnerRates(const int rate[4], int* across, int* up)
+{
+    *across = std::max(rate[0], rate[2]);
+    *up = std::max(rate[1], rate[3]);
+    if (*across > 1 || *up > 1) {
+        *across = std::max(*across, 2);
+        *up = std::max(*up, 2);
+    }
+}
+
 }  // namespace
 
 int EdgeTessellationRate(float lengthInPixels, float targetPixels)
@@ -41,16 +54,38 @@ int EdgeRateForLevel(int level)
     return std::clamp(1 << clamped, 1, kMaxEdgeRate);
 }
 
+std::size_t QuadTriangleCount(const int edgeRates[4])
+{
+    int rate[4];
+    std::size_t perimeter = 0;
+    for (int side = 0; side < 4; ++side) {
+        rate[side] = std::clamp(edgeRates[side], 1, kMaxEdgeRate);
+        perimeter += static_cast<std::size_t>(rate[side]);
+    }
+    int across = 1;
+    int up = 1;
+    InnerRates(rate, &across, &up);
+    if (across < 2) {
+        return 2;
+    }
+    // The grid inside, and between it and the sides one triangle for every
+    // segment of either.
+    const auto i = static_cast<std::size_t>(across - 2);
+    const auto j = static_cast<std::size_t>(up - 2);
+    return 2 * i * j + perimeter + 2 * (i + j);
+}
+
 QuadTessellation TessellateQuad(const int edgeRates[4])
 {
     QuadTessellation result;
 
     int rate[4];
-    int inner = 1;
     for (int side = 0; side < 4; ++side) {
         rate[side] = std::clamp(edgeRates[side], 1, kMaxEdgeRate);
-        inner = std::max(inner, rate[side]);
     }
+    int across = 1;
+    int up = 1;
+    InnerRates(rate, &across, &up);
 
     const auto addSample = [&result](float u, float v) {
         const auto index = static_cast<std::uint32_t>(result.SampleCount());
@@ -93,7 +128,7 @@ QuadTessellation TessellateQuad(const int edgeRates[4])
     result.boundarySamples = result.SampleCount();
 
     // Every side one segment: the domain is its four corners and nothing else.
-    if (inner < 2) {
+    if (across < 2) {
         addTriangle(boundary[0], boundary[1], boundary[2]);
         addTriangle(boundary[0], boundary[2], boundary[3]);
         return result;
@@ -101,24 +136,28 @@ QuadTessellation TessellateQuad(const int edgeRates[4])
 
     // --- The interior grid ----------------------------------------------------
     //
-    // The points strictly inside, at the largest of the four rates: (i, j) over
-    // 1..inner-1 on each axis. Its own border is what the sides are stitched
-    // to, and everything within that border is a regular grid of quads.
-    const int span = inner - 1;
-    std::vector<std::uint32_t> grid(static_cast<std::size_t>(span) * span);
-    for (int j = 0; j < span; ++j) {
-        for (int i = 0; i < span; ++i) {
-            const float u = static_cast<float>(i + 1) / static_cast<float>(inner);
-            const float v = static_cast<float>(j + 1) / static_cast<float>(inner);
-            grid[static_cast<std::size_t>(j) * span + i] = addSample(u, v);
+    // The points strictly inside, each axis at the larger rate of the two sides
+    // along it. Its own border is what the sides are stitched to, and
+    // everything within that border is a regular grid of quads.
+    //
+    // One rate for both axes would cut a long thin face as finely across as
+    // along: a hundred times the triangles, for a face no better described.
+    const int columns = across - 1;
+    const int rows = up - 1;
+    std::vector<std::uint32_t> grid(static_cast<std::size_t>(rows) * columns);
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
+            const float u = static_cast<float>(i + 1) / static_cast<float>(across);
+            const float v = static_cast<float>(j + 1) / static_cast<float>(up);
+            grid[static_cast<std::size_t>(j) * columns + i] = addSample(u, v);
         }
     }
-    const auto at = [&grid, span](int i, int j) {
-        return grid[static_cast<std::size_t>(j) * span + i];
+    const auto at = [&grid, columns](int i, int j) {
+        return grid[static_cast<std::size_t>(j) * columns + i];
     };
 
-    for (int j = 0; j + 1 < span; ++j) {
-        for (int i = 0; i + 1 < span; ++i) {
+    for (int j = 0; j + 1 < rows; ++j) {
+        for (int i = 0; i + 1 < columns; ++i) {
             addTriangle(at(i, j), at(i + 1, j), at(i + 1, j + 1));
             addTriangle(at(i, j), at(i + 1, j + 1), at(i, j + 1));
         }
@@ -135,14 +174,15 @@ QuadTessellation TessellateQuad(const int edgeRates[4])
     // pair that side e-1's ends on, so the wedge between them is covered by the
     // first triangle of one and the last of the other.
     const auto innerRun = [&](int side) {
+        const int length = side % 2 == 0 ? columns : rows;
         std::vector<std::uint32_t> run;
-        run.reserve(static_cast<std::size_t>(span));
-        for (int k = 0; k < span; ++k) {
+        run.reserve(static_cast<std::size_t>(length));
+        for (int k = 0; k < length; ++k) {
             switch (side) {
                 case 0: run.push_back(at(k, 0)); break;
-                case 1: run.push_back(at(span - 1, k)); break;
-                case 2: run.push_back(at(span - 1 - k, span - 1)); break;
-                default: run.push_back(at(0, span - 1 - k)); break;
+                case 1: run.push_back(at(columns - 1, k)); break;
+                case 2: run.push_back(at(columns - 1 - k, rows - 1)); break;
+                default: run.push_back(at(0, rows - 1 - k)); break;
             }
         }
         return run;
@@ -161,7 +201,7 @@ QuadTessellation TessellateQuad(const int edgeRates[4])
 
         const std::vector<std::uint32_t> in = innerRun(side);
         const int outerSteps = rate[side];
-        const int innerSteps = span - 1;
+        const int innerSteps = static_cast<int>(in.size()) - 1;
 
         std::size_t o = 0;
         std::size_t i = 0;

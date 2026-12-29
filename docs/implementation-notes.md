@@ -10143,6 +10143,16 @@ refined as before, from the whole.
 And nothing is refined before there is a view to do it for. The first `Sync` comes
 before the first camera, and used to refine all of it evenly, to be thrown away.
 
+Long thin faces showed two more faults. A twig's faces are 12 cm long and 3 mm wide.
+At 64 cuts a side, the most there were, they were cut finely across and coarsely
+along, and the bark's relief was drawn out into grooves; a side may now be cut 256
+times. That alone made a 40 year old trunk worse: the inside of a face was cut at the
+largest of its four rates both ways, so a few thin faces used up the budget and the
+trunk was held to 16, in triangular pits. Each direction now has the larger rate of
+the two sides along it. The trunk gets 128, nothing is held back, and the render took
+150 s and not 198. The budget counts triangles with `QuadTriangleCount`, which is
+exact and tested against what is made.
+
 `displaced_subdivision.py` has a case with several batches and a crease across them.
 
 **Found besides.** On Windows a host's `TfSetenv` reaches the settings hdClaude

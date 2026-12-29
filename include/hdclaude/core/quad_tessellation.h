@@ -60,7 +60,7 @@ struct QuadTessellation {
 /// Not a quality limit -- the face budget is what limits quality -- but a
 /// bound on what one face can ask for before anything has a chance to refuse,
 /// the same role `kHdClaudeMaxSubdivisionLevel` plays for a level.
-inline constexpr int kMaxEdgeRate = 64;
+inline constexpr int kMaxEdgeRate = 256;
 
 /// How many segments an edge of `lengthInPixels` should be cut into so that
 /// each is about `targetPixels` long.
@@ -96,11 +96,16 @@ int EdgeRateForLevel(int level);
 /// the order a quad's vertices are given.
 ///
 /// Every rate is clamped to [1, `kMaxEdgeRate`]. The interior is a regular
-/// grid at the largest of the four rates, stitched to each side by a walk that
+/// grid, each axis at the larger rate of the two sides along it (and at least
+/// two, once any side is cut), stitched to each side by a walk that
 /// advances whichever of the two has the nearer next sample; the corners fall
 /// out of that walk rather than being special-cased, because each side's walk
 /// begins and ends on the same pair the neighbouring side's does.
 QuadTessellation TessellateQuad(const int edgeRates[4]);
+
+/// How many triangles `TessellateQuad` makes of these rates, for a budget to be
+/// kept without making them.
+std::size_t QuadTriangleCount(const int edgeRates[4]);
 
 }  // namespace hdclaude
 
