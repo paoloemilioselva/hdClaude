@@ -940,11 +940,13 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         entry.transforms);
     const int subdivisionLevel = choice.level;
 
-    if (choice.budgetClamped && HdClaudeWantsSubdivision(topology)) {
+    if (choice.budgetClamped && !tessellation.perFace &&
+        HdClaudeWantsSubdivision(topology)) {
         // The one clamp worth a warning: it is the machine refusing, it names
         // a mesh, and it is actionable -- raise the budget, or accept that
         // this mesh is as fine as it is going to get. Not for a mesh whose
-        // scheme is `none`: it is never refined, so nothing held it back.
+        // scheme is `none`: it is never refined, so nothing held it back. Nor
+        // where each face has a rate of its own, which has a budget of its own.
         TF_WARN(
             "hdClaude: mesh <%s> asked to be refined to level %d and was held "
             "at %d by the face budget of %zu; its control cage has %zu faces",
@@ -1006,10 +1008,14 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
     const bool wantsSubdivision = HdClaudeWantsSubdivision(topology);
     const bool perFace = tessellation.perFace && wantsSubdivision &&
                          tessellation.level > 0;
+    // Before the first view there is nothing to take rates from, and the first
+    // one brings every mesh back here. So nothing is made of a cage meanwhile
+    // that would only be thrown away, which for millions of faces is minutes.
+    const bool awaitsView = perFace && !param->TessellationCamera().valid;
     _refinementFollowsPlacement =
         wantsSubdivision && (tessellation.adaptive || perFace);
 
-    if (perFace || (subdivisionLevel > 0 && wantsSubdivision)) {
+    if (!awaitsView && (perFace || (subdivisionLevel > 0 && wantsSubdivision))) {
         // Timed here rather than inside the refiner, because what a caller
         // wants to know is what refinement cost *this prim*, and the refiner is
         // a free function with no notion of which prim it is serving.

@@ -12,7 +12,9 @@ and a pinch of very uneven sizes, and is off centre round the camera, so that
 its rates are as different as they get.
 
 Rendered with one level for the whole mesh and with a rate for each side, and
-with a displacement checked to have moved it.
+with a displacement checked to have moved it. And once more with as many faces
+as are refined in several batches, with a creased ring across them: a batch has
+only its part of the cage, and has to come to the same side as the next one.
 
 Usage: python displaced_subdivision.py <output directory>
 Runs in the OpenUSD environment, like primvars.py.
@@ -20,6 +22,7 @@ Runs in the OpenUSD environment, like primvars.py.
 
 import math
 import os
+import re
 import subprocess
 import sys
 
@@ -29,11 +32,14 @@ CONFIGURATIONS = {
                  "HDCLAUDE_SUBDIVISION_LEVEL": "3",
                  "HDCLAUDE_SUBDIVISION_EDGE_PIXELS": "6"},
 }
+CONFIGURATIONS["batches"] = CONFIGURATIONS["per-face"]
+# Faces round and from end to end. The second has 22,240, and a batch 16,384.
+CAGES = {"batches": (160, 140)}
 SIZE = 512
 SKY = 100.0
 
 
-def build(path):
+def build(path, around, rings):
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
     types = Sdf.ValueTypeNames
 
@@ -56,7 +62,6 @@ def build(path):
 
     # A ball of quads in rings with a fan of triangles at each end; every other
     # quad of one ring is cut in two.
-    around, rings = 8, 6
     points, counts, indices = [], [], []
     for ring in range(rings):
         tilt = math.pi * ((ring + 1) / (rings + 1)) ** 1.6
@@ -87,10 +92,15 @@ def build(path):
     mesh.CreateFaceVertexIndicesAttr(indices)
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.catmullClark)
     mesh.CreateDoubleSidedAttr(True)
+    ring = 3 * around
+    mesh.CreateCreaseIndicesAttr([ring + i for i in range(around)] + [ring])
+    mesh.CreateCreaseLengthsAttr([around + 1])
+    mesh.CreateCreaseSharpnessesAttr([2.5])
     # What the displacement reads, given as a value a point.
     UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
         "much", types.FloatArray, UsdGeom.Tokens.varying).Set(
-            [0.05 + 0.1 * (i % 3) for i in range(len(points))])
+            [(0.05 + 0.1 * (i % 3)) * min(1.0, 16 / around)
+             for i in range(len(points))])
 
     material = UsdShade.Material.Define(stage, "/material")
 
@@ -130,13 +140,13 @@ def build(path):
 def main():
     output = sys.argv[1]
     os.makedirs(output, exist_ok=True)
-    stage = os.path.join(output, "displaced_subdivision.usda")
-    build(stage)
 
     usdrecord = os.path.join(os.environ["USDROOT"], "bin", "usdrecord")
     tool = os.environ.get("HDCLAUDE_IMAGE_DIFF", "hdClaudeImageDiff")
     running = []
     for name, settings in CONFIGURATIONS.items():
+        stage = os.path.join(output, "displaced_subdivision_%s.usda" % name)
+        build(stage, *CAGES.get(name, (8, 6)))
         for camera in ("ahead", "behind", "outside"):
             image = os.path.join(output, "%s_%s.exr" % (name, camera))
             if os.path.exists(image):
@@ -171,8 +181,12 @@ def main():
             wrong.append("the sky shows through")
         if "displaced '/ball' by" not in said:
             wrong.append("it was not displaced")
-        if name == "per-face" and "per-face, " not in said:
-            wrong.append("it was not refined face by face")
+        if name != "uniform":
+            gap = re.search(r"per-face, .* worst seam gap (\S+);", said)
+            if gap is None:
+                wrong.append("it was not refined face by face")
+            elif float(gap.group(1)) > 1e-5:
+                wrong.append("two faces are %s apart at their side" % gap.group(1))
         failures += bool(wrong)
         print("%s  %s, %s: mean %g%s" % ("FAIL" if wrong else "ok  ", name, camera,
                                          light, "".join("; " + w for w in wrong)))

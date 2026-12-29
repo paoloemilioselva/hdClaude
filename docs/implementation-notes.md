@@ -10121,3 +10121,30 @@ hole. The old code let in 0.014 of 100.
 The ball has to be black. With a grey one some light gets in without any hole,
 1.8 of 100 with displacement and 0.04 without: rays that bounce by the
 shading normal can start below the surface. **That is not fixed.**
+
+---
+
+## 2026-12-30 — A patch table for a whole large cage is more than a machine has
+
+**Expected.** Per-face refinement costs what it makes, and the face budget
+bounds that.
+
+**Actually true.** It also costs what the cage is. Round an irregular corner a
+patch is a Gregory cap whose points are stencils, and a face with some came to
+about 20 KB. A tree of 40 years is a cage of five million faces, most of them so:
+more than 32 GB, however few triangles were asked for.
+
+**Changed.** Faces are refined in batches of 16,384, twelve at once. Each has its
+own faces and the ring round them, cut out as a cage of its own (`CagePiece`):
+a patch depends on nothing else, so it is the same patch. That tree takes 13 GB in
+all, and 128 s from file to picture, and before there was none. A mesh that is one batch is
+refined as before, from the whole.
+
+And nothing is refined before there is a view to do it for. The first `Sync` comes
+before the first camera, and used to refine all of it evenly, to be thrown away.
+
+`displaced_subdivision.py` has a case with several batches and a crease across them.
+
+**Found besides.** On Windows a host's `TfSetenv` reaches the settings hdClaude
+reads with `TfGetenvInt` and not those it reads with `EnvironmentFlag`, which is
+`getenv`. Set from outside the process both work. `_putenv_s` reaches both.
