@@ -2666,6 +2666,61 @@ int main()
             CHECK_NEAR(centre.b, 0.8, 0.05);
         }
 
+        // --- A normal that leans away from the viewer --------------------------
+        //
+        // On a smooth-shaded bump seen at a low angle the interpolated normal
+        // tilts past the viewer's horizon while the triangle still faces them.
+        // A closure turns such a normal to face the viewer, which is right for
+        // the back of a surface and here points it into the ground: every
+        // direction it samples is below the surface, and the far side of each
+        // ripple is a black dash. The furnace says what it should be: near the
+        // albedo, as the triangles beside it are.
+        if (Selected("A normal that leans away from the viewer")) {
+            // With a gloss over it too, which takes most of the light edge on.
+            const CompiledMaterial soil = MakeThinWalledSurface(
+                libraries, compiler, tracer.ShadeKernelSource(), "soil",
+                {{"specular_weight", 0.25f}, {"specular_roughness", 0.92f}}, false);
+            CHECK(!soil.spirv.empty());
+            const auto seen = [&](float lean, const CompiledMaterial& of) {
+                MeshPrototype quad = MakeQuad();
+                quad.normals.clear();
+                for (int i = 0; i < 4; ++i) {
+                    quad.normals.insert(quad.normals.end(),
+                                        {-std::sin(lean), 0.0f, std::cos(lean)});
+                }
+                Scene scene;
+                scene.prototypes.push_back(quad);
+                scene.instances.push_back({0, Transform3x4{}, 0, true});
+                tracer.SetScene(scene, {of});
+
+                PathSettings furnace;
+                furnace.samplesPerPixel = 256;
+                furnace.maxBounces = 2;
+                for (int i = 0; i < 3; ++i) {
+                    furnace.environmentColor[i] = 1.0f;
+                    furnace.sunRadiance[i] = 0.0f;
+                }
+                // Five degrees above the plane, towards its middle.
+                const float low = 5.0f * 3.14159265f / 180.0f;
+                const float eye[3] = {4.0f * std::cos(low), 0.0f, 4.0f * std::sin(low)};
+                const float forward[3] = {-eye[0], -eye[1], -eye[2]};
+                return Window(tracer.Render(kWidth, kHeight,
+                                            LookAlong(eye, forward, 0.01f), furnace),
+                              0.5f, 0.5f, 12).r;
+            };
+            const float degree = 3.14159265f / 180.0f;
+            const float flat = seen(0.0f, materials[0]);   // albedo 0.8, grey
+            const float past = seen(10.0f * degree, materials[0]);
+            const float flatSoil = seen(0.0f, soil);
+            const float pastSoil = seen(10.0f * degree, soil);
+            std::printf("  matte %.4f, leaning past the horizon %.4f; "
+                        "with a gloss %.4f and %.4f\n",
+                        flat, past, flatSoil, pastSoil);
+            CHECK_NEAR(flat, 0.8, 0.05);
+            CHECK_NEAR(past, flat, 0.03);
+            CHECK_NEAR(pastSoil, flatSoil, 0.1);
+        }
+
         // --- A dielectric reflects exactly its Fresnel share ------------------
         //
         // What a glass ball is right or wrong by. A smooth dielectric viewed

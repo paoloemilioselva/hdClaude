@@ -10072,3 +10072,16 @@ different.
 that were right: a surface that only emits still has noise in its colour, because
 each sample carries a few wavelengths. Radiance has to be averaged over some
 thousands of samples before it is compared with a number.
+
+## 2026-12-29 -- Black dashes on bumpy ground
+
+A terrain of seventeen million polygons had short black lines on the far side of
+every small ripple, seen at a low angle. The interpolated normal there leans past
+the viewer's horizon while the triangle still faces them, and a closure's
+`mx_forward_facing_normal` turned it round, into the ground. `surface_point.glsl`
+now tilts such a normal back until it is just visible, on the side of the viewer
+its triangle is on. Tilting it further, until a mirror there would clear the
+surface, gave the same picture and changes more normals. Turning it as before is still right for a surface seen from
+behind, and that has not changed. It is a change to every silhouette of a smooth
+mesh, by a pixel or less where the mesh is fine. A normal map can still lean one
+past the horizon.

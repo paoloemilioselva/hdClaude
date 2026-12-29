@@ -11,6 +11,25 @@
 #ifndef HDCLAUDE_SURFACE_POINT_GLSL
 #define HDCLAUDE_SURFACE_POINT_GLSL
 
+/// The interpolated normal, on the same side of the viewer as the triangle.
+///
+/// On a smooth-shaded bump seen at a low angle it tilts past the viewer's
+/// horizon while the triangle itself still faces them. A closure turns a normal
+/// like that round, which is what it should do for the back of a surface, and
+/// here points it into the ground: all it samples is below the surface, and the
+/// far side of every ripple renders as a black dash. So it is tilted back just
+/// far enough to be seen, which joins on to the normals beside it.
+///
+/// It stays the true normal, not one turned to the viewer: where the triangle
+/// is seen from behind, so is this.
+vec3 hdclaude_visible_normal(vec3 N, vec3 geometricNormal, vec3 V)
+{
+    float side = dot(geometricNormal, V) < 0.0 ? -1.0 : 1.0;
+    float facing = side * dot(N, V);
+    const float kLeast = 1.0e-3;
+    return facing >= kLeast ? N : normalize(N + side * (kLeast - facing) * V);
+}
+
 /// Interpolated geometry at a hit.
 ///
 /// The normals are the *true* ones, not turned to face the viewer. A closure
@@ -236,7 +255,9 @@ SurfacePoint hdclaude_reconstruct(ivec4 record, vec3 rayDirection, vec3 hitPosit
         }
         objectShading = normalize(objectShading);
     }
-    point.shadingNormal = normalize(normalMatrix * objectShading);
+    point.shadingNormal = hdclaude_visible_normal(
+        normalize(normalMatrix * objectShading), point.geometricNormal,
+        -rayDirection);
 
     // The viewer-facing copy, for ray offsets and light-side tests. The true
     // normals above are left alone; see the note on SurfacePoint.
