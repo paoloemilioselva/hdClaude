@@ -190,22 +190,10 @@ std::vector<int> HdClaudePtexEdgeRates(
         }
     };
 
-    // Each distinct corner positioned once. A corner is shared by up to four
-    // ptex faces and the arithmetic has to be the same for all of them, which
-    // caching guarantees rather than merely encourages.
-    std::map<std::pair<int, int>, std::array<float, 3>> positions;
+    const HdClaudePtexCorners corners(topology, points);
     const auto positionOf = [&](const HdClaudePtexCorner& corner) {
-        const std::pair<int, int> key{static_cast<int>(corner.kind),
-                                      corner.index};
-        const auto found = positions.find(key);
-        if (found != positions.end()) {
-            return found->second;
-        }
-        float local[3] = {0.0f, 0.0f, 0.0f};
-        HdClaudePtexCornerPosition(topology, points, corner, local);
         std::array<float, 3> world{};
-        toWorld(local, world.data());
-        positions.emplace(key, world);
+        toWorld(corners.Position(corner), world.data());
         return world;
     };
 
@@ -216,12 +204,23 @@ std::vector<int> HdClaudePtexEdgeRates(
     const int floorRate = hdclaude::EdgeRateForLevel(settings.offScreenLevel);
 
     rates.assign(faces.size() * 4, 1);
+    // What the budget may take each down to. A quad's side that another face
+    // has in halves is at least one step for each.
+    std::vector<int> least(rates.size(), 1);
     for (std::size_t face = 0; face < faces.size(); ++face) {
         for (int side = 0; side < 4; ++side) {
-            const std::array<float, 3> from =
-                positionOf(faces[face].corners[side]);
-            const std::array<float, 3> to =
-                positionOf(faces[face].corners[(side + 1) % 4]);
+            // Half an edge is measured as the edge it is half of, because a
+            // quad on the other side of it has the whole.
+            HdClaudePtexCorner ends[2] = {faces[face].corners[side],
+                                          faces[face].corners[(side + 1) % 4]};
+            const HdClaudePtexCorners::Edge edge =
+                corners.EdgeOf(ends[0], ends[1]);
+            if (edge.index >= 0) {
+                ends[0] = {HdClaudePtexCorner::Kind::Vertex, edge.ends[0]};
+                ends[1] = {HdClaudePtexCorner::Kind::Vertex, edge.ends[1]};
+            }
+            const std::array<float, 3> from = positionOf(ends[0]);
+            const std::array<float, 3> to = positionOf(ends[1]);
 
             const float dx = to[0] - from[0];
             const float dy = to[1] - from[1];
@@ -279,7 +278,15 @@ std::vector<int> HdClaudePtexEdgeRates(
                 rate = std::min(rate, floorRate);
                 ++probe->offScreenSides;
             }
-            rates[face * 4 + static_cast<std::size_t>(side)] = rate;
+            const std::size_t at = face * 4 + static_cast<std::size_t>(side);
+            if (edge.split) {
+                rate = std::max(rate, 2);
+                least[at] = edge.half ? 1 : 2;
+            }
+            if (edge.half) {
+                rate /= 2;
+            }
+            rates[at] = rate;
 
             if (distance < probe->nearestDistance) {
                 probe->nearestDistance = distance;
@@ -325,9 +332,9 @@ std::vector<int> HdClaudePtexEdgeRates(
     const std::size_t before = wanted;
     while (wanted > settings.maxRefinedFaces) {
         bool reduced = false;
-        for (int& rate : rates) {
-            if (rate > 1) {
-                rate = std::max(rate / 2, 1);
+        for (std::size_t i = 0; i < rates.size(); ++i) {
+            if (rates[i] > least[i]) {
+                rates[i] /= 2;
                 reduced = true;
             }
         }
@@ -1051,10 +1058,9 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
                     probe.farthestRate, probe.offScreenSides,
                     budgetLimitedFrom != 0 ? " (held back by the face budget)"
                                            : "");
-                // A seam that has opened is a crack, and a crack is a hole in
-                // a surface that is supposed to be closed. Said loudly,
-                // because it is invisible in any frame that does not happen to
-                // look through it.
+                // The two faces share the points of a side, so this is not a
+                // hole: it is a step in the surface, which is supposed to be
+                // smooth there.
                 if (seamGap > 1.0e-4f) {
                     TF_WARN(
                         "hdClaude: mesh <%s> has a seam between faces refined "

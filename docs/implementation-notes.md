@@ -10085,3 +10085,39 @@ surface, gave the same picture and changes more normals. Turning it as before is
 behind, and that has not changed. It is a change to every silhouette of a smooth
 mesh, by a pixel or less where the mesh is fine. A normal map can still lean one
 past the horizon.
+
+---
+
+## 2026-12-30 — Per-face refinement that agrees on positions still cracks when it is displaced
+
+**Expected.** Per-face refinement does not crack, because the two faces at a
+side cut it at the same rate and evaluate the same limit surface there. The
+seam gap that is measured was 1e-7, and no gap showed in the gallery.
+
+**Actually true.** Three things were wrong with it, all found on a tree: one
+closed mesh of 300,000 points, 84 % quads, with a displaced bark.
+
+- *Each face had vertices of its own along a side.* They were in the same
+  place, but displacement moves a vertex along its own normal, and those were
+  gathered from one face each. So the surface opened along every side.
+- *A quad beside a triangle.* A triangle is three ptex faces, so each of its
+  edges is two half sides, and the quad has the whole. The halves were measured
+  as edges of their own and got rates that did not add up to the quad's.
+- *Finding the middle of an edge was a search through all edges,* for each
+  corner of each face that is not a quad. A cage with many triangles never
+  finished.
+
+**Changed.** The faces at a side now share its vertices, so nothing that moves a
+vertex can part them. A half side is measured as the edge it is half of, and an
+edge that some face has in halves is cut at least in two. Edges are looked up
+in a hash table (`HdClaudePtexCorners`), and faces are tessellated in parallel: about
+3 s for that mesh. The seam gap is still measured, and now tells of a step where
+there should be none, not of a hole.
+
+`tests/usd/displaced_subdivision.py` looks out from inside a closed, displaced
+black ball of quads and triangles under a bright sky. Any light at all is a
+hole. The old code let in 0.014 of 100.
+
+The ball has to be black. With a grey one some light gets in without any hole,
+1.8 of 100 with displacement and 0.04 without: rays that bounce by the
+shading normal can start below the surface. **That is not fixed.**

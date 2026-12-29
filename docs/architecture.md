@@ -313,6 +313,11 @@ frustum is refined to a floor rather than culled, because a path tracer sees
 what the camera does not. What limits the cost is a budget on refined faces,
 which applies whether or not the level is adaptive.
 
+`Per-face subdivision` goes further and gives each side of each face its own
+rate. The two faces at a side share its vertices, so a displaced surface stays
+closed, and one large mesh, such as a whole tree, can be fine where it is near
+and coarse elsewhere.
+
 **Gaussian splat clouds are a third kind of prototype**, not a third variant of
 the mesh. `UsdVolParticleField3DGaussianSplat` arrives as a Hydra `particleField`
 rprim and builds an acceleration structure of axis-aligned boxes -- one per

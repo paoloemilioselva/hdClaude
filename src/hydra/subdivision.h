@@ -13,7 +13,9 @@
 #include "pxr/imaging/hd/meshTopology.h"
 #include "pxr/pxr.h"
 
+#include <array>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -143,7 +145,7 @@ struct HdClaudePtexFace {
 /// indexes by.
 std::vector<HdClaudePtexFace> HdClaudePtexFaces(const HdMeshTopology& topology);
 
-/// The object-space position of a ptex corner, for measuring a side.
+/// Where the ptex corners of a cage are, for measuring a side.
 ///
 /// The *cage's* position rather than the limit's, and deliberately: this
 /// decides a tessellation rate, which is a choice rather than a measurement,
@@ -151,15 +153,52 @@ std::vector<HdClaudePtexFace> HdClaudePtexFaces(const HdMeshTopology& topology);
 /// limit position would be equal mathematically and not bit for bit, and a
 /// rate that disagreed in its last place at a threshold would open the seam it
 /// exists to close.
-void HdClaudePtexCornerPosition(const HdMeshTopology& topology,
-                                const std::vector<float>& points,
-                                const HdClaudePtexCorner& corner,
-                                float position[3]);
+///
+/// All of them at once: asking the topology for one edge means walking it, and
+/// a mesh has as many edges to ask for as it has faces.
+class HdClaudePtexCorners {
+  public:
+    HdClaudePtexCorners(const HdMeshTopology& topology,
+                        const std::vector<float>& points);
+
+    /// A number for each corner, less than `Count()`.
+    std::size_t Id(const HdClaudePtexCorner& corner) const;
+    std::size_t Count() const { return _positions.size() / 3; }
+    /// Three floats.
+    const float* Position(const HdClaudePtexCorner& corner) const
+    {
+        return &_positions[Id(corner) * 3];
+    }
+
+    /// The cage edge that a side is on, for one that is on an edge.
+    ///
+    /// A quad's side is a whole edge and another face's is half of one. Where
+    /// a quad meets such a face the two name the same edge differently, and
+    /// what they have to agree on is the edge.
+    struct Edge {
+        int index = -1;             ///< Negative for a side inside a face.
+        int ends[2] = {0, 0};       ///< Its two vertices, the lower first.
+        bool half = false;          ///< The side is half of it.
+        bool split = false;         ///< Some face on it takes it in halves.
+    };
+    Edge EdgeOf(const HdClaudePtexCorner& from,
+                const HdClaudePtexCorner& to) const;
+
+  private:
+    std::unordered_map<std::uint64_t, int> _edges;
+    std::vector<std::array<int, 2>> _ends;
+    std::vector<bool> _split;
+    std::size_t _firstMidpoint = 0;
+    std::size_t _firstCentre = 0;
+    std::vector<float> _positions;
+};
 
 /// Per-face refinement: the limit surface, sampled at a rate per side.
 ///
 /// `edgeRates` is four rates per ptex face, in the order `HdClaudePtexFaces`
-/// returns them and the order a domain's sides run. Positions come from
+/// returns them and the order a domain's sides run. The rate of a quad's side
+/// is twice that of each half of the same edge on a face that is not a quad,
+/// or the two have no points in common. Positions come from
 /// evaluating the limit surface rather than from a refined cage, which is what
 /// lets neighbouring faces be tessellated differently without a crack: they
 /// sample the same curve at the same parameters along the side they share.
@@ -172,13 +211,13 @@ void HdClaudePtexCornerPosition(const HdMeshTopology& topology,
 /// not describe it, which the caller should treat as "refine this uniformly
 /// instead" rather than as an error.
 ///
+/// The two faces on a side are given the same vertices along it, so the mesh is
+/// closed, and stays closed when a displacement moves it along its normals.
+///
 /// `worstSeamGap`, when given, receives the largest distance between two faces'
-/// answers for a point they share. It is the number the whole design rests on
-/// and it is measured rather than assumed: every sample on a side is recorded
-/// against that side's identity and the step along it, and a second face
-/// arriving at the same identity and step has to agree. Zero means the two
-/// faces produced bit-identical positions; anything above the scale of float
-/// rounding is a crack.
+/// answers for a point they share, measured rather than assumed. Zero means
+/// they were bit-identical; anything above the scale of float rounding is a
+/// step in a surface that should be smooth.
 HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdMeshTopology& topology, const std::vector<float>& points,
     const std::vector<int>& edgeRates, int isolationLevel,
