@@ -18,6 +18,7 @@
 #include "pxr/base/gf/matrix4d.h"
 #include "pxr/base/gf/vec2f.h"
 #include "pxr/base/gf/vec3f.h"
+#include "pxr/base/work/loops.h"
 #include "pxr/imaging/hd/extComputationUtils.h"
 #include "pxr/imaging/hd/geomSubset.h"
 #include "pxr/imaging/hd/meshUtil.h"
@@ -32,6 +33,7 @@
 #include <limits>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <utility>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -150,18 +152,17 @@ struct HdClaudeRateProbe {
 /// as "refine this uniformly instead".
 std::vector<int> HdClaudePtexEdgeRates(
     const HdClaudeTessellationSettings& settings,
-    const hdclaude::TessellationView& view, const HdMeshTopology& topology,
-    const std::vector<float>& points,
+    const hdclaude::TessellationView& view, const HdClaudePtexCage& cage,
     const std::vector<hdclaude::Transform3x4>& transforms,
     std::size_t* budgetLimitedFrom, HdClaudeRateProbe* probe)
 {
     *budgetLimitedFrom = 0;
     std::vector<int> rates;
-    if (!view.valid || points.empty() || transforms.empty()) {
+    if (!view.valid || transforms.empty()) {
         return rates;
     }
 
-    const std::vector<HdClaudePtexFace> faces = HdClaudePtexFaces(topology);
+    const std::vector<HdClaudePtexFace>& faces = cage.Faces();
     if (faces.empty()) {
         return rates;
     }
@@ -190,10 +191,9 @@ std::vector<int> HdClaudePtexEdgeRates(
         }
     };
 
-    const HdClaudePtexCorners corners(topology, points);
-    const auto positionOf = [&](const HdClaudePtexCorner& corner) {
+    const auto positionOf = [&](int corner) {
         std::array<float, 3> world{};
-        toWorld(corners.Position(corner), world.data());
+        toWorld(cage.Position(corner), world.data());
         return world;
     };
 
@@ -207,97 +207,110 @@ std::vector<int> HdClaudePtexEdgeRates(
     // What the budget may take each down to. A quad's side that another face
     // has in halves is at least one step for each.
     std::vector<int> least(rates.size(), 1);
-    for (std::size_t face = 0; face < faces.size(); ++face) {
-        for (int side = 0; side < 4; ++side) {
-            // Half an edge is measured as the edge it is half of, because a
-            // quad on the other side of it has the whole.
-            HdClaudePtexCorner ends[2] = {faces[face].corners[side],
-                                          faces[face].corners[(side + 1) % 4]};
-            const HdClaudePtexCorners::Edge edge =
-                corners.EdgeOf(ends[0], ends[1]);
-            if (edge.index >= 0) {
-                ends[0] = {HdClaudePtexCorner::Kind::Vertex, edge.ends[0]};
-                ends[1] = {HdClaudePtexCorner::Kind::Vertex, edge.ends[1]};
-            }
-            const std::array<float, 3> from = positionOf(ends[0]);
-            const std::array<float, 3> to = positionOf(ends[1]);
+    std::mutex probeMutex;
+    WorkParallelForN(faces.size(), [&](std::size_t begin, std::size_t end) {
+        HdClaudeRateProbe part;
+        for (std::size_t face = begin; face < end; ++face) {
+            for (int side = 0; side < 4; ++side) {
+                // Half an edge is measured as the edge it is half of, because a
+                // quad on the other side of it has the whole.
+                int ends[2] = {faces[face].corners[side],
+                               faces[face].corners[(side + 1) % 4]};
+                const HdClaudePtexCage::Edge edge = cage.EdgeOf(faces[face], side);
+                if (edge.index >= 0) {
+                    ends[0] = edge.ends[0];
+                    ends[1] = edge.ends[1];
+                }
+                const std::array<float, 3> from = positionOf(ends[0]);
+                const std::array<float, 3> to = positionOf(ends[1]);
 
-            const float dx = to[0] - from[0];
-            const float dy = to[1] - from[1];
-            const float dz = to[2] - from[2];
-            const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
+                const float dx = to[0] - from[0];
+                const float dy = to[1] - from[1];
+                const float dz = to[2] - from[2];
+                const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
 
-            // The side's own midpoint, so its depth is its own. Formed as a
-            // sum of the two ends in the order the corners are given, which is
-            // the same order for both faces: a side is the same side whichever
-            // face is asking.
-            const float midpoint[3] = {0.5f * (from[0] + to[0]),
-                                       0.5f * (from[1] + to[1]),
-                                       0.5f * (from[2] + to[2])};
-            const float bounds[3] = {midpoint[0], midpoint[1], midpoint[2]};
-            const float distance =
-                hdclaude::DistanceToBounds(view, bounds, bounds);
-            const float pixels =
-                hdclaude::PixelsPerWorldUnit(view, distance);
+                // The side's own midpoint, so its depth is its own. Formed as a
+                // sum of the two ends in the order the corners are given, which is
+                // the same order for both faces: a side is the same side whichever
+                // face is asking.
+                const float midpoint[3] = {0.5f * (from[0] + to[0]),
+                                           0.5f * (from[1] + to[1]),
+                                           0.5f * (from[2] + to[2])};
+                const float bounds[3] = {midpoint[0], midpoint[1], midpoint[2]};
+                const float distance =
+                    hdclaude::DistanceToBounds(view, bounds, bounds);
+                const float pixels =
+                    hdclaude::PixelsPerWorldUnit(view, distance);
 
-            int rate = 1;
-            if (pixels > 0.0f) {
-                rate = hdclaude::EdgeTessellationRate(length * pixels,
-                                                      settings.targetEdgePixels);
-            } else {
-                // The eye is on the side. Nothing is closer, so nothing needs
-                // more.
-                rate = hdclaude::kMaxEdgeRate;
-            }
+                int rate = 1;
+                if (pixels > 0.0f) {
+                    rate = hdclaude::EdgeTessellationRate(length * pixels,
+                                                          settings.targetEdgePixels);
+                } else {
+                    // The eye is on the side. Nothing is closer, so nothing needs
+                    // more.
+                    rate = hdclaude::kMaxEdgeRate;
+                }
 
-            // The off-screen floor, for a side that is *entirely* outside the
-            // frame -- the whole side, not the point in the middle of it.
-            //
-            // The midpoint was wrong in a way that only showed up close. Get
-            // near enough to something and its nearest parts are the ones that
-            // overflow the frame: they fall outside the frustum's side planes
-            // while the far side of the same object is still comfortably
-            // inside it. Every side whose middle had crossed the boundary was
-            // held at the floor, including the ones still half in frame, so a
-            // close object came out coarser at the front than at the back --
-            // an inversion of the whole point, showing as a ring of facets
-            // around the rim, exactly where the surface is largest.
-            //
-            // Testing the side's own extent fixes that at its cause: a side
-            // that straddles the frame edge is partly visible and keeps the
-            // rate its distance earns, and only one with nothing in frame at
-            // all is held down. The two faces sharing the side test the same
-            // two endpoints, so they still cannot disagree.
-            float sideLow[3];
-            float sideHigh[3];
-            for (int axis = 0; axis < 3; ++axis) {
-                sideLow[axis] = std::min(from[axis], to[axis]);
-                sideHigh[axis] = std::max(from[axis], to[axis]);
-            }
-            if (hdclaude::BoundsAreOffScreen(view, sideLow, sideHigh)) {
-                rate = std::min(rate, floorRate);
-                ++probe->offScreenSides;
-            }
-            const std::size_t at = face * 4 + static_cast<std::size_t>(side);
-            if (edge.split) {
-                rate = std::max(rate, 2);
-                least[at] = edge.half ? 1 : 2;
-            }
-            if (edge.half) {
-                rate /= 2;
-            }
-            rates[at] = rate;
+                // The off-screen floor, for a side that is *entirely* outside the
+                // frame -- the whole side, not the point in the middle of it.
+                //
+                // The midpoint was wrong in a way that only showed up close. Get
+                // near enough to something and its nearest parts are the ones that
+                // overflow the frame: they fall outside the frustum's side planes
+                // while the far side of the same object is still comfortably
+                // inside it. Every side whose middle had crossed the boundary was
+                // held at the floor, including the ones still half in frame, so a
+                // close object came out coarser at the front than at the back --
+                // an inversion of the whole point, showing as a ring of facets
+                // around the rim, exactly where the surface is largest.
+                //
+                // Testing the side's own extent fixes that at its cause: a side
+                // that straddles the frame edge is partly visible and keeps the
+                // rate its distance earns, and only one with nothing in frame at
+                // all is held down. The two faces sharing the side test the same
+                // two endpoints, so they still cannot disagree.
+                float sideLow[3];
+                float sideHigh[3];
+                for (int axis = 0; axis < 3; ++axis) {
+                    sideLow[axis] = std::min(from[axis], to[axis]);
+                    sideHigh[axis] = std::max(from[axis], to[axis]);
+                }
+                if (hdclaude::BoundsAreOffScreen(view, sideLow, sideHigh)) {
+                    rate = std::min(rate, floorRate);
+                    ++part.offScreenSides;
+                }
+                const std::size_t at = face * 4 + static_cast<std::size_t>(side);
+                if (edge.split) {
+                    rate = std::max(rate, 2);
+                    least[at] = edge.half ? 1 : 2;
+                }
+                if (edge.half) {
+                    rate /= 2;
+                }
+                rates[at] = rate;
 
-            if (distance < probe->nearestDistance) {
-                probe->nearestDistance = distance;
-                probe->nearestRate = rate;
-            }
-            if (distance > probe->farthestDistance) {
-                probe->farthestDistance = distance;
-                probe->farthestRate = rate;
+                if (distance < part.nearestDistance) {
+                    part.nearestDistance = distance;
+                    part.nearestRate = rate;
+                }
+                if (distance > part.farthestDistance) {
+                    part.farthestDistance = distance;
+                    part.farthestRate = rate;
+                }
             }
         }
-    }
+        const std::lock_guard<std::mutex> lock(probeMutex);
+        probe->offScreenSides += part.offScreenSides;
+        if (part.nearestDistance < probe->nearestDistance) {
+            probe->nearestDistance = part.nearestDistance;
+            probe->nearestRate = part.nearestRate;
+        }
+        if (part.farthestDistance > probe->farthestDistance) {
+            probe->farthestDistance = part.farthestDistance;
+            probe->farthestRate = part.farthestRate;
+        }
+    });
 
     // --- The budget -----------------------------------------------------------
     //
@@ -1018,16 +1031,21 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
             std::size_t budgetLimitedFrom = 0;
             float seamGap = 0.0f;
             HdClaudeRateProbe probe;
+            const HdClaudePtexCage ptexCage(topology, points);
             const std::vector<int> rates = HdClaudePtexEdgeRates(
-                tessellation, param->TessellationCamera(), topology, points,
+                tessellation, param->TessellationCamera(), ptexCage,
                 entry.transforms, &budgetLimitedFrom, &probe);
+            HdClaudeTrace("  faces, edges and their rates: %.0f ms",
+                          std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - refineStart)
+                              .count());
             if (!rates.empty()) {
                 // The setting's level is the *isolation* here -- how far
                 // OpenSubdiv separates irregular features before capping them
                 // -- and not how finely anything is tessellated. That is the
                 // rates' job.
                 refined = HdClaudeSubdivideAdaptive(
-                    topology, points, rates, tessellation.level, vertexUvs,
+                    topology, points, ptexCage, rates, tessellation.level, vertexUvs,
                     coarseFaceVaryingUvs, &seamGap, cagePrimvars);
             }
             if (refined.Valid()) {

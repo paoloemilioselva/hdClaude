@@ -10155,6 +10155,27 @@ exact and tested against what is made.
 
 `displaced_subdivision.py` has a case with several batches and a crease across them.
 
+**It still froze a viewer for minutes**, on a cage of 16 million faces, and not for
+the patches. The faces, their edges and the rates of these were found through hash
+maps from two vertices to an edge: four of them for each mesh, and two copies, on one
+thread. `HdClaudePtexCage` is all of it once. Each use of an edge goes to its lower
+vertex, those of a vertex are sorted, and every face then has the numbers of its
+edges, so nothing is looked up. The meshes are the same to the bit.
+
+And most faces of such a mesh are out of frame, cut once, and had patches three
+levels deep. One level gives a quad's corners, the middles of its sides and its
+centre exactly, since a cap goes through the limit of its corners; so quads cut in two
+at the most get that, and all others full depth: also a triangle in halves, whose
+parts begin at the first level, and anything at a crease. No point moved by more
+than 5 micrometres.
+
+From the first picture to the refined one, in seconds, without materials:
+
+| Cage | before | after |
+|---|---|---|
+| 5.1 + 3.3 million faces, a tree of 40 years | 53 | 9 |
+| 9.9 + 6.1 million | minutes | 16 |
+
 **Found besides.** On Windows a host's `TfSetenv` reaches the settings hdClaude
 reads with `TfGetenvInt` and not those it reads with `EnvironmentFlag`, which is
 `getenv`. Set from outside the process both work. `_putenv_s` reaches both.

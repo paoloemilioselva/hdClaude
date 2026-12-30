@@ -14,7 +14,9 @@ its rates are as different as they get.
 Rendered with one level for the whole mesh and with a rate for each side, and
 with a displacement checked to have moved it. And once more with as many faces
 as are refined in several batches, with a creased ring across them: a batch has
-only its part of the cage, and has to come to the same side as the next one.
+only its part of the cage, and has to come to the same side as the next one. In
+a batch the faces that are hardly cut get simpler patches than the others, and
+have to come to the same side as those too.
 
 Usage: python displaced_subdivision.py <output directory>
 Runs in the OpenUSD environment, like primvars.py.
@@ -32,7 +34,9 @@ CONFIGURATIONS = {
                  "HDCLAUDE_SUBDIVISION_LEVEL": "3",
                  "HDCLAUDE_SUBDIVISION_EDGE_PIXELS": "6"},
 }
-CONFIGURATIONS["batches"] = CONFIGURATIONS["per-face"]
+CONFIGURATIONS["batches"] = dict(CONFIGURATIONS["per-face"],
+                                 HDCLAUDE_SUBDIVISION_EDGE_PIXELS="3",
+                                 HDCLAUDE_SUBDIVISION_OFFSCREEN_LEVEL="0")
 # Faces round and from end to end. The second has 22,240, and a batch 16,384.
 CAGES = {"batches": (160, 140)}
 SIZE = 512
@@ -61,7 +65,7 @@ def build(path, around, rings):
     sky.CreateIntensityAttr(SKY)
 
     # A ball of quads in rings with a fan of triangles at each end; every other
-    # quad of one ring is cut in two.
+    # quad of one ring is cut in two, and in a large one some all over.
     points, counts, indices = [], [], []
     for ring in range(rings):
         tilt = math.pi * ((ring + 1) / (rings + 1)) ** 1.6
@@ -80,7 +84,8 @@ def build(path, around, rings):
         for ring in range(rings - 1):
             a, b = ring * around + i, ring * around + j
             c, d = b + around, a + around
-            if ring == 2 and i % 2:
+            if (ring == 2 and i % 2) or (
+                    around > 100 and (ring * 7 + i * 3) % 11 == 0):
                 counts += [3, 3]
                 indices += [a, b, c, a, c, d]
             else:
@@ -187,6 +192,10 @@ def main():
                 wrong.append("it was not refined face by face")
             elif float(gap.group(1)) > 1e-5:
                 wrong.append("two faces are %s apart at their side" % gap.group(1))
+        if name == "batches":
+            full = re.search(r"patches: (\d+) of (\d+) faces in full", said)
+            if full is None or not 0 < int(full.group(1)) < int(full.group(2)):
+                wrong.append("not some of its faces in full and some not")
         failures += bool(wrong)
         print("%s  %s, %s: mean %g%s" % ("FAIL" if wrong else "ok  ", name, camera,
                                          light, "".join("; " + w for w in wrong)))

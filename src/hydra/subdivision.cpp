@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -150,8 +151,10 @@ struct CagePiece {
     std::size_t ptexBefore = 0;
 };
 
+/// `local` is as large as the cage once it has been used, and all -1 between
+/// calls: clearing it for every piece would take longer than the cutting.
 CagePiece CutPiece(const OpenSubdiv::Far::TopologyRefiner& cage, int firstFace,
-                   int lastFace)
+                   int lastFace, std::vector<int>& local)
 {
     using namespace OpenSubdiv;
     const Far::TopologyLevel& level = cage.GetLevel(0);
@@ -187,7 +190,17 @@ CagePiece CutPiece(const OpenSubdiv::Far::TopologyRefiner& cage, int firstFace,
         }
         return local;
     };
-    std::vector<int> local(static_cast<std::size_t>(level.GetNumVertices()), -1);
+    const auto room = [&local](int count) {
+        if (local.size() < static_cast<std::size_t>(count)) {
+            local.resize(static_cast<std::size_t>(count), -1);
+        }
+    };
+    const auto clear = [&local](const std::vector<int>& used) {
+        for (const int whole : used) {
+            local[static_cast<std::size_t>(whole)] = -1;
+        }
+    };
+    room(level.GetNumVertices());
     std::vector<int> counts;
     std::vector<int> indices;
     std::vector<int> holes;
@@ -227,18 +240,20 @@ CagePiece CutPiece(const OpenSubdiv::Far::TopologyRefiner& cage, int firstFace,
         }
     }
 
+    clear(piece.vertexOf);
     const int channelCount = cage.GetNumFVarChannels();
     std::vector<std::vector<int>> values(static_cast<std::size_t>(channelCount));
     std::vector<Far::TopologyDescriptor::FVarChannel> channels(values.size());
     piece.valueOf.resize(values.size());
     for (int channel = 0; channel < channelCount; ++channel) {
         const auto c = static_cast<std::size_t>(channel);
-        local.assign(static_cast<std::size_t>(level.GetNumFVarValues(channel)), -1);
+        room(level.GetNumFVarValues(channel));
         for (const int face : faces) {
             for (const int value : level.GetFaceFVarValues(face, channel)) {
                 values[c].push_back(cut(local, piece.valueOf[c], value));
             }
         }
+        clear(piece.valueOf[c]);
         channels[c].numValues = static_cast<int>(piece.valueOf[c].size());
         channels[c].valueIndices = values[c].data();
     }
@@ -611,78 +626,6 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
 
 namespace {
 
-/// A canonical name for a coarse edge, so that the two faces using it agree.
-///
-/// The lower vertex index first, always: a face walks its edges in its own
-/// winding, and the two faces either side of an edge walk it in opposite
-/// directions. Ordering the pair is what makes them the same edge.
-struct CoarseEdgeKey {
-    int low = 0;
-    int high = 0;
-    bool operator<(const CoarseEdgeKey& other) const
-    {
-        return low != other.low ? low < other.low : high < other.high;
-    }
-};
-
-CoarseEdgeKey MakeEdgeKey(int a, int b)
-{
-    return a < b ? CoarseEdgeKey{a, b} : CoarseEdgeKey{b, a};
-}
-
-/// Edge indices for a topology, numbered by first use.
-///
-/// OpenSubdiv numbers edges too, but only after a refiner has been built from
-/// a topology that may fail to build. This is asked before that and has to
-/// answer for any topology at all.
-class CoarseEdges {
-  public:
-    explicit CoarseEdges(const HdMeshTopology& topology)
-    {
-        const VtIntArray& counts = topology.GetFaceVertexCounts();
-        const VtIntArray& indices = topology.GetFaceVertexIndices();
-        std::size_t cursor = 0;
-        for (const int count : counts) {
-            if (count < 3 || cursor + static_cast<std::size_t>(count) >
-                                 static_cast<std::size_t>(indices.size())) {
-                cursor += static_cast<std::size_t>(std::max(count, 0));
-                continue;
-            }
-            for (int corner = 0; corner < count; ++corner) {
-                const int a = indices[cursor + corner];
-                const int b = indices[cursor + (corner + 1) % count];
-                const CoarseEdgeKey key = MakeEdgeKey(a, b);
-                if (_index.emplace(Packed(key), static_cast<int>(_ends.size()))
-                        .second) {
-                    _ends.push_back(key);
-                }
-            }
-            cursor += static_cast<std::size_t>(count);
-        }
-    }
-
-    int Get(int a, int b) const
-    {
-        const auto found = _index.find(Packed(MakeEdgeKey(a, b)));
-        return found == _index.end() ? -1 : found->second;
-    }
-
-    /// The two vertices of each edge, the lower first, by its index.
-    const std::vector<CoarseEdgeKey>& Ends() const { return _ends; }
-    const std::unordered_map<std::uint64_t, int>& Index() const { return _index; }
-
-    static std::uint64_t Packed(const CoarseEdgeKey& key)
-    {
-        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(key.low))
-                << 32) |
-               static_cast<std::uint32_t>(key.high);
-    }
-
-  private:
-    std::unordered_map<std::uint64_t, int> _index;
-    std::vector<CoarseEdgeKey> _ends;
-};
-
 /// A point OpenSubdiv can interpolate and this can read back.
 struct RefinablePoint3 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -707,146 +650,173 @@ struct RefinablePoint2 {
 
 }  // namespace
 
-std::vector<HdClaudePtexFace> HdClaudePtexFaces(const HdMeshTopology& topology)
+HdClaudePtexCage::HdClaudePtexCage(const HdMeshTopology& topology,
+                                   const std::vector<float>& points)
 {
-    std::vector<HdClaudePtexFace> faces;
-    const VtIntArray& counts = topology.GetFaceVertexCounts();
-    const VtIntArray& indices = topology.GetFaceVertexIndices();
-    const CoarseEdges edges(topology);
-
-    std::size_t cursor = 0;
-    for (int face = 0; face < static_cast<int>(counts.size()); ++face) {
-        const int count = counts[face];
-        if (count < 3 || cursor + static_cast<std::size_t>(count) >
-                             static_cast<std::size_t>(indices.size())) {
-            cursor += static_cast<std::size_t>(std::max(count, 0));
-            continue;
-        }
-
-        if (count == 4) {
-            // A quad is its own ptex face: the whole face is one domain, and
-            // its sides are its four coarse edges.
-            HdClaudePtexFace entry;
-            entry.coarseFace = face;
-            for (int corner = 0; corner < 4; ++corner) {
-                entry.corners[corner] = {HdClaudePtexCorner::Kind::Vertex,
-                                         indices[cursor + corner]};
-            }
-            faces.push_back(entry);
-        } else {
-            // Anything else is split at its centre, one domain per corner.
-            // Each is bounded by half of the edge before it, half of the edge
-            // after it, and two interior sides meeting at the centre.
-            for (int corner = 0; corner < count; ++corner) {
-                const int here = indices[cursor + corner];
-                const int next = indices[cursor + (corner + 1) % count];
-                const int previous =
-                    indices[cursor + (corner + count - 1) % count];
-
-                HdClaudePtexFace entry;
-                entry.coarseFace = face;
-                entry.corners[0] = {HdClaudePtexCorner::Kind::Vertex, here};
-                entry.corners[1] = {HdClaudePtexCorner::Kind::EdgeMidpoint,
-                                    edges.Get(here, next)};
-                entry.corners[2] = {HdClaudePtexCorner::Kind::FaceCentre, face};
-                entry.corners[3] = {HdClaudePtexCorner::Kind::EdgeMidpoint,
-                                    edges.Get(previous, here)};
-                faces.push_back(entry);
-            }
-        }
-        cursor += static_cast<std::size_t>(count);
-    }
-    return faces;
-}
-
-HdClaudePtexCorners::HdClaudePtexCorners(const HdMeshTopology& topology,
-                                         const std::vector<float>& points)
-{
-    const VtIntArray& counts = topology.GetFaceVertexCounts();
-    const VtIntArray& indices = topology.GetFaceVertexIndices();
-    const CoarseEdges edges(topology);
+    const VtIntArray& countArray = topology.GetFaceVertexCounts();
+    const VtIntArray& indexArray = topology.GetFaceVertexIndices();
+    const int* const counts = countArray.cdata();
+    const int* const indices = indexArray.cdata();
+    const std::size_t faceCount = countArray.size();
+    const std::size_t indexCount = indexArray.size();
     const std::size_t vertexCount = points.size() / 3;
+    for (std::size_t i = 0; i < indexCount; ++i) {
+        if (indices[i] < 0 || static_cast<std::size_t>(indices[i]) >= vertexCount) {
+            return;
+        }
+    }
 
-    _firstMidpoint = vertexCount;
-    _firstCentre = vertexCount + edges.Ends().size();
-    _positions = points;
-    _positions.resize((_firstCentre + counts.size()) * 3, 0.0f);
+    // --- Where each face starts -----------------------------------------------
+    std::vector<std::size_t> start(faceCount);
+    std::vector<std::size_t> firstPtex(faceCount + 1, 0);
+    std::size_t cursor = 0;
+    for (std::size_t face = 0; face < faceCount; ++face) {
+        const auto count = static_cast<std::size_t>(std::max(counts[face], 0));
+        start[face] = cursor;
+        cursor += count;
+        const bool whole = count >= 3 && cursor <= indexCount;
+        firstPtex[face + 1] = firstPtex[face] + (!whole ? 0 : count == 4 ? 1 : count);
+    }
+    const auto usable = [&](std::size_t face) {
+        return firstPtex[face + 1] != firstPtex[face];
+    };
 
-    const auto add = [&](std::size_t to, int vertex, float weight) {
-        if (vertex >= 0 && static_cast<std::size_t>(vertex) < vertexCount) {
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                _positions[to * 3 + axis] +=
-                    weight * points[static_cast<std::size_t>(vertex) * 3 + axis];
+    // --- The edges ------------------------------------------------------------
+    //
+    // Each use of an edge goes to its lower vertex, and those of a vertex, which
+    // are few, are sorted by the other one: equal ones beside each other are one
+    // edge.
+    struct Use {
+        int high;
+        std::uint32_t at;   ///< Of the face vertices, the one it goes from.
+    };
+    std::vector<std::uint32_t> usesOf(vertexCount + 1, 0);
+    const auto eachUse = [&](const auto& does) {
+        for (std::size_t face = 0; face < faceCount; ++face) {
+            if (!usable(face)) {
+                continue;
+            }
+            const auto count = static_cast<std::size_t>(counts[face]);
+            for (std::size_t i = 0; i < count; ++i) {
+                const int a = indices[start[face] + i];
+                const int b = indices[start[face] + (i + 1) % count];
+                does(std::min(a, b), std::max(a, b), start[face] + i);
             }
         }
     };
-    for (std::size_t edge = 0; edge < edges.Ends().size(); ++edge) {
-        add(_firstMidpoint + edge, edges.Ends()[edge].low, 0.5f);
-        add(_firstMidpoint + edge, edges.Ends()[edge].high, 0.5f);
+    eachUse([&](int low, int, std::size_t) {
+        ++usesOf[static_cast<std::size_t>(low) + 1];
+    });
+    std::partial_sum(usesOf.begin(), usesOf.end(), usesOf.begin());
+    std::vector<Use> uses(usesOf.back());
+    {
+        std::vector<std::uint32_t> next(usesOf.begin(), usesOf.end() - 1);
+        eachUse([&](int low, int high, std::size_t at) {
+            uses[next[static_cast<std::size_t>(low)]++] = {
+                high, static_cast<std::uint32_t>(at)};
+        });
     }
-    _edges = edges.Index();
-    for (const CoarseEdgeKey& edge : edges.Ends()) {
-        _ends.push_back({edge.low, edge.high});
-    }
-    _split.assign(_ends.size(), false);
-    std::size_t cursor = 0;
-    for (std::size_t face = 0; face < counts.size(); ++face) {
-        const auto count = static_cast<std::size_t>(std::max(counts[face], 0));
-        if (cursor + count <= indices.size()) {
-            for (std::size_t i = 0; i < count; ++i) {
-                if (count >= 3 && count != 4) {
-                    _split[static_cast<std::size_t>(
-                        edges.Get(indices[cursor + i],
-                                  indices[cursor + (i + 1) % count]))] = true;
-                }
-                add(_firstCentre + face, indices[cursor + i],
-                    1.0f / static_cast<float>(count));
+    std::vector<std::uint32_t> firstEdge(vertexCount + 1, 0);
+    WorkParallelForN(vertexCount, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t vertex = begin; vertex < end; ++vertex) {
+            Use* const from = uses.data() + usesOf[vertex];
+            Use* const to = uses.data() + usesOf[vertex + 1];
+            std::sort(from, to, [](const Use& a, const Use& b) {
+                return a.high != b.high ? a.high < b.high : a.at < b.at;
+            });
+            for (Use* use = from; use != to; ++use) {
+                firstEdge[vertex + 1] += use == from || use->high != use[-1].high;
             }
         }
-        cursor += count;
+    });
+    std::partial_sum(firstEdge.begin(), firstEdge.end(), firstEdge.begin());
+    _ends.resize(firstEdge.back());
+    _split.assign(_ends.size(), 0);
+    // Which edge goes from each of the face vertices to the next.
+    std::vector<int> edgeAt(indexCount, -1);
+    WorkParallelForN(vertexCount, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t vertex = begin; vertex < end; ++vertex) {
+            std::uint32_t edge = firstEdge[vertex];
+            for (std::uint32_t i = usesOf[vertex]; i < usesOf[vertex + 1]; ++i) {
+                if (i != usesOf[vertex] && uses[i].high != uses[i - 1].high) {
+                    ++edge;
+                }
+                _ends[edge] = {static_cast<int>(vertex), uses[i].high};
+                edgeAt[uses[i].at] = static_cast<int>(edge);
+            }
+        }
+    });
+    for (std::size_t face = 0; face < faceCount; ++face) {
+        if (usable(face) && counts[face] != 4) {
+            for (std::size_t i = 0; i < static_cast<std::size_t>(counts[face]); ++i) {
+                _split[static_cast<std::size_t>(edgeAt[start[face] + i])] = 1;
+            }
+        }
     }
-}
 
-std::size_t HdClaudePtexCorners::Id(const HdClaudePtexCorner& corner) const
-{
-    const auto index = static_cast<std::size_t>(std::max(corner.index, 0));
-    switch (corner.kind) {
-        case HdClaudePtexCorner::Kind::EdgeMidpoint:
-            return _firstMidpoint + index;
-        case HdClaudePtexCorner::Kind::FaceCentre:
-            return _firstCentre + index;
-        default:
-            return index;
-    }
-}
+    // --- The corners ----------------------------------------------------------
+    _firstMidpoint = vertexCount;
+    const std::size_t firstCentre = vertexCount + _ends.size();
+    _positions.resize((firstCentre + faceCount) * 3, 0.0f);
+    std::copy_n(points.data(), vertexCount * 3, _positions.data());
+    const auto add = [&](std::size_t to, int vertex, float weight) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            _positions[to * 3 + axis] +=
+                weight * points[static_cast<std::size_t>(vertex) * 3 + axis];
+        }
+    };
+    WorkParallelForN(_ends.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t edge = begin; edge < end; ++edge) {
+            add(_firstMidpoint + edge, _ends[edge][0], 0.5f);
+            add(_firstMidpoint + edge, _ends[edge][1], 0.5f);
+        }
+    });
 
-HdClaudePtexCorners::Edge HdClaudePtexCorners::EdgeOf(
-    const HdClaudePtexCorner& from, const HdClaudePtexCorner& to) const
-{
-    Edge edge;
-    const bool fromVertex = from.kind == HdClaudePtexCorner::Kind::Vertex;
-    const bool toVertex = to.kind == HdClaudePtexCorner::Kind::Vertex;
-    if (fromVertex && toVertex) {
-        const auto found = _edges.find(
-            CoarseEdges::Packed(MakeEdgeKey(from.index, to.index)));
-        edge.index = found == _edges.end() ? -1 : found->second;
-    } else if (fromVertex || toVertex) {
-        // From a vertex a side goes along an edge, and only a face's own
-        // centre is reached from the midpoint.
-        edge.index = fromVertex ? to.index : from.index;
-        edge.half = true;
-    }
-    if (edge.index >= 0) {
-        const auto index = static_cast<std::size_t>(edge.index);
-        edge.ends[0] = _ends[index][0];
-        edge.ends[1] = _ends[index][1];
-        edge.split = _split[index];
-    }
-    return edge;
+    // --- The faces ------------------------------------------------------------
+    _faces.resize(firstPtex.back());
+    WorkParallelForN(faceCount, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t face = begin; face < end; ++face) {
+            if (!usable(face)) {
+                continue;
+            }
+            const int* const vertex = indices + start[face];
+            const int* const edge = edgeAt.data() + start[face];
+            const int count = counts[face];
+            for (int i = 0; i < count; ++i) {
+                add(firstCentre + face, vertex[i], 1.0f / static_cast<float>(count));
+            }
+            HdClaudePtexFace* const to = &_faces[firstPtex[face]];
+            if (count == 4) {
+                // A quad is its own ptex face: the whole face is one domain, and
+                // its sides are its four coarse edges.
+                to->coarseFace = static_cast<int>(face);
+                std::copy_n(vertex, 4, to->corners);
+                std::copy_n(edge, 4, to->sides);
+                continue;
+            }
+            // Anything else is split at its centre, one domain per corner. Each is
+            // bounded by half of the edge after it, half of the edge before it,
+            // and two interior sides meeting at the centre.
+            const auto inside = static_cast<int>(firstPtex[face]);
+            for (int i = 0; i < count; ++i) {
+                const int before = (i + count - 1) % count;
+                to[i].coarseFace = static_cast<int>(face);
+                to[i].corners[0] = vertex[i];
+                to[i].corners[1] = Midpoint(edge[i]);
+                to[i].corners[2] = static_cast<int>(firstCentre + face);
+                to[i].corners[3] = Midpoint(edge[before]);
+                to[i].sides[0] = edge[i];
+                to[i].sides[1] = -1 - (inside + i);
+                to[i].sides[2] = -1 - (inside + before);
+                to[i].sides[3] = edge[before];
+            }
+        }
+    });
 }
 
 HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdMeshTopology& topology, const std::vector<float>& points,
+    const HdClaudePtexCage& ptexCage,
     const std::vector<int>& edgeRates, int isolationLevel,
     const std::vector<float>& uvs, const std::vector<float>& faceVaryingUvs,
     float* worstSeamGap, const std::vector<HdClaudeCagePrimvar>& primvars)
@@ -857,7 +827,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     }
 
     const std::size_t coarseVertexCount = points.size() / 3;
-    const std::vector<HdClaudePtexFace> ptexFaces = HdClaudePtexFaces(topology);
+    const std::vector<HdClaudePtexFace>& ptexFaces = ptexCage.Faces();
     if (coarseVertexCount == 0 || ptexFaces.empty() ||
         edgeRates.size() != ptexFaces.size() * 4) {
         return result;
@@ -932,11 +902,11 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     using namespace OpenSubdiv;
 
     const int isolation = std::clamp(isolationLevel, 1, 6);
-    Far::TopologyRefiner::AdaptiveOptions adaptiveOptions(isolation);
-    adaptiveOptions.considerFVarChannels = !channelTopologies.empty();
-    adaptiveOptions.useInfSharpPatch = true;
+    Far::TopologyRefiner::AdaptiveOptions wholeAdaptiveOptions(isolation);
+    wholeAdaptiveOptions.considerFVarChannels = !channelTopologies.empty();
+    wholeAdaptiveOptions.useInfSharpPatch = true;
 
-    Far::PatchTableFactory::Options patchOptions(isolation);
+    Far::PatchTableFactory::Options wholePatchOptions(isolation);
     // Gregory end caps, and this is the one option here that is not a
     // preference. Everything per-face refinement does rests on two faces
     // evaluating the side they share to the same points, and around an
@@ -947,16 +917,17 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     // was built to avoid, in exactly the places a subdivision surface is
     // interesting. Gregory caps are the basis OpenSubdiv provides for being
     // watertight across that boundary, and they are what this needs.
-    patchOptions.SetEndCapType(
+    wholePatchOptions.SetEndCapType(
         Far::PatchTableFactory::Options::ENDCAP_GREGORY_BASIS);
-    patchOptions.useInfSharpPatch = true;
-    patchOptions.generateFVarTables = !channelTopologies.empty();
+    wholePatchOptions.useInfSharpPatch = true;
+    wholePatchOptions.generateFVarTables = !channelTopologies.empty();
     const int channel = 0;
     const int channels[2] = {0, 1};
-    if (patchOptions.generateFVarTables) {
-        patchOptions.numFVarChannels = static_cast<int>(channelTopologies.size());
-        patchOptions.fvarChannelIndices = channels;
-        patchOptions.SetFVarPatchPrecision<float>();
+    if (wholePatchOptions.generateFVarTables) {
+        wholePatchOptions.numFVarChannels =
+            static_cast<int>(channelTopologies.size());
+        wholePatchOptions.fvarChannelIndices = channels;
+        wholePatchOptions.SetFVarPatchPrecision<float>();
     }
 
     const bool haveChannel =
@@ -989,7 +960,6 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     // for a surface that stays where it is and not for one that is displaced:
     // each copy would take its normal from its own face's triangles, the two
     // would move apart along them, and that is a crack.
-    const HdClaudePtexCorners corners(topology, points);
     constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 
     // There are a handful of rates, so a handful of ways to cut a face.
@@ -1011,38 +981,53 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     std::vector<std::uint32_t> boundary;
     boundary.reserve(ptexFaces.size() * 8);
     std::vector<FaceSamples> samplesOf(ptexFaces.size());
-    std::vector<std::uint32_t> cornerVertex(corners.Count(), kNone);
-    std::unordered_multimap<std::uint64_t, Side> sides;
-    sides.reserve(ptexFaces.size() * 2);
+    std::vector<std::uint32_t> cornerVertex(ptexCage.CornerCount(), kNone);
+    // Two for each edge, for its halves or, in the first, all of it; and one for
+    // each side inside a face.
+    std::vector<Side> sides(ptexCage.EdgeCount() * 2 + ptexFaces.size());
+    // What has no place there: a side that two faces want at different rates.
+    std::unordered_multimap<std::uint64_t, Side> otherSides;
     std::uint32_t vertexCount = 0;
     std::size_t triangleCount = 0;
-    const auto corner = [&](std::size_t id) {
+    const auto corner = [&](int at) {
+        const auto id = static_cast<std::size_t>(at);
         const bool fresh = cornerVertex[id] == kNone;
         if (fresh) {
             cornerVertex[id] = vertexCount++;
         }
         boundary.push_back(cornerVertex[id] * 2 + (fresh ? 1 : 0));
     };
-    // What is between two corners, which are named by the caller.
-    const auto between = [&](std::uint64_t from, std::uint64_t to, int rate) {
+    // What is between two corners, which has its place in `sides`, or none.
+    const auto between = [&](int from, int to, int rate, Side* place) {
         if (rate < 2) {
             return;
         }
-        const std::uint64_t ends = (std::min(from, to) << 32) | std::max(from, to);
         bool fresh = true;
         std::uint32_t first = vertexCount;
-        // Asked for by rate as well: two faces that wanted different ones
-        // have no points in common to share.
-        const auto range = sides.equal_range(ends);
-        for (auto known = range.first; known != range.second; ++known) {
-            if (known->second.rate == rate) {
-                fresh = false;
-                first = known->second.first;
-                break;
+        if (place != nullptr && place->rate == 0) {
+            *place = {first, rate};
+        } else if (place != nullptr && place->rate == rate) {
+            fresh = false;
+            first = place->first;
+        } else {
+            // Asked for by rate as well: two faces that wanted different ones
+            // have no points in common to share.
+            const std::uint64_t ends =
+                (static_cast<std::uint64_t>(std::min(from, to)) << 32) |
+                static_cast<std::uint32_t>(std::max(from, to));
+            const auto range = otherSides.equal_range(ends);
+            for (auto known = range.first; known != range.second; ++known) {
+                if (known->second.rate == rate) {
+                    fresh = false;
+                    first = known->second.first;
+                    break;
+                }
+            }
+            if (fresh) {
+                otherSides.emplace(ends, Side{first, rate});
             }
         }
         if (fresh) {
-            sides.emplace(ends, Side{first, rate});
             vertexCount += static_cast<std::uint32_t>(rate - 1);
         }
         for (int step = 1; step < rate; ++step) {
@@ -1061,27 +1046,33 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
             domain = domains.emplace(rates, hdclaude::TessellateQuad(rates.data()))
                          .first;
         }
+        FaceSamples& at = samplesOf[face];
+        at.firstVertex = vertexCount;
         if (!domain->second.Valid()) {
             continue;
         }
         domainOf[face] = &domain->second;
-
-        FaceSamples& at = samplesOf[face];
         at.boundary = boundary.size();
-        at.firstVertex = vertexCount;
         for (std::size_t i = 0; i < 4; ++i) {
-            const HdClaudePtexCorner& from = ptexFaces[face].corners[i];
-            const HdClaudePtexCorner& to = ptexFaces[face].corners[(i + 1) % 4];
-            const HdClaudePtexCorners::Edge edge = corners.EdgeOf(from, to);
-            corner(corners.Id(from));
+            const int from = ptexFaces[face].corners[i];
+            const int to = ptexFaces[face].corners[(i + 1) % 4];
+            const HdClaudePtexCage::Edge edge = ptexCage.EdgeOf(ptexFaces[face],
+                                                                static_cast<int>(i));
+            Side* const place =
+                edge.index >= 0
+                    ? &sides[static_cast<std::size_t>(edge.index) * 2]
+                    : &sides[ptexCage.EdgeCount() * 2 +
+                             static_cast<std::size_t>(-1 - ptexFaces[face].sides[i])];
+            corner(from);
             if (edge.split && !edge.half && rates[i] % 2 == 0) {
-                const std::size_t middle = corners.Id(
-                    {HdClaudePtexCorner::Kind::EdgeMidpoint, edge.index});
-                between(corners.Id(from), middle, rates[i] / 2);
+                const int middle = ptexCage.Midpoint(edge.index);
+                between(from, middle, rates[i] / 2, place + (from != edge.ends[0]));
                 corner(middle);
-                between(middle, corners.Id(to), rates[i] / 2);
+                between(middle, to, rates[i] / 2, place + (to != edge.ends[0]));
+            } else if (edge.half) {
+                between(from, to, rates[i], place + (std::min(from, to) != edge.ends[0]));
             } else {
-                between(corners.Id(from), corners.Id(to), rates[i]);
+                between(from, to, rates[i], edge.split ? nullptr : place);
             }
         }
         at.interior = vertexCount;
@@ -1158,18 +1149,83 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     };
 
-    const auto runBatch = [&](std::size_t firstFace, std::size_t lastFace,
-                              Far::TopologyRefiner* const refiner,
-                              const CagePiece* const piece) {
-        const Far::ConstIndexArray selected =
-            piece == nullptr
-                ? Far::ConstIndexArray()
-                : Far::ConstIndexArray(piece->selected.data(),
-                                       static_cast<int>(piece->selected.size()));
+    // Which of the cage's faces need the patches in full.
+    //
+    // A quad cut in two at the most, and any other face whose parts are not cut at
+    // all, is evaluated only where the first level has vertices. Those out of frame
+    // are such. A cap goes through the limit of its
+    // corners, so one level gives those points, and the deeper ones would only
+    // bring the cap closer in between. They are most of the faces of a large mesh
+    // seen from near it, and the deeper levels most of the work. Not those at a
+    // crease, which more levels wear down.
+    const PxOsdSubdivTags tags = topology.GetSubdivTags();
+    std::vector<char> isFine(topology.GetFaceVertexCounts().size(), 0);
+    {
+        std::vector<char> sharp(coarseVertexCount, 0);
+        for (const VtIntArray& indices :
+             {tags.GetCreaseIndices(), tags.GetCornerIndices()}) {
+            for (const int vertex : indices) {
+                if (vertex >= 0 && static_cast<std::size_t>(vertex) < sharp.size()) {
+                    sharp[static_cast<std::size_t>(vertex)] = 1;
+                }
+            }
+        }
+        for (const HdClaudePtexFace& face : ptexFaces) {
+            // Each of a face's vertices is the first corner of one of its parts,
+            // but for a quad, which is one part and has them all.
+            for (const int corner : face.corners) {
+                if (static_cast<std::size_t>(corner) < sharp.size() &&
+                    sharp[static_cast<std::size_t>(corner)] != 0) {
+                    isFine[static_cast<std::size_t>(face.coarseFace)] = 1;
+                }
+            }
+        }
+    }
+    for (std::size_t side = 0; side < edgeRates.size(); ++side) {
+        const auto face = static_cast<std::size_t>(ptexFaces[side / 4].coarseFace);
+        if (edgeRates[side] > (topology.GetFaceVertexCounts()[face] == 4 ? 2 : 1)) {
+            isFine[face] = 1;
+        }
+    }
+
+    // The faces of a batch that are `fine`, or those that are not. `written` has
+    // one for each vertex of the batch, for what the two have between them.
+    const auto runPart = [&](std::size_t firstFace, std::size_t lastFace,
+                             Far::TopologyRefiner* const refiner,
+                             const CagePiece* const piece, const bool fine,
+                             const std::uint32_t firstVertex,
+                             std::vector<char>& written) {
+        std::vector<int> chosen;
+        for (std::size_t face = firstFace; piece != nullptr && face < lastFace; ++face) {
+            const int coarse = ptexFaces[face].coarseFace;
+            if ((face == firstFace || ptexFaces[face - 1].coarseFace != coarse) &&
+                (isFine[static_cast<std::size_t>(coarse)] != 0) == fine) {
+                chosen.push_back(piece->selected[static_cast<std::size_t>(
+                    coarse - ptexFaces[firstFace].coarseFace)]);
+            }
+        }
+        if (piece != nullptr && chosen.empty()) {
+            return;
+        }
+        const auto here = [&](std::size_t face) {
+            return domainOf[face] != nullptr &&
+                   (piece == nullptr ||
+                    (isFine[static_cast<std::size_t>(ptexFaces[face].coarseFace)] !=
+                     0) == fine);
+        };
+        const Far::ConstIndexArray selected(chosen.data(),
+                                            static_cast<int>(chosen.size()));
+        refiner->Unrefine();
         const auto ptexOf = [&](std::size_t face) {
             return static_cast<int>(
                 piece == nullptr ? face : face - firstFace + piece->ptexBefore);
         };
+        Far::TopologyRefiner::AdaptiveOptions adaptiveOptions = wholeAdaptiveOptions;
+        Far::PatchTableFactory::Options patchOptions = wholePatchOptions;
+        if (!fine) {
+            adaptiveOptions.isolationLevel = 1;
+            patchOptions.maxIsolationLevel = 1;
+        }
         refiner->RefineAdaptive(adaptiveOptions, selected);
 
         const std::unique_ptr<Far::PatchTable> patchTable(
@@ -1250,7 +1306,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
 
         // The other primvars' control points, a component at a time. A varying one
         // has none: it is linear between the corners of the ptex face, which are
-        // cage vertices and their averages (HdClaudePtexCorner).
+        // cage vertices and their averages (HdClaudePtexFace).
         std::vector<std::vector<std::vector<RefinableScalar>>> primvarPoints(
             primvars.size());
         for (std::size_t p = 0; p < primvars.size(); ++p) {
@@ -1310,7 +1366,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
             std::vector<float> sampleUvs;
             std::vector<std::vector<float>> samplePrimvars(primvars.size());
             for (std::size_t face = firstFace + begin; face < firstFace + end; ++face) {
-                if (domainOf[face] == nullptr) {
+                if (!here(face)) {
                     continue;
                 }
                 const hdclaude::QuadTessellation& domain = *domainOf[face];
@@ -1350,6 +1406,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                         to[0] = position.x;
                         to[1] = position.y;
                         to[2] = position.z;
+                        written[vertex - firstVertex] = 1;
                     }
 
                     if (haveChannel) {
@@ -1474,23 +1531,16 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
         //
         // How far a face's own surface is from the points of a side that another
         // wrote. The mesh is closed whatever this is, and by this much the surface
-        // steps there. Those of another batch may not be there yet.
-        if (worstSeamGap != nullptr && lastFace > firstFace) {
-            // The first face may be one that has no samples.
-            std::uint32_t firstVertex = 0;
-            for (std::size_t face = firstFace; face < lastFace; ++face) {
-                if (domainOf[face] != nullptr) {
-                    firstVertex = samplesOf[face].firstVertex;
-                    break;
-                }
-            }
+        // steps there. Those of another batch, or of its other part, may not be
+        // there yet.
+        if (worstSeamGap != nullptr) {
             WorkParallelForN(lastFace - firstFace, [&](std::size_t begin,
                                                        std::size_t end) {
                 float worst = 0.0f;
                 std::vector<std::pair<std::uint32_t, RefinablePoint3>> later;
                 for (std::size_t face = firstFace + begin; face < firstFace + end;
                      ++face) {
-                    if (domainOf[face] == nullptr) {
+                    if (!here(face)) {
                         continue;
                     }
                     const hdclaude::QuadTessellation& domain = *domainOf[face];
@@ -1510,7 +1560,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                         float weights[20];
                         const RefinablePoint3 position =
                             evaluate(*handle, u, v, weights);
-                        if (vertex < firstVertex) {
+                        if (vertex < firstVertex || !written[vertex - firstVertex]) {
                             later.emplace_back(vertex, position);
                         } else {
                             worst = std::max(worst, stepAt(vertex, position));
@@ -1524,10 +1574,26 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
         }
     };
 
+    const auto runBatch = [&](std::size_t firstFace, std::size_t lastFace,
+                              Far::TopologyRefiner* const refiner,
+                              const CagePiece* const piece) {
+        const auto from = [&](std::size_t face) {
+            return face < ptexFaces.size() ? samplesOf[face].firstVertex : vertexCount;
+        };
+        const std::uint32_t firstVertex = from(firstFace);
+        std::vector<char> written(from(lastFace) - firstVertex, 0);
+        runPart(firstFace, lastFace, refiner, piece, true, firstVertex, written);
+        if (piece != nullptr) {
+            runPart(firstFace, lastFace, refiner, piece, false, firstVertex, written);
+        }
+    };
+
+    const auto patchStart = std::chrono::steady_clock::now();
     const std::size_t batches = batchStart.size() - 1;
     if (batches == 1) {
         runBatch(0, ptexFaces.size(), cage.get(), nullptr);
     }
+    std::vector<std::vector<int>> locals(kBatchesAtOnce);
     for (std::size_t first = 0; batches > 1 && first < batches;
          first += kBatchesAtOnce) {
         WorkParallelForN(
@@ -1538,7 +1604,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
                     const std::size_t to = batchStart[i + 1];
                     const CagePiece piece =
                         CutPiece(*cage, ptexFaces[from].coarseFace,
-                                 ptexFaces[to - 1].coarseFace);
+                                 ptexFaces[to - 1].coarseFace, locals[i - first]);
                     if (piece.refiner) {
                         runBatch(from, to, piece.refiner.get(), &piece);
                     } else {
@@ -1551,6 +1617,13 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     if (failed) {
         return {};
     }
+    HdClaudeTrace("  patches: %zu of %zu faces in full, %.0f ms",
+                  static_cast<std::size_t>(
+                      std::count(isFine.begin(), isFine.end(), 1)),
+                  isFine.size(),
+                  std::chrono::duration<double, std::milli>(
+                      std::chrono::steady_clock::now() - patchStart)
+                      .count());
     for (const auto& [vertex, position] : seams) {
         *worstSeamGap = std::max(*worstSeamGap, stepAt(vertex, position));
     }

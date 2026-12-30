@@ -15,7 +15,6 @@
 
 #include <array>
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -106,68 +105,57 @@ HdClaudeRefinedMesh HdClaudeSubdivide(const HdMeshTopology& topology,
                                       const std::vector<float>& faceVaryingUvs = {},
                                       const std::vector<HdClaudeCagePrimvar>& primvars = {});
 
-/// One corner of a ptex face, named so that two faces sharing it agree.
+/// One quad of the limit surface's parameterisation, and where it came from.
 ///
 /// A quad's ptex face is the face itself and its corners are coarse vertices.
 /// Any other face is split into one ptex face per corner, whose corners are
 /// then a coarse vertex, two coarse edge midpoints, and the face's centre.
-/// Naming them by *which* vertex, edge or face they come from -- rather than
-/// by a position -- is what makes the two faces either side of a shared side
-/// arrive at the same answer for it, exactly rather than nearly.
-struct HdClaudePtexCorner {
-    enum class Kind : std::uint8_t { Vertex, EdgeMidpoint, FaceCentre };
-    Kind kind = Kind::Vertex;
-    int index = 0;
-
-    bool operator<(const HdClaudePtexCorner& other) const
-    {
-        return kind != other.kind ? kind < other.kind : index < other.index;
-    }
-    bool operator==(const HdClaudePtexCorner& other) const
-    {
-        return kind == other.kind && index == other.index;
-    }
-};
-
-/// One quad of the limit surface's parameterisation, and where it came from.
 struct HdClaudePtexFace {
     /// The coarse face this is part of, for carrying GeomSubsets through.
     int coarseFace = 0;
     /// Its four corners, in the order the domain's corners are: (0,0), (1,0),
-    /// (1,1), (0,1).
-    HdClaudePtexCorner corners[4];
+    /// (1,1), (0,1). Each is a number of the cage's (HdClaudePtexCage), which
+    /// says *which* vertex, edge or face it comes from and not where it is:
+    /// that is what makes the two faces either side of a shared side arrive at
+    /// the same answer for it, exactly rather than nearly.
+    int corners[4] = {0, 0, 0, 0};
+    /// The cage edge each side is on, or for a side inside a face, which only
+    /// its two parts have, a number for it as -1 - number.
+    int sides[4] = {0, 0, 0, 0};
 };
 
-/// The ptex faces of a topology, in the order OpenSubdiv numbers them.
+/// The ptex faces of a cage, and its edges.
 ///
-/// A quad contributes one and anything else contributes one per corner, which
-/// is what `Far::PtexIndices` counts and what `Far::PatchMap::FindPatch`
-/// indexes by.
-std::vector<HdClaudePtexFace> HdClaudePtexFaces(const HdMeshTopology& topology);
-
-/// Where the ptex corners of a cage are, for measuring a side.
+/// Made once for a mesh, and in parallel. A cage can have ten million edges, and
+/// finding an edge by its two vertices in a hash map, for each use of it, took
+/// five times as long as the refinement itself.
 ///
-/// The *cage's* position rather than the limit's, and deliberately: this
-/// decides a tessellation rate, which is a choice rather than a measurement,
+/// The faces are in the order OpenSubdiv numbers them: a quad contributes one
+/// and anything else contributes one per corner, which is what
+/// `Far::PtexIndices` counts and what `Far::PatchMap::FindPatch` indexes by.
+///
+/// The positions are the *cage's* rather than the limit's, and deliberately:
+/// they decide a tessellation rate, which is a choice rather than a measurement,
 /// and it has to come out identical for the two faces that share a side. A
 /// limit position would be equal mathematically and not bit for bit, and a
 /// rate that disagreed in its last place at a threshold would open the seam it
 /// exists to close.
-///
-/// All of them at once: asking the topology for one edge means walking it, and
-/// a mesh has as many edges to ask for as it has faces.
-class HdClaudePtexCorners {
+class HdClaudePtexCage {
   public:
-    HdClaudePtexCorners(const HdMeshTopology& topology,
-                        const std::vector<float>& points);
+    /// Has no faces where the topology names a vertex that is not there.
+    HdClaudePtexCage(const HdMeshTopology& topology,
+                     const std::vector<float>& points);
 
-    /// A number for each corner, less than `Count()`.
-    std::size_t Id(const HdClaudePtexCorner& corner) const;
-    std::size_t Count() const { return _positions.size() / 3; }
+    const std::vector<HdClaudePtexFace>& Faces() const { return _faces; }
+
+    /// The corners are numbered: vertices, then edge midpoints, then centres.
+    std::size_t CornerCount() const { return _positions.size() / 3; }
+    std::size_t EdgeCount() const { return _ends.size(); }
+    int Midpoint(int edge) const { return static_cast<int>(_firstMidpoint) + edge; }
     /// Three floats.
-    const float* Position(const HdClaudePtexCorner& corner) const
+    const float* Position(int corner) const
     {
-        return &_positions[Id(corner) * 3];
+        return &_positions[static_cast<std::size_t>(corner) * 3];
     }
 
     /// The cage edge that a side is on, for one that is on an edge.
@@ -181,22 +169,34 @@ class HdClaudePtexCorners {
         bool half = false;          ///< The side is half of it.
         bool split = false;         ///< Some face on it takes it in halves.
     };
-    Edge EdgeOf(const HdClaudePtexCorner& from,
-                const HdClaudePtexCorner& to) const;
+    Edge EdgeOf(const HdClaudePtexFace& face, int side) const
+    {
+        Edge edge;
+        edge.index = face.sides[side];
+        if (edge.index >= 0) {
+            const auto index = static_cast<std::size_t>(edge.index);
+            edge.ends[0] = _ends[index][0];
+            edge.ends[1] = _ends[index][1];
+            edge.half = static_cast<std::size_t>(face.corners[side]) >= _firstMidpoint ||
+                        static_cast<std::size_t>(face.corners[(side + 1) % 4]) >=
+                            _firstMidpoint;
+            edge.split = _split[index] != 0;
+        }
+        return edge;
+    }
 
   private:
-    std::unordered_map<std::uint64_t, int> _edges;
+    std::vector<HdClaudePtexFace> _faces;
     std::vector<std::array<int, 2>> _ends;
-    std::vector<bool> _split;
+    std::vector<char> _split;
     std::size_t _firstMidpoint = 0;
-    std::size_t _firstCentre = 0;
     std::vector<float> _positions;
 };
 
 /// Per-face refinement: the limit surface, sampled at a rate per side.
 ///
-/// `edgeRates` is four rates per ptex face, in the order `HdClaudePtexFaces`
-/// returns them and the order a domain's sides run. The rate of a quad's side
+/// `edgeRates` is four rates per ptex face, in the order of `cage`'s faces
+/// and the order a domain's sides run. The rate of a quad's side
 /// is twice that of each half of the same edge on a face that is not a quad,
 /// or the two have no points in common. Positions come from
 /// evaluating the limit surface rather than from a refined cage, which is what
@@ -218,8 +218,11 @@ class HdClaudePtexCorners {
 /// answers for a point they share, measured rather than assumed. Zero means
 /// they were bit-identical; anything above the scale of float rounding is a
 /// step in a surface that should be smooth.
+///
+/// `ptexCage` is of the same topology and points.
 HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdMeshTopology& topology, const std::vector<float>& points,
+    const HdClaudePtexCage& ptexCage,
     const std::vector<int>& edgeRates, int isolationLevel,
     const std::vector<float>& uvs = {},
     const std::vector<float>& faceVaryingUvs = {},
