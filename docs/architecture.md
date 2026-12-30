@@ -313,6 +313,10 @@ frustum is refined to a floor rather than culled, because a path tracer sees
 what the camera does not. What limits the cost is a budget on refined faces,
 which applies whether or not the level is adaptive.
 
+A mesh that is drawn already and has only to be refined otherwise is refined on
+another thread, and what was there stays until all of them are done
+(`Background refinement`). No picture is finished before that.
+
 `Per-face subdivision` goes further and gives each side of each face its own
 rate. The two faces at a side share its vertices, so a displaced surface stays
 closed, and one large mesh, such as a whole tree, can be fine where it is near

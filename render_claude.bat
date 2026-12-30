@@ -50,6 +50,8 @@ IF "%~1"=="" (
   ECHO   HDCLAUDE_SUBDIVISION_OFFSCREEN_LEVEL   default 1; outside the frustum
   ECHO   HDCLAUDE_SUBDIVISION_FACE_BUDGET       default 4194304 faces a mesh
   ECHO   HDCLAUDE_SUBDIVISION_FOLLOWS_CAMERA    default off; re-derive on a move
+  ECHO   HDCLAUDE_BACKGROUND_REFINEMENT default on; what is drawn already stays
+  ECHO                                  until all of it is refined for the view
   ECHO   HDCLAUDE_RETESSELLATE          bump it to derive again from the camera
   ECHO   HDCLAUDE_TEXTURE_QUALITY       high ^(default^), medium or low. High is
   ECHO                                  the authored image; medium and low cap
@@ -192,6 +194,8 @@ IF "%~1"=="" (
   ECHO   HDCLAUDE_PROFILE_KERNELS       time each kernel of one sample
   ECHO   HDCLAUDE_DUMP_SHADERS          write every generated material to this
   ECHO                                  directory as it is compiled
+  ECHO   HDCLAUDE_REFINEMENT_HOLD_MS    hold a background refinement back this long,
+  ECHO                                  for tests of what happens meanwhile
   ECHO   HDCLAUDE_REPUBLISH_AT          republish the scene once, at this frame
   ECHO   HDCLAUDE_TRACE                 announce each stage of a sync and a
   ECHO                                  render pass on stderr, unbuffered

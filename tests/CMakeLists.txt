@@ -211,6 +211,7 @@ if(HDCLAUDE_ENABLE_MATERIALX)
             "usd_material_time|material_time"
             "usd_primvars|primvars"
             "usd_displaced_subdivision|displaced_subdivision"
+            "usd_background_refinement|background_refinement"
             "usd_purposes|purposes"
             "usd_unusable_materials|unusable_materials"
             "usd_ribbon_curves|ribbon_curves"

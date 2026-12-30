@@ -14,6 +14,7 @@
 #include "pxr/pxr.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -220,6 +221,9 @@ class HdClaudePtexCage {
 /// step in a surface that should be smooth.
 ///
 /// `ptexCage` is of the same topology and points.
+///
+/// Once `stop` is set, where it is given, the rest is not made and the result is
+/// invalid.
 HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdMeshTopology& topology, const std::vector<float>& points,
     const HdClaudePtexCage& ptexCage,
@@ -227,6 +231,7 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const std::vector<float>& uvs = {},
     const std::vector<float>& faceVaryingUvs = {},
     float* worstSeamGap = nullptr,
-    const std::vector<HdClaudeCagePrimvar>& primvars = {});
+    const std::vector<HdClaudeCagePrimvar>& primvars = {},
+    const std::atomic<bool>* stop = nullptr);
 
 PXR_NAMESPACE_CLOSE_SCOPE

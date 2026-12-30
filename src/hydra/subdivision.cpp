@@ -819,7 +819,8 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     const HdClaudePtexCage& ptexCage,
     const std::vector<int>& edgeRates, int isolationLevel,
     const std::vector<float>& uvs, const std::vector<float>& faceVaryingUvs,
-    float* worstSeamGap, const std::vector<HdClaudeCagePrimvar>& primvars)
+    float* worstSeamGap, const std::vector<HdClaudeCagePrimvar>& primvars,
+    const std::atomic<bool>* stop)
 {
     HdClaudeRefinedMesh result;
     if (worstSeamGap != nullptr) {
@@ -1596,6 +1597,9 @@ HdClaudeRefinedMesh HdClaudeSubdivideAdaptive(
     std::vector<std::vector<int>> locals(kBatchesAtOnce);
     for (std::size_t first = 0; batches > 1 && first < batches;
          first += kBatchesAtOnce) {
+        if (stop != nullptr && *stop) {
+            return {};
+        }
         WorkParallelForN(
             std::min(kBatchesAtOnce, batches - first),
             [&](std::size_t begin, std::size_t end) {

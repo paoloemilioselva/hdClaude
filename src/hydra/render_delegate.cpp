@@ -1,4 +1,5 @@
 #include "render_delegate.h"
+#include "refinement_queue.h"
 
 #include "instancer.h"
 #include "trace.h"
@@ -96,6 +97,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (subdivisionOffScreenLevel)
                          (subdivisionFaceBudget)
                          (subdivisionFollowsCamera)
+                         (backgroundRefinement)
                          (retessellate)
                          (sphereRadial)
                          (sphereAxial)
@@ -161,6 +163,7 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->subdivisionFaceBudget, "HDCLAUDE_SUBDIVISION_FACE_BUDGET"},
         {_tokens->subdivisionFollowsCamera,
          "HDCLAUDE_SUBDIVISION_FOLLOWS_CAMERA"},
+        {_tokens->backgroundRefinement, "HDCLAUDE_BACKGROUND_REFINEMENT"},
         {_tokens->retessellate, "HDCLAUDE_RETESSELLATE"},
         {_tokens->sphereRadial, "HDCLAUDE_SPHERE_RADIAL"},
         {_tokens->sphereAxial, "HDCLAUDE_SPHERE_AXIAL"},
@@ -319,6 +322,9 @@ HdClaudeRenderDelegate::HdClaudeRenderDelegate(
 
 HdClaudeRenderDelegate::~HdClaudeRenderDelegate()
 {
+    // Before anything it works on, and before the report of what it took.
+    _refinementQueue.reset();
+
     // The stats report, before anything is released.
     //
     // Written to a file rather than to stdout because the caller that wants it
@@ -775,6 +781,8 @@ void HdClaudeRenderDelegate::Initialize(const HdRenderSettingsMap& settingsMap)
         _store.get(), _materialCompiler.get(), _texturePool.get(),
         tessellation, curveSides, curveSegmentSamples, implicitCurves,
         &_stageStats);
+    _refinementQueue = std::make_unique<HdClaudeRefinementQueue>();
+    _renderParam->SetRefinementQueue(_refinementQueue.get());
 }
 
 const TfTokenVector& HdClaudeRenderDelegate::GetSupportedRprimTypes() const
@@ -1166,6 +1174,16 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
         {"Subdivision follows camera", _tokens->subdivisionFollowsCamera,
          VtValue(hdclaude::EnvironmentFlag("HDCLAUDE_SUBDIVISION_FOLLOWS_CAMERA",
                                          false))},
+
+        // Whether a mesh that is drawn already is refined while it stays so.
+        //
+        // The view the levels come from is known only after the first picture,
+        // and refining a large scene for it takes longer than a window should
+        // be held. A picture is not finished before it has all of it, so what
+        // is rendered is the same either way.
+        {"Background refinement", _tokens->backgroundRefinement,
+         VtValue(hdclaude::EnvironmentFlag("HDCLAUDE_BACKGROUND_REFINEMENT",
+                                         true))},
 
         // Bump this to derive the levels again against the camera as it is
         // now. Any change is the request; the value itself means nothing.

@@ -10211,3 +10211,32 @@ the arrays' hashes, and the normals before and after the displacement. An array 
 hashed by the megabyte on all cores, and each thread adds up the normals of its own
 range of vertices over all triangles in order, so that the sums are the same to the
 last bit. 25 million vertices took 14 s and take 8.
+
+---
+
+## 2026-12-30 — What is on screen can stay there while it is refined
+
+**Expected.** A path tracer's window goes on drawing while more detail is made.
+
+**Actually true.** Meshes are refined in `Sync`, which Hydra calls on the host's
+thread. The view to refine them for is known only after the first picture, so a
+window showed that and then stood still until all of it was refined: 16 s for a
+tree of 16 million faces.
+
+**Changed.** A sync that finds the very data a mesh was published with (a hash of all
+of it, `MeshWork::Inputs`) has only to refine it otherwise. That goes to another
+thread (`HdClaudeRefinementQueue`), and the mesh that is there stays. Once all are
+made they are published together, by the render pass, as one new scene. Until then
+no picture is said to be finished, so a render to a file waits for them, and is the
+same. Another sync of a mesh, or its removal, drops what is being made of it.
+`Background refinement`, or `HDCLAUDE_BACKGROUND_REFINEMENT=0`, turns it off.
+
+Any other change is still made in `Sync`: a mesh that moved or was reshaped has to be
+right in the next picture. And the publication still holds the window, for 7 s with
+that tree: its displacement, the upload and the acceleration structures.
+
+`tests/usd/background_refinement.py` moves and removes meshes and closes the engine
+meanwhile. Refining takes milliseconds in a test, so `HDCLAUDE_REFINEMENT_HOLD_MS`
+holds it back; without that the test passed whether or not anything was in the
+background. What one engine is told of a setting is the default of the next in the
+same process, which is how that was found.

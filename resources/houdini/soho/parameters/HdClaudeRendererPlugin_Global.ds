@@ -508,6 +508,28 @@
         disablewhen "{ subdivisionFollowsCamera_control == block } { subdivisionFollowsCamera_control == none }"
     }
     parm {
+        name    "backgroundRefinement_control"
+        label   "Background refinement"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "backgroundRefinement"
+        label   "Background refinement"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Geometry" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ backgroundRefinement_control == block } { backgroundRefinement_control == none }"
+    }
+    parm {
         name    "retessellate_control"
         label   "Retessellate"
         type    string

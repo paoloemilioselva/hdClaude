@@ -164,6 +164,8 @@ inline HdClaudeTessellationSettings HdClaudeReadTessellationEnvironment()
     return HdClaudeClampTessellation(settings);
 }
 
+class HdClaudeRefinementQueue;
+
 class HdClaudeRenderParam final : public HdRenderParam {
   public:
     HdClaudeRenderParam(HdClaudeSceneStore* store,
@@ -191,6 +193,19 @@ class HdClaudeRenderParam final : public HdRenderParam {
     /// Where a stage records what it cost. Never null in the delegate's own
     /// param; a caller must still check, because a test may construct one.
     HdClaudeStageStats* StageStats() const { return _stageStats; }
+
+    /// Where a mesh that is drawn already is refined otherwise, or null for
+    /// nowhere but in Sync. Used only while `BackgroundRefinement`.
+    HdClaudeRefinementQueue* RefinementQueue() const { return _refinementQueue; }
+    void SetRefinementQueue(HdClaudeRefinementQueue* queue)
+    {
+        _refinementQueue = queue;
+    }
+    bool BackgroundRefinement() const { return _backgroundRefinement; }
+    void SetBackgroundRefinement(bool background)
+    {
+        _backgroundRefinement = background;
+    }
 
     /// Uniform refinement depth for meshes whose scheme asks for it. Zero
     /// renders the control cage.
@@ -277,6 +292,9 @@ class HdClaudeRenderParam final : public HdRenderParam {
     HdClaudeMaterialCompiler* _materialCompiler;
     HdClaudeTexturePool* _texturePool;
     HdClaudeStageStats* _stageStats = nullptr;
+    HdClaudeRefinementQueue* _refinementQueue = nullptr;
+    bool _backgroundRefinement =
+        hdclaude::EnvironmentFlag("HDCLAUDE_BACKGROUND_REFINEMENT", true);
     HdClaudeTessellationSettings _tessellation;
     hdclaude::TessellationView _view;
     int _curveSides = 6;

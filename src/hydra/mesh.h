@@ -49,6 +49,11 @@ class HdClaudeMesh final : public HdMesh {
     /// Whether any of them has a value per placement, so that a changed
     /// instancer changes it.
     bool _hasInstancePrimvars = false;
+
+    /// What the published mesh was made of, but not how finely it is refined:
+    /// a hash, or 0 for none. A sync that finds the same has only to refine it
+    /// otherwise, which can wait.
+    std::uint64_t _published = 0;
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

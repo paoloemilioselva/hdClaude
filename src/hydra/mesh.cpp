@@ -5,12 +5,14 @@
 #include "material_compiler.h"
 #include "ray_visibility.h"
 #include "primvars.h"
+#include "refinement_queue.h"
 #include "render_param.h"
 
 #include <chrono>
 #include "scene_store.h"
 #include "subdivision.h"
 
+#include "hdclaude/core/hash.h"
 #include "hdclaude/core/quad_tessellation.h"
 #include "trace.h"
 
@@ -33,6 +35,7 @@
 #include <limits>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -540,651 +543,267 @@ std::vector<std::uint32_t> Triangulated(const HdMeshTopology& topology,
     return std::move(out.bits);
 }
 
-/// What a placement-only sync may find dirty. Anything else -- points,
-/// topology, primvars, normals, subdivision tags, display style -- changes the
-/// prototype, and takes the full sync.
-constexpr HdDirtyBits kPlacementBits =
-    HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyVisibility |
-    HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex |
-    HdChangeTracker::DirtyCategories | HdChangeTracker::DirtyMaterialId |
-    HdChangeTracker::DirtyPrimID | HdChangeTracker::DirtyExtent |
-    HdChangeTracker::Varying;
-
-}  // namespace
-
-HdClaudeMesh::HdClaudeMesh(const SdfPath& id) : HdMesh(id) {}
-HdClaudeMesh::~HdClaudeMesh() = default;
-
-HdDirtyBits HdClaudeMesh::GetInitialDirtyBitsMask() const
-{
-    return HdChangeTracker::Clean | HdChangeTracker::DirtyPoints |
-           HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyTransform |
-           HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyPrimvar |
-           HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyInstancer |
-           HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyDisplayStyle |
-           HdChangeTracker::DirtySubdivTags | HdChangeTracker::DirtyCategories;
-}
-
-HdDirtyBits HdClaudeMesh::_PropagateDirtyBits(HdDirtyBits bits) const
-{
-    return bits;
-}
-
-void HdClaudeMesh::_InitRepr(const TfToken& reprToken, HdDirtyBits*)
-{
-    // One representation: a path tracer has no notion of a wireframe or a
-    // shaded-smooth variant, so every repr resolves to the same geometry.
-    if (std::find_if(_reprs.begin(), _reprs.end(),
-                     _ReprComparator(reprToken)) == _reprs.end()) {
-        _reprs.emplace_back(reprToken, HdReprSharedPtr());
-    }
-}
-
-void HdClaudeMesh::Finalize(HdRenderParam* renderParam)
-{
-    if (auto* param = static_cast<HdClaudeRenderParam*>(renderParam)) {
-        param->SceneStore()->RemoveMesh(GetId());
-    }
-}
-
-bool HdClaudeMesh::_SyncPlacementOnly(HdSceneDelegate* sceneDelegate,
-                                      HdRenderParam* renderParam,
-                                      HdDirtyBits dirtyBits)
-{
-    // A transform dragged in a viewport dirties this every frame, and the full
-    // sync below reads the topology and points again, refines and triangulates
-    // them, and generates normals -- all to publish the prototype it published
-    // last time. A prototype the GPU recognises by its fingerprint costs no
-    // rebuild there, but nothing spared the CPU the work of producing it.
-    if ((dirtyBits & ~kPlacementBits) != 0 || _refinementFollowsPlacement) {
-        return false;
-    }
-    auto* param = static_cast<HdClaudeRenderParam*>(renderParam);
-    const SdfPath& id = GetId();
-
-    std::vector<hdclaude::Transform3x4> transforms;
-    std::uint32_t depth = 0;
-    if (!Placements(sceneDelegate, id, GetInstancerId(), param->StageStats(),
-                    &transforms, &depth)) {
-        param->SceneStore()->RemoveMesh(id);
-        return true;
-    }
-    SdfPath material = GetMaterialId();
-    if (material.IsEmpty()) {
-        material = HdClaudeDisplayColorMaterialPath();
-    }
-    // The prototype carries the primvars its materials read, so it is kept only
-    // while those are the same and none has a value per placement that this
-    // change could have touched.
-    constexpr HdDirtyBits kInstancerBits =
-        HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex |
-        HdChangeTracker::DirtyVisibility;
-    if ((_hasInstancePrimvars && (dirtyBits & kInstancerBits) != 0) ||
-        PrimvarsReadBy(*param->SceneStore(), material, _subsetMaterials) !=
-            _primvarReads) {
-        return false;
-    }
-    std::vector<std::vector<TfToken>> categories = HdClaudeRprimCategories(
-        sceneDelegate, id, GetInstancerId(), transforms.size());
-    const std::size_t instances = transforms.size();
-    // Nothing held -- the mesh was dropped as empty, or its instancer had
-    // placed it nowhere -- means there is no prototype to keep, and the full
-    // sync is what makes one.
-    if (!param->SceneStore()->UpdateMeshPlacement(
-            id, std::move(transforms), sceneDelegate->GetVisible(id),
-            std::move(material), std::move(categories), GetPrimId(), depth)) {
-        return false;
-    }
-    HdClaudeTrace("mesh <%s>: placement only, %zu instances", id.GetText(),
-                  instances);
-    return true;
-}
-
-void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
-                        HdRenderParam* renderParam, HdDirtyBits* dirtyBits,
-                        const TfToken& /*reprToken*/)
-{
-    auto* param = static_cast<HdClaudeRenderParam*>(renderParam);
-    if (param == nullptr || sceneDelegate == nullptr) {
-        return;
-    }
-    const SdfPath& id = GetId();
-
-    // The instancer this mesh belongs to, and its parents, before anything
-    // reads a transform.
-    //
-    // `HdRprim::GetInstancerId()` is not filled in by Hydra on its own -- an
-    // rprim learns which instancer it belongs to only when it calls
-    // `_UpdateInstancer`, and the instancer is created and synced only when
-    // something asks for it. Skipping this leaves every instancer id empty,
-    // `CreateInstancer` is never called, and a point-instanced prototype is
-    // published once at its own transform: the OpenChessSet rendered one pawn
-    // in the middle of the board instead of sixteen on it.
-    _UpdateInstancer(sceneDelegate, dirtyBits);
-    HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(),
-                                          GetInstancerId());
-
-    // Material binding first: the scene store resolves it to an index, and a
-    // mesh published before its material simply uses the fallback until the
-    // material's own Sync lands and bumps the revision.
-    if (HdChangeTracker::IsDirty(*dirtyBits)) {
-        SetMaterialId(sceneDelegate->GetMaterialId(id));
-    }
-
-    if (_SyncPlacementOnly(sceneDelegate, renderParam, *dirtyBits)) {
-        *dirtyBits = HdChangeTracker::Clean;
-        return;
-    }
-
-    HdMeshTopology topology = GetMeshTopology(sceneDelegate);
-
-    // Subdivision tags are a *separate* scene-delegate call, and everything
-    // that makes a subdivision surface look like the model the artist built is
-    // in them.
-    //
-    // `GetMeshTopology` returns the cage -- counts, indices, scheme, holes --
-    // and nothing about how to refine it. Without
-    // `GetSubdivTags` the refiner falls back to OpenSubdiv's own defaults, and
-    // those disagree with USD's on every point that matters:
-    //
-    //   * `interpolateBoundary` defaults to `edgeAndCorner` in USD and to
-    //     "none" in OpenSubdiv, so an open boundary is left to float inward
-    //     instead of being pinned. Every border edge then shrinks away from
-    //     wherever it used to meet its neighbour, which is what had been
-    //     splitting the Collective Project robot's shell open along seams that
-    //     are closed in the asset.
-    //   * `creaseIndices`, `creaseSharpness` and their corner equivalents are
-    //     simply absent, so a creased edge refines as a smooth one and the
-    //     model rounds off where it was built sharp.
-    //   * `faceVaryingLinearInterpolation` defaults to `cornersPlus1` in USD
-    //     and to "all" -- fully linear -- in OpenSubdiv, which moves texture
-    //     coordinates at every UV seam and so moves the texture.
-    //
-    // One missing call, and it reads as three unrelated bugs in geometry, in
-    // UVs, and in texturing.
-    topology.SetSubdivTags(sceneDelegate->GetSubdivTags(id));
-
-    HdClaudeMeshEntry entry;
-    entry.primId = GetPrimId();
-    entry.material = GetMaterialId();
-    entry.visible = sceneDelegate->GetVisible(id);
-    entry.rayVisibility = HdClaudeRayVisibility(sceneDelegate, id);
-    entry.prototype.debugName = id.GetString();
-
-    // --- Points -------------------------------------------------------------
-    //
-    // A skinned mesh does not author its deformed points: UsdSkel arrives as an
-    // ExtComputation whose output *is* the points, and `Get(id, points)` on
-    // such a prim returns the rest pose or nothing at all. Reading the computed
-    // primvars first is what makes a deforming character deform instead of
-    // standing in its bind pose -- or, as happened here, vanishing entirely
-    // because the prim published no points and was dropped.
+/// A mesh on its way from what the scene says to what is published. The scene is
+/// read first, in Sync, so that the rest can be done on another thread.
+struct MeshWork {
+    SdfPath id;
+    HdMeshTopology topology;
     std::vector<float> points;
-    bool havePoints = false;
+    std::vector<HdClaudePrimvar> primvars;
 
-    const HdExtComputationPrimvarDescriptorVector computedPrimvars =
-        sceneDelegate->GetExtComputationPrimvarDescriptors(
-            id, HdInterpolationVertex);
-    if (!computedPrimvars.empty()) {
-        const HdExtComputationUtils::ValueStore computed =
-            HdExtComputationUtils::GetComputedPrimvarValues(computedPrimvars,
-                                                            sceneDelegate);
-        for (const HdExtComputationPrimvarDescriptor& descriptor :
-             computedPrimvars) {
-            if (descriptor.name != HdTokens->points) {
-                continue;
-            }
-            const auto found = computed.find(descriptor.name);
-            if (found != computed.end() &&
-                ExtractPoints(found->second, points) && !points.empty()) {
-                havePoints = true;
-            }
-            break;
-        }
-    }
-
-    if (!havePoints) {
-        havePoints =
-            ExtractPoints(sceneDelegate->Get(id, HdTokens->points), points) &&
-            !points.empty();
-    }
-
-    if (!havePoints) {
-        param->SceneStore()->RemoveMesh(id);
-        *dirtyBits = HdChangeTracker::Clean;
-        return;
-    }
-
-    // Placed before refinement, because how finely this mesh is refined
-    // depends on how big it is on screen, and how big it is on screen
-    // depends on where its placements put it.
-    // --- Instancing ------------------------------------------------------------
-    // One prototype, many placements: the acceleration structure is built once
-    // and instanced, which is the whole reason geometry stays object-space.
-    if (!Placements(sceneDelegate, id, GetInstancerId(), param->StageStats(),
-                    &entry.transforms, &entry.instancingDepth)) {
-        // An instancer with no instances draws nothing. Publishing the prim
-        // at the origin instead would put a copy on screen that the stage
-        // does not contain.
-        param->SceneStore()->RemoveMesh(id);
-        *dirtyBits = HdChangeTracker::Clean;
-        return;
-    }
-
-    // --- Subdivision or triangulation ------------------------------------------
-    //
-    // A mesh whose scheme asks for subdivision is refined and the refined cage
-    // is traced. Both routes end in the same two things -- triangle indices and
-    // the coarse face behind each triangle -- so everything downstream, subsets
-    // included, is written once.
-    std::vector<std::uint32_t> indices;
-    std::vector<int> coarseFaces;
-
-    // The texture coordinates, and how they are interpolated.
-    //
-    // Asking the prim rather than guessing from the array's length: a quad with
-    // four vertices and six face-varying coordinates is a real and common
-    // shape -- the StandardShaderBall's ground and every wall of its box are
-    // exactly that -- and a length test rejects it, which is how those
-    // surfaces ended up shaded from barycentrics.
-    //
-    // `st`, or `uv`, which is what some exporters call it. A mesh with neither
-    // takes the first texture-coordinate primvar its materials read by name:
-    // the tangent frame of a normal map laid out in `map1` has to follow
-    // `map1`, and it is the only parameterisation the mesh has said anything
-    // about.
-    const HdGeomSubsets& subsets = topology.GetGeomSubsets();
-    _subsetMaterials.clear();
-    for (const HdGeomSubset& subset : subsets) {
-        _subsetMaterials.push_back(subset.materialId);
-    }
-    _primvarReads = PrimvarsReadBy(
-        *param->SceneStore(),
-        entry.material.IsEmpty() ? HdClaudeDisplayColorMaterialPath()
-                                 : entry.material,
-        _subsetMaterials);
-
-    entry.primvarReads = _primvarReads;
-
+    bool haveUvs = false;
     VtVec2fArray authoredUvs;
     HdInterpolation uvInterpolation = HdInterpolationVertex;
-    TfToken uvName;
-    bool haveUvs = false;
-    const auto isUv = [](const HdPrimvarDescriptor& descriptor) {
-        static const TfToken st("st");
-        static const TfToken uv("uv");
-        return descriptor.name == st || descriptor.name == uv;
-    };
-    const auto isReadUv = [this](const HdPrimvarDescriptor& descriptor) {
-        return descriptor.role == HdPrimvarRoleTokens->textureCoordinate &&
-               std::find(_primvarReads.begin(), _primvarReads.end(),
-                         hdclaude::PrimvarRead{descriptor.name.GetString(),
-                                               {2, false}}) != _primvarReads.end();
-    };
-    const auto findUvs = [&](const auto& accepts) {
-        for (const HdInterpolation interpolation :
-             {HdInterpolationVertex, HdInterpolationVarying,
-              HdInterpolationFaceVarying, HdInterpolationUniform,
-              HdInterpolationConstant}) {
-            for (const HdPrimvarDescriptor& descriptor :
-                 GetPrimvarDescriptors(sceneDelegate, interpolation)) {
-                HdClaudePrimvarValues values;
-                if (!accepts(descriptor) ||
-                    !HdClaudeReadPrimvarValues(
-                        sceneDelegate->Get(id, descriptor.name), &values) ||
-                    values.kind != hdclaude::PrimvarKind{2, false} ||
-                    values.bits.empty()) {
-                    continue;
-                }
-                authoredUvs.resize(values.Count());
-                std::memcpy(authoredUvs.data(), values.bits.data(),
-                            values.bits.size() * sizeof(float));
-                uvInterpolation = interpolation;
-                uvName = descriptor.name;
-                return true;
-            }
-        }
-        return false;
-    };
-    haveUvs = findUvs(isUv) || findUvs(isReadUv);
-
-    // --- The other primvars its materials read --------------------------------
-    //
-    // Found by name, checked against the cage they are authored on, and refined
-    // with it below. The mesh's own coordinates are not among them.
-    std::vector<HdClaudePrimvar> primvars;
-    {
-        std::vector<hdclaude::PrimvarRead> reads = _primvarReads;
-        if (haveUvs && uvName == TfToken("uv")) {
-            // The hit's coordinates are this primvar already.
-            reads.erase(std::remove(reads.begin(), reads.end(),
-                                    hdclaude::PrimvarRead{"uv", {2, false}}),
-                        reads.end());
-        }
-        primvars = HdClaudeFindPrimvars(sceneDelegate, id, GetInstancerId(), reads);
-    }
-    _hasInstancePrimvars = false;
-    for (std::size_t p = 0; p < primvars.size();) {
-        std::size_t expected = 1;
-        const char* per = "value";
-        switch (primvars[p].interpolation) {
-            case HdInterpolationUniform:
-                expected = static_cast<std::size_t>(topology.GetNumFaces());
-                per = "faces";
-                break;
-            case HdInterpolationVertex:
-            case HdInterpolationVarying:
-                expected = points.size() / 3;
-                per = "points";
-                break;
-            case HdInterpolationFaceVarying:
-                expected = topology.GetFaceVertexIndices().size();
-                per = "face vertices";
-                break;
-            case HdInterpolationInstance:
-                expected = entry.transforms.size();
-                per = "instances";
-                _hasInstancePrimvars = true;
-                break;
-            default:
-                break;
-        }
-        if (primvars[p].values.Count() != expected) {
-            HdClaudeReportPrimvar(
-                id, primvars[p].name,
-                "it has " + std::to_string(primvars[p].values.Count()) +
-                    " values for " + std::to_string(expected) + " " + per);
-            primvars.erase(primvars.begin() + static_cast<std::ptrdiff_t>(p));
-            continue;
-        }
-        ++p;
-    }
-
-    // The control cage's coordinates, read before refinement because
-    // refinement is what has to carry them: they are authored per control
-    // vertex, and the refined cage has different vertices. Only the
-    // vertex-interpolated ones refine; a face-varying set needs an OpenSubdiv
-    // channel of its own, which is recorded as remaining work rather than
-    // approximated by refining it as vertex data across its own seams.
+    /// The cage's coordinates, a value a point or a value a face vertex.
     std::vector<float> coarseUvs;
     std::vector<float> coarseFaceVaryingUvs;
-    if (haveUvs && uvInterpolation == HdInterpolationFaceVarying) {
-        coarseFaceVaryingUvs.resize(authoredUvs.size() * 2);
-        for (std::size_t i = 0; i < authoredUvs.size(); ++i) {
-            coarseFaceVaryingUvs[i * 2 + 0] = authoredUvs[i][0];
-            coarseFaceVaryingUvs[i * 2 + 1] = authoredUvs[i][1];
-        }
-    } else if (haveUvs &&
-               (uvInterpolation == HdInterpolationVertex ||
-                uvInterpolation == HdInterpolationVarying) &&
-               authoredUvs.size() == points.size() / 3) {
-        coarseUvs.resize(authoredUvs.size() * 2);
-        for (std::size_t i = 0; i < authoredUvs.size(); ++i) {
-            coarseUvs[i * 2 + 0] = authoredUvs[i][0];
-            coarseUvs[i * 2 + 1] = authoredUvs[i][1];
-        }
-    }
+    bool varyingUvs = false;
 
-    // --- How finely to refine ---------------------------------------------
-    //
-    // Uniformly, at the setting's level, unless adaptive refinement is on --
-    // and then at the level this mesh's own projected size earns, with the
-    // setting's level as a ceiling. Either way the face budget has the last
-    // word, because that one is about the machine rather than about a
-    // preference.
-    const HdClaudeTessellationSettings& tessellation = param->Tessellation();
-    const hdclaude::TessellationChoice choice = HdClaudeChooseMeshTessellation(
-        tessellation, param->TessellationCamera(), topology, points,
-        entry.transforms);
-    const int subdivisionLevel = choice.level;
+    /// Of a mesh that is not refined.
+    bool haveAuthoredNormals = false;
+    VtVec3fArray authoredNormals;
+    HdInterpolation normalInterpolation = HdInterpolationVertex;
 
-    if (choice.budgetClamped && !tessellation.perFace &&
-        HdClaudeWantsSubdivision(topology)) {
-        // The one clamp worth a warning: it is the machine refusing, it names
-        // a mesh, and it is actionable -- raise the budget, or accept that
-        // this mesh is as fine as it is going to get. Not for a mesh whose
-        // scheme is `none`: it is never refined, so nothing held it back. Nor
-        // where each face has a rate of its own, which has a budget of its own.
-        TF_WARN(
-            "hdClaude: mesh <%s> asked to be refined to level %d and was held "
-            "at %d by the face budget of %zu; its control cage has %zu faces",
-            id.GetText(), choice.requested, choice.level,
-            tessellation.maxRefinedFaces, HdClaudeCoarseFaceCount(topology));
-    } else if (tessellation.adaptive) {
-        HdClaudeTrace("mesh <%s>: refined to level %d (%s, wanted %d)",
-                      id.GetText(), choice.level,
-                      choice.offScreen ? "off-screen" : "in frustum",
-                      choice.requested);
-    }
+    HdClaudeTessellationSettings tessellation;
+    hdclaude::TessellationView view;
+    bool perFace = false;
+    int subdivisionLevel = 0;
+    HdClaudeStageStats* stats = nullptr;
 
+    /// Refine the cage. False when it could not be, or was told to stop.
+    bool Refine(const std::atomic<bool>* stop = nullptr);
+    /// Lay everything out over the triangles, in `entry`. False when there are
+    /// none.
+    bool Finish();
+    /// All that is in it, but how finely it is refined.
+    std::uint64_t Inputs() const;
+
+    /// What is published. Sync fills in what does not depend on the triangles.
+    HdClaudeMeshEntry entry;
+
+  private:
+    void _Triangulate();
+
+    bool subdivided = false;
+    std::vector<std::uint32_t> indices;
+    std::vector<int> coarseFaces;
+    std::vector<int> cageIndex;
+    std::vector<std::vector<float>> refinedPrimvars;
+};
+
+bool MeshWork::Refine(const std::atomic<bool>* stop)
+{
+    // Timed here rather than inside the refiner, because what a caller
+    // wants to know is what refinement cost *this prim*, and the refiner is
+    // a free function with no notion of which prim it is serving.
+    const auto refineStart = std::chrono::steady_clock::now();
     // The primvars that vary across a face, as the refiner takes them, and which
     // of `primvars` each is. An integer is not among them: it is a name, and
     // there is no name half way between two.
     std::vector<HdClaudeCagePrimvar> cagePrimvars;
-    std::vector<int> cageIndex(primvars.size(), -1);
-    std::vector<std::vector<float>> refinedPrimvars;
-    const bool varyingUvs = haveUvs && uvInterpolation == HdInterpolationVarying &&
-                            !coarseUvs.empty();
-    const auto gatherCagePrimvars = [&] {
-        for (std::size_t p = 0; p < primvars.size(); ++p) {
-            HdClaudeCagePrimvar cage;
-            switch (primvars[p].interpolation) {
-                case HdInterpolationVertex:
-                    cage.kind = HdClaudeCagePrimvar::Kind::Vertex;
-                    break;
-                case HdInterpolationVarying:
-                    cage.kind = HdClaudeCagePrimvar::Kind::Varying;
-                    break;
-                case HdInterpolationFaceVarying:
-                    cage.kind = HdClaudeCagePrimvar::Kind::FaceVarying;
-                    break;
-                default:
-                    continue;
-            }
-            if (primvars[p].values.kind.integer) {
+    cageIndex.assign(primvars.size(), -1);
+    for (std::size_t p = 0; p < primvars.size(); ++p) {
+        HdClaudeCagePrimvar cage;
+        switch (primvars[p].interpolation) {
+            case HdInterpolationVertex:
+                cage.kind = HdClaudeCagePrimvar::Kind::Vertex;
+                break;
+            case HdInterpolationVarying:
+                cage.kind = HdClaudeCagePrimvar::Kind::Varying;
+                break;
+            case HdInterpolationFaceVarying:
+                cage.kind = HdClaudeCagePrimvar::Kind::FaceVarying;
+                break;
+            default:
                 continue;
-            }
-            cage.width = primvars[p].values.kind.components;
-            cage.values = primvars[p].values.Floats();
-            cageIndex[p] = static_cast<int>(cagePrimvars.size());
-            cagePrimvars.push_back(std::move(cage));
         }
-        // Varying coordinates are linear across a refined face where vertex ones
-        // follow the surface, so they go with the primvars, last.
-        if (varyingUvs) {
-            cagePrimvars.push_back(
-                {HdClaudeCagePrimvar::Kind::Varying, 2, coarseUvs});
+        if (primvars[p].values.kind.integer) {
+            continue;
         }
-    };
+        cage.width = primvars[p].values.kind.components;
+        cage.values = primvars[p].values.Floats();
+        cageIndex[p] = static_cast<int>(cagePrimvars.size());
+        cagePrimvars.push_back(std::move(cage));
+    }
+    // Varying coordinates are linear across a refined face where vertex ones
+    // follow the surface, so they go with the primvars, last.
+    if (varyingUvs) {
+        cagePrimvars.push_back(
+            {HdClaudeCagePrimvar::Kind::Varying, 2, coarseUvs});
+    }
 
-    bool subdivided = false;
-    // Per-face refinement replaces the per-mesh level rather than refining on
-    // top of it, so it is gated on the *setting* rather than on the level this
-    // mesh was given: a mesh whose projected size earned level 0 still has
-    // faces, and some of them may be near the camera even when the mesh as a
-    // whole is not. That is the case per-face exists for.
-    const bool wantsSubdivision = HdClaudeWantsSubdivision(topology);
-    const bool perFace = tessellation.perFace && wantsSubdivision &&
-                         tessellation.level > 0;
-    // Before the first view there is nothing to take rates from, and the first
-    // one brings every mesh back here. So nothing is made of a cage meanwhile
-    // that would only be thrown away, which for millions of faces is minutes.
-    const bool awaitsView = perFace && !param->TessellationCamera().valid;
-    _refinementFollowsPlacement =
-        wantsSubdivision && (tessellation.adaptive || perFace);
+    const std::vector<float> noUvs;
+    const std::vector<float>& vertexUvs = varyingUvs ? noUvs : coarseUvs;
 
-    if (!awaitsView && (perFace || (subdivisionLevel > 0 && wantsSubdivision))) {
-        // Timed here rather than inside the refiner, because what a caller
-        // wants to know is what refinement cost *this prim*, and the refiner is
-        // a free function with no notion of which prim it is serving.
-        const auto refineStart = std::chrono::steady_clock::now();
-        gatherCagePrimvars();
-        const std::vector<float> noUvs;
-        const std::vector<float>& vertexUvs = varyingUvs ? noUvs : coarseUvs;
-
-        // Per face where that is asked for and possible, and uniformly
-        // otherwise. The fallback is not a failure: a mesh whose rates cannot
-        // be derived, or whose patch table cannot be built, is still a mesh
-        // and is still refined -- just everywhere alike.
-        HdClaudeRefinedMesh refined;
-        if (perFace) {
-            std::size_t budgetLimitedFrom = 0;
-            float seamGap = 0.0f;
-            HdClaudeRateProbe probe;
-            const HdClaudePtexCage ptexCage(topology, points);
-            const std::vector<int> rates = HdClaudePtexEdgeRates(
-                tessellation, param->TessellationCamera(), ptexCage,
-                entry.transforms, &budgetLimitedFrom, &probe);
-            HdClaudeTrace("  faces, edges and their rates: %.0f ms",
-                          std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - refineStart)
-                              .count());
-            if (!rates.empty()) {
-                // The setting's level is the *isolation* here -- how far
-                // OpenSubdiv separates irregular features before capping them
-                // -- and not how finely anything is tessellated. That is the
-                // rates' job.
-                refined = HdClaudeSubdivideAdaptive(
-                    topology, points, ptexCage, rates, tessellation.level, vertexUvs,
-                    coarseFaceVaryingUvs, &seamGap, cagePrimvars);
-            }
-            if (refined.Valid()) {
-                int finest = 1;
-                for (const int rate : rates) {
-                    finest = std::max(finest, rate);
-                }
-                HdClaudeTrace(
-                    "mesh <%s>: per-face, %zu sides, finest rate %d, %zu "
-                    "triangles, worst seam gap %.3e; nearest side %.3g away at "
-                    "rate %d, farthest %.3g away at rate %d, %zu sides wholly "
-                    "out of frame%s",
-                    id.GetText(), rates.size(), finest,
-                    refined.indices.size() / 3,
-                    static_cast<double>(seamGap),
-                    static_cast<double>(probe.nearestDistance),
-                    probe.nearestRate,
-                    static_cast<double>(probe.farthestDistance),
-                    probe.farthestRate, probe.offScreenSides,
-                    budgetLimitedFrom != 0 ? " (held back by the face budget)"
-                                           : "");
-                // The two faces share the points of a side, so this is not a
-                // hole: it is a step in the surface, which is supposed to be
-                // smooth there.
-                if (seamGap > 1.0e-4f) {
-                    TF_WARN(
-                        "hdClaude: mesh <%s> has a seam between faces refined "
-                        "differently: two faces disagree by %g about a point "
-                        "they share",
-                        id.GetText(), static_cast<double>(seamGap));
-                }
-            } else {
-                HdClaudeTrace(
-                    "mesh <%s>: per-face refinement produced nothing; refined "
-                    "uniformly at level %d instead",
-                    id.GetText(), subdivisionLevel);
-            }
-        }
-        if (!refined.Valid() && subdivisionLevel > 0 && wantsSubdivision) {
-            refined = HdClaudeSubdivide(topology, points, subdivisionLevel,
-                                        vertexUvs, coarseFaceVaryingUvs,
-                                        cagePrimvars);
-        }
-        const double refineMs =
-            std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - refineStart)
-                .count();
-        if (HdClaudeStageStats* stats = param->StageStats()) {
-            HdClaudeAddMilliseconds(stats->subdivideMilliseconds, refineMs);
-            stats->meshesRefined.fetch_add(1, std::memory_order_relaxed);
-            stats->subdivideInputPoints.fetch_add(points.size(),
-                                                  std::memory_order_relaxed);
-            stats->subdivideOutputPoints.fetch_add(refined.positions.size(),
-                                                   std::memory_order_relaxed);
-        }
-        // The limit surface of a Catmull-Clark cage lies inside the convex
-        // hull of that cage, so a refined mesh can never be larger than the
-        // mesh it came from. That is a theorem rather than a tolerance, which
-        // makes it worth asserting: a refined point outside the input's bounds
-        // is a defect in refinement, and a single stray vertex is enough to
-        // inflate an acceleration structure's upper nodes and cost far more in
-        // traversal than the geometry it belongs to.
-        if (refined.Valid() && !points.empty() &&
-            !refined.positions.empty()) {
-            // Both are flat triples of floats, so they are walked as such.
-            const auto bounds = [](const std::vector<float>& xyz) {
-                GfRange3d range;
-                for (std::size_t i = 0; i + 2 < xyz.size(); i += 3) {
-                    range.UnionWith(
-                        GfVec3d(xyz[i], xyz[i + 1], xyz[i + 2]));
-                }
-                return range;
-            };
-            const GfRange3d cage = bounds(points);
-            const GfRange3d limit = bounds(refined.positions);
-            const bool comparable = !cage.IsEmpty() && !limit.IsEmpty();
-            // A hair of slack for the arithmetic, proportional to the cage
-            // rather than absolute, so the check means the same thing on a
-            // building and on a bolt.
-            const double slack =
-                1e-4 * std::max(1e-6, cage.GetSize().GetLength());
-            GfRange3d grown = cage;
-            grown.UnionWith(cage.GetMin() - GfVec3d(slack, slack, slack));
-            grown.UnionWith(cage.GetMax() + GfVec3d(slack, slack, slack));
-            if (comparable && !grown.Contains(limit)) {
-                TF_WARN(
-                    "hdClaude: %s refined outside its control cage: cage "
-                    "(%g %g %g)-(%g %g %g), limit (%g %g %g)-(%g %g %g). "
-                    "A Catmull-Clark limit surface cannot leave the hull of "
-                    "its cage, so this is a refinement defect.",
-                    id.GetText(), cage.GetMin()[0], cage.GetMin()[1],
-                    cage.GetMin()[2], cage.GetMax()[0], cage.GetMax()[1],
-                    cage.GetMax()[2], limit.GetMin()[0], limit.GetMin()[1],
-                    limit.GetMin()[2], limit.GetMax()[0], limit.GetMax()[1],
-                    limit.GetMax()[2]);
-            }
+    // Per face where that is asked for and possible, and uniformly
+    // otherwise. The fallback is not a failure: a mesh whose rates cannot
+    // be derived, or whose patch table cannot be built, is still a mesh
+    // and is still refined -- just everywhere alike.
+    HdClaudeRefinedMesh refined;
+    if (perFace) {
+        std::size_t budgetLimitedFrom = 0;
+        float seamGap = 0.0f;
+        HdClaudeRateProbe probe;
+        const HdClaudePtexCage ptexCage(topology, points);
+        const std::vector<int> rates = HdClaudePtexEdgeRates(
+            tessellation, view, ptexCage,
+            entry.transforms, &budgetLimitedFrom, &probe);
+        HdClaudeTrace("  faces, edges and their rates: %.0f ms",
+                      std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - refineStart)
+                          .count());
+        if (!rates.empty()) {
+            // The setting's level is the *isolation* here -- how far
+            // OpenSubdiv separates irregular features before capping them
+            // -- and not how finely anything is tessellated. That is the
+            // rates' job.
+            refined = HdClaudeSubdivideAdaptive(
+                topology, points, ptexCage, rates, tessellation.level, vertexUvs,
+                coarseFaceVaryingUvs, &seamGap, cagePrimvars, stop);
         }
         if (refined.Valid()) {
-            points = refined.positions;
-            indices = refined.indices;
-            coarseFaces = refined.coarseFaces;
-            entry.prototype.uvs = refined.uvs;
-            entry.prototype.uvsPerCorner = refined.uvsPerCorner;
-            refinedPrimvars = std::move(refined.primvars);
-            if (varyingUvs && !refinedPrimvars.empty()) {
-                entry.prototype.uvs = std::move(refinedPrimvars.back());
-                entry.prototype.uvsPerCorner = false;
+            int finest = 1;
+            for (const int rate : rates) {
+                finest = std::max(finest, rate);
             }
-            subdivided = true;
+            HdClaudeTrace(
+                "mesh <%s>: per-face, %zu sides, finest rate %d, %zu "
+                "triangles, worst seam gap %.3e; nearest side %.3g away at "
+                "rate %d, farthest %.3g away at rate %d, %zu sides wholly "
+                "out of frame%s",
+                id.GetText(), rates.size(), finest,
+                refined.indices.size() / 3,
+                static_cast<double>(seamGap),
+                static_cast<double>(probe.nearestDistance),
+                probe.nearestRate,
+                static_cast<double>(probe.farthestDistance),
+                probe.farthestRate, probe.offScreenSides,
+                budgetLimitedFrom != 0 ? " (held back by the face budget)"
+                                       : "");
+            // The two faces share the points of a side, so this is not a
+            // hole: it is a step in the surface, which is supposed to be
+            // smooth there.
+            if (seamGap > 1.0e-4f) {
+                TF_WARN(
+                    "hdClaude: mesh <%s> has a seam between faces refined "
+                    "differently: two faces disagree by %g about a point "
+                    "they share",
+                    id.GetText(), static_cast<double>(seamGap));
+            }
+        } else if (stop == nullptr || !*stop) {
+            HdClaudeTrace(
+                "mesh <%s>: per-face refinement produced nothing; refined "
+                "uniformly at level %d instead",
+                id.GetText(), subdivisionLevel);
         }
-        // An invalid result means "render the control cage": a mesh that
-        // cannot be refined should still appear, and the reason is traced.
     }
+    if (!refined.Valid() && (stop == nullptr || !*stop) &&
+        subdivisionLevel > 0) {
+        refined = HdClaudeSubdivide(topology, points, subdivisionLevel,
+                                    vertexUvs, coarseFaceVaryingUvs,
+                                    cagePrimvars);
+    }
+    const double refineMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - refineStart)
+            .count();
+    if (stats != nullptr) {
+        HdClaudeAddMilliseconds(stats->subdivideMilliseconds, refineMs);
+        stats->meshesRefined.fetch_add(1, std::memory_order_relaxed);
+        stats->subdivideInputPoints.fetch_add(points.size(),
+                                              std::memory_order_relaxed);
+        stats->subdivideOutputPoints.fetch_add(refined.positions.size(),
+                                               std::memory_order_relaxed);
+    }
+    // The limit surface of a Catmull-Clark cage lies inside the convex
+    // hull of that cage, so a refined mesh can never be larger than the
+    // mesh it came from. That is a theorem rather than a tolerance, which
+    // makes it worth asserting: a refined point outside the input's bounds
+    // is a defect in refinement, and a single stray vertex is enough to
+    // inflate an acceleration structure's upper nodes and cost far more in
+    // traversal than the geometry it belongs to.
+    if (refined.Valid() && !points.empty() &&
+        !refined.positions.empty()) {
+        // Both are flat triples of floats, so they are walked as such.
+        const auto bounds = [](const std::vector<float>& xyz) {
+            GfRange3d range;
+            for (std::size_t i = 0; i + 2 < xyz.size(); i += 3) {
+                range.UnionWith(
+                    GfVec3d(xyz[i], xyz[i + 1], xyz[i + 2]));
+            }
+            return range;
+        };
+        const GfRange3d cage = bounds(points);
+        const GfRange3d limit = bounds(refined.positions);
+        const bool comparable = !cage.IsEmpty() && !limit.IsEmpty();
+        // A hair of slack for the arithmetic, proportional to the cage
+        // rather than absolute, so the check means the same thing on a
+        // building and on a bolt.
+        const double slack =
+            1e-4 * std::max(1e-6, cage.GetSize().GetLength());
+        GfRange3d grown = cage;
+        grown.UnionWith(cage.GetMin() - GfVec3d(slack, slack, slack));
+        grown.UnionWith(cage.GetMax() + GfVec3d(slack, slack, slack));
+        if (comparable && !grown.Contains(limit)) {
+            TF_WARN(
+                "hdClaude: %s refined outside its control cage: cage "
+                "(%g %g %g)-(%g %g %g), limit (%g %g %g)-(%g %g %g). "
+                "A Catmull-Clark limit surface cannot leave the hull of "
+                "its cage, so this is a refinement defect.",
+                id.GetText(), cage.GetMin()[0], cage.GetMin()[1],
+                cage.GetMin()[2], cage.GetMax()[0], cage.GetMax()[1],
+                cage.GetMax()[2], limit.GetMin()[0], limit.GetMin()[1],
+                limit.GetMin()[2], limit.GetMax()[0], limit.GetMax()[1],
+                limit.GetMax()[2]);
+        }
+    }
+    if (refined.Valid()) {
+        points = refined.positions;
+        indices = refined.indices;
+        coarseFaces = refined.coarseFaces;
+        entry.prototype.uvs = refined.uvs;
+        entry.prototype.uvsPerCorner = refined.uvsPerCorner;
+        refinedPrimvars = std::move(refined.primvars);
+        if (varyingUvs && !refinedPrimvars.empty()) {
+            entry.prototype.uvs = std::move(refinedPrimvars.back());
+            entry.prototype.uvsPerCorner = false;
+        }
+        subdivided = true;
+    }
+    // An invalid result means "render the control cage": a mesh that
+    // cannot be refined should still appear, and the reason is traced.
+    return subdivided;
+}
 
+void MeshWork::_Triangulate()
+{
+    // HdMeshUtil owns the face-varying and index bookkeeping, including the
+    // coarse-face index each triangle came from.
+    HdMeshUtil meshUtil(&topology, id);
+    VtVec3iArray triangleIndices;
+    VtIntArray primitiveParams;
+    meshUtil.ComputeTriangleIndices(&triangleIndices, &primitiveParams);
+
+    indices.reserve(triangleIndices.size() * 3);
+    for (const GfVec3i& triangle : triangleIndices) {
+        indices.push_back(static_cast<std::uint32_t>(triangle[0]));
+        indices.push_back(static_cast<std::uint32_t>(triangle[1]));
+        indices.push_back(static_cast<std::uint32_t>(triangle[2]));
+    }
+    coarseFaces.reserve(primitiveParams.size());
+    for (const int faceParam : primitiveParams) {
+        coarseFaces.push_back(
+            HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(faceParam));
+    }
+}
+
+bool MeshWork::Finish()
+{
     if (!subdivided) {
-        // HdMeshUtil owns the face-varying and index bookkeeping, including the
-        // coarse-face index each triangle came from.
-        HdMeshUtil meshUtil(&topology, id);
-        VtVec3iArray triangleIndices;
-        VtIntArray primitiveParams;
-        meshUtil.ComputeTriangleIndices(&triangleIndices, &primitiveParams);
-
-        indices.reserve(triangleIndices.size() * 3);
-        for (const GfVec3i& triangle : triangleIndices) {
-            indices.push_back(static_cast<std::uint32_t>(triangle[0]));
-            indices.push_back(static_cast<std::uint32_t>(triangle[1]));
-            indices.push_back(static_cast<std::uint32_t>(triangle[2]));
-        }
-        coarseFaces.reserve(primitiveParams.size());
-        for (const int faceParam : primitiveParams) {
-            coarseFaces.push_back(
-                HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(faceParam));
-        }
+        _Triangulate();
     }
-
     if (indices.empty()) {
-        param->SceneStore()->RemoveMesh(id);
-        *dirtyBits = HdChangeTracker::Clean;
-        return;
+        return false;
     }
 
     // --- GeomSubsets ----------------------------------------------------------
@@ -1193,6 +812,7 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
     // rather than splitting the mesh into one prototype per subset keeps a
     // single acceleration structure per mesh, which is what makes a
     // twenty-subset asset cost one build rather than twenty.
+    const HdGeomSubsets& subsets = topology.GetGeomSubsets();
     if (!subsets.empty()) {
         entry.subsetMaterials.reserve(subsets.size());
 
@@ -1223,53 +843,7 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
     entry.prototype.positions = std::move(points);
     entry.prototype.indices = std::move(indices);
 
-    // --- Normals -------------------------------------------------------------
-    // Authored normals win, in whatever interpolation they were authored in;
-    // otherwise they are generated, because a mesh shaded from its triangle
-    // planes reads as a modelling error rather than as a missing primvar.
-    //
-    // USD spells authored normals two ways -- the `normals` attribute
-    // UsdGeomMesh declares, and a `primvars:normals` primvar -- and Hydra
-    // presents both as a primvar named `normals`. Asking the *descriptors* for
-    // it is therefore what finds either one, and it is also what says how the
-    // array is indexed. Asking `Get` for a vertex-length array instead, as this
-    // used to, silently dropped every face-varying and uniform set: those are
-    // how a hard edge is authored, since the two sides of a crease need
-    // different normals at the same vertex.
-    //
-    // Authored normals belong to the control cage. After refinement they
-    // describe a mesh that no longer exists -- and UsdGeomMesh gives a
-    // subdivision surface its normals from the limit surface regardless -- so
-    // they are not consulted then.
     const std::size_t vertexCount = entry.prototype.VertexCount();
-
-    VtVec3fArray authoredNormals;
-    HdInterpolation normalInterpolation = HdInterpolationVertex;
-    bool haveAuthoredNormals = false;
-    if (!subdivided) {
-        for (const HdInterpolation interpolation :
-             {HdInterpolationVertex, HdInterpolationVarying,
-              HdInterpolationFaceVarying, HdInterpolationUniform,
-              HdInterpolationConstant}) {
-            for (const HdPrimvarDescriptor& descriptor :
-                 GetPrimvarDescriptors(sceneDelegate, interpolation)) {
-                if (descriptor.name != HdTokens->normals) {
-                    continue;
-                }
-                if (!ExtractVectors(sceneDelegate->Get(id, descriptor.name),
-                                    authoredNormals) ||
-                    authoredNormals.empty()) {
-                    continue;
-                }
-                normalInterpolation = interpolation;
-                haveAuthoredNormals = true;
-                break;
-            }
-            if (haveAuthoredNormals) {
-                break;
-            }
-        }
-    }
 
     // A per-vertex array, copied straight across.
     auto assignPerVertex = [&](const VtVec3fArray& source) {
@@ -1575,22 +1149,6 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
 
     entry.prototype.opacity = hdclaude::OpacityClass::Opaque;
 
-    // Which light links and shadow links include each placement.
-    entry.instanceCategories = HdClaudeRprimCategories(
-        sceneDelegate, id, GetInstancerId(), entry.transforms.size());
-
-    // --- displayColor and unbound geometry ------------------------------------
-    // Every placement carries the prim's displayColor. A mesh with no material
-    // binding is shaded by the one shared material that reads it, so it keeps
-    // looking like itself rather than uniformly grey -- without a material of
-    // its own: one per colour cost a MaterialX generation, a SPIR-V compile and
-    // a pipeline for every unbound mesh, serialised on the compiler's lock.
-    const GfVec3f color = DisplayColor(sceneDelegate, id);
-    std::copy(color.data(), color.data() + 3, entry.displayColor);
-    if (entry.material.IsEmpty()) {
-        entry.material = HdClaudeDisplayColorMaterialPath();
-    }
-
     HdClaudeTrace("mesh <%s>%s: %zu vertices, %zu triangles, %zu instances, "
                   "normals %s, uvs %s, %zu subsets, %zu primvars",
                   id.GetText(), subdivided ? " [subdivided]" : "",
@@ -1608,7 +1166,604 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
                                  : "no (none authored)")
                       : (entry.prototype.uvsPerCorner ? "yes (per corner)" : "yes"),
                   entry.subsetMaterials.size(), entry.prototype.primvars.size());
+    return true;
+}
+
+std::uint64_t MeshWork::Inputs() const
+{
+    std::uint64_t hash = topology.ComputeHash();
+    const auto add = [&](std::uint64_t value) {
+        hash = hdclaude::HashCombine(hash, value);
+    };
+    const auto addArray = [&](const auto& values) {
+        add(values.size());
+        if (!values.empty()) {
+            add(hdclaude::HashArray(values.data(),
+                                    values.size() * sizeof(*values.data())));
+        }
+    };
+    add(topology.GetSubdivTags().ComputeHash());
+    for (const HdGeomSubset& subset : topology.GetGeomSubsets()) {
+        add(static_cast<std::uint64_t>(subset.type));
+        add(subset.materialId.GetHash());
+        add(hdclaude::HashArray(subset.indices.cdata(),
+                                subset.indices.size() * sizeof(int)));
+    }
+    addArray(points);
+    add(static_cast<std::uint64_t>(uvInterpolation) + (haveUvs ? 100 : 0));
+    add(hdclaude::HashArray(authoredUvs.cdata(),
+                            authoredUvs.size() * sizeof(GfVec2f)));
+    for (const HdClaudePrimvar& primvar : primvars) {
+        add(TfToken(primvar.name).Hash());
+        add(static_cast<std::uint64_t>(primvar.interpolation) * 16 +
+            primvar.values.kind.components * 2 +
+            (primvar.values.kind.integer ? 1 : 0));
+        addArray(primvar.values.bits);
+    }
+    addArray(entry.transforms);
+    add(entry.material.GetHash());
+    add(static_cast<std::uint64_t>(entry.primId) * 2 + (entry.visible ? 1 : 0));
+    add(entry.rayVisibility);
+    for (const float channel : entry.displayColor) {
+        add(hdclaude::Fnv1a64(&channel, sizeof(channel)));
+    }
+    for (const std::vector<TfToken>& categories : entry.instanceCategories) {
+        add(categories.size());
+        for (const TfToken& category : categories) {
+            add(category.Hash());
+        }
+    }
+    // Zero stands for nothing published.
+    return hash == 0 ? 1 : hash;
+}
+
+/// What a placement-only sync may find dirty. Anything else -- points,
+/// topology, primvars, normals, subdivision tags, display style -- changes the
+/// prototype, and takes the full sync.
+constexpr HdDirtyBits kPlacementBits =
+    HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyVisibility |
+    HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex |
+    HdChangeTracker::DirtyCategories | HdChangeTracker::DirtyMaterialId |
+    HdChangeTracker::DirtyPrimID | HdChangeTracker::DirtyExtent |
+    HdChangeTracker::Varying;
+
+}  // namespace
+
+HdClaudeMesh::HdClaudeMesh(const SdfPath& id) : HdMesh(id) {}
+HdClaudeMesh::~HdClaudeMesh() = default;
+
+HdDirtyBits HdClaudeMesh::GetInitialDirtyBitsMask() const
+{
+    return HdChangeTracker::Clean | HdChangeTracker::DirtyPoints |
+           HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyTransform |
+           HdChangeTracker::DirtyVisibility | HdChangeTracker::DirtyPrimvar |
+           HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyInstancer |
+           HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyDisplayStyle |
+           HdChangeTracker::DirtySubdivTags | HdChangeTracker::DirtyCategories;
+}
+
+HdDirtyBits HdClaudeMesh::_PropagateDirtyBits(HdDirtyBits bits) const
+{
+    return bits;
+}
+
+void HdClaudeMesh::_InitRepr(const TfToken& reprToken, HdDirtyBits*)
+{
+    // One representation: a path tracer has no notion of a wireframe or a
+    // shaded-smooth variant, so every repr resolves to the same geometry.
+    if (std::find_if(_reprs.begin(), _reprs.end(),
+                     _ReprComparator(reprToken)) == _reprs.end()) {
+        _reprs.emplace_back(reprToken, HdReprSharedPtr());
+    }
+}
+
+void HdClaudeMesh::Finalize(HdRenderParam* renderParam)
+{
+    if (auto* param = static_cast<HdClaudeRenderParam*>(renderParam)) {
+        if (HdClaudeRefinementQueue* const queue = param->RefinementQueue()) {
+            queue->Drop(GetId());
+        }
+        param->SceneStore()->RemoveMesh(GetId());
+    }
+}
+
+bool HdClaudeMesh::_SyncPlacementOnly(HdSceneDelegate* sceneDelegate,
+                                      HdRenderParam* renderParam,
+                                      HdDirtyBits dirtyBits)
+{
+    // A transform dragged in a viewport dirties this every frame, and the full
+    // sync below reads the topology and points again, refines and triangulates
+    // them, and generates normals -- all to publish the prototype it published
+    // last time. A prototype the GPU recognises by its fingerprint costs no
+    // rebuild there, but nothing spared the CPU the work of producing it.
+    if ((dirtyBits & ~kPlacementBits) != 0 || _refinementFollowsPlacement) {
+        return false;
+    }
+    auto* param = static_cast<HdClaudeRenderParam*>(renderParam);
+    const SdfPath& id = GetId();
+
+    std::vector<hdclaude::Transform3x4> transforms;
+    std::uint32_t depth = 0;
+    if (!Placements(sceneDelegate, id, GetInstancerId(), param->StageStats(),
+                    &transforms, &depth)) {
+        param->SceneStore()->RemoveMesh(id);
+        _published = 0;
+        return true;
+    }
+    SdfPath material = GetMaterialId();
+    if (material.IsEmpty()) {
+        material = HdClaudeDisplayColorMaterialPath();
+    }
+    // The prototype carries the primvars its materials read, so it is kept only
+    // while those are the same and none has a value per placement that this
+    // change could have touched.
+    constexpr HdDirtyBits kInstancerBits =
+        HdChangeTracker::DirtyInstancer | HdChangeTracker::DirtyInstanceIndex |
+        HdChangeTracker::DirtyVisibility;
+    if ((_hasInstancePrimvars && (dirtyBits & kInstancerBits) != 0) ||
+        PrimvarsReadBy(*param->SceneStore(), material, _subsetMaterials) !=
+            _primvarReads) {
+        return false;
+    }
+    std::vector<std::vector<TfToken>> categories = HdClaudeRprimCategories(
+        sceneDelegate, id, GetInstancerId(), transforms.size());
+    const std::size_t instances = transforms.size();
+    // Nothing held -- the mesh was dropped as empty, or its instancer had
+    // placed it nowhere -- means there is no prototype to keep, and the full
+    // sync is what makes one.
+    if (!param->SceneStore()->UpdateMeshPlacement(
+            id, std::move(transforms), sceneDelegate->GetVisible(id),
+            std::move(material), std::move(categories), GetPrimId(), depth)) {
+        return false;
+    }
+    HdClaudeTrace("mesh <%s>: placement only, %zu instances", id.GetText(),
+                  instances);
+    return true;
+}
+
+void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
+                        HdRenderParam* renderParam, HdDirtyBits* dirtyBits,
+                        const TfToken& /*reprToken*/)
+{
+    auto* param = static_cast<HdClaudeRenderParam*>(renderParam);
+    if (param == nullptr || sceneDelegate == nullptr) {
+        return;
+    }
+    const SdfPath& id = GetId();
+
+    // The instancer this mesh belongs to, and its parents, before anything
+    // reads a transform.
+    //
+    // `HdRprim::GetInstancerId()` is not filled in by Hydra on its own -- an
+    // rprim learns which instancer it belongs to only when it calls
+    // `_UpdateInstancer`, and the instancer is created and synced only when
+    // something asks for it. Skipping this leaves every instancer id empty,
+    // `CreateInstancer` is never called, and a point-instanced prototype is
+    // published once at its own transform: the OpenChessSet rendered one pawn
+    // in the middle of the board instead of sixteen on it.
+    _UpdateInstancer(sceneDelegate, dirtyBits);
+    HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(),
+                                          GetInstancerId());
+
+    // Material binding first: the scene store resolves it to an index, and a
+    // mesh published before its material simply uses the fallback until the
+    // material's own Sync lands and bumps the revision.
+    if (HdChangeTracker::IsDirty(*dirtyBits)) {
+        SetMaterialId(sceneDelegate->GetMaterialId(id));
+    }
+
+    // Whatever is being made of it was asked for before this.
+    HdClaudeRefinementQueue* const queue = param->RefinementQueue();
+    const bool wasRefining = queue != nullptr && queue->Drop(id);
+
+    // Not for one that was being refined: what is published is what it was
+    // before, and nobody would refine it now.
+    if (!wasRefining &&
+        _SyncPlacementOnly(sceneDelegate, renderParam, *dirtyBits)) {
+        *dirtyBits = HdChangeTracker::Clean;
+        return;
+    }
+
+    auto work = std::make_shared<MeshWork>();
+    work->id = id;
+    HdMeshTopology& topology = work->topology;
+    topology = GetMeshTopology(sceneDelegate);
+
+    // Subdivision tags are a *separate* scene-delegate call, and everything
+    // that makes a subdivision surface look like the model the artist built is
+    // in them.
+    //
+    // `GetMeshTopology` returns the cage -- counts, indices, scheme, holes --
+    // and nothing about how to refine it. Without
+    // `GetSubdivTags` the refiner falls back to OpenSubdiv's own defaults, and
+    // those disagree with USD's on every point that matters:
+    //
+    //   * `interpolateBoundary` defaults to `edgeAndCorner` in USD and to
+    //     "none" in OpenSubdiv, so an open boundary is left to float inward
+    //     instead of being pinned. Every border edge then shrinks away from
+    //     wherever it used to meet its neighbour, which is what had been
+    //     splitting the Collective Project robot's shell open along seams that
+    //     are closed in the asset.
+    //   * `creaseIndices`, `creaseSharpness` and their corner equivalents are
+    //     simply absent, so a creased edge refines as a smooth one and the
+    //     model rounds off where it was built sharp.
+    //   * `faceVaryingLinearInterpolation` defaults to `cornersPlus1` in USD
+    //     and to "all" -- fully linear -- in OpenSubdiv, which moves texture
+    //     coordinates at every UV seam and so moves the texture.
+    //
+    // One missing call, and it reads as three unrelated bugs in geometry, in
+    // UVs, and in texturing.
+    topology.SetSubdivTags(sceneDelegate->GetSubdivTags(id));
+
+    HdClaudeMeshEntry& entry = work->entry;
+    entry.primId = GetPrimId();
+    entry.material = GetMaterialId();
+    entry.visible = sceneDelegate->GetVisible(id);
+    entry.rayVisibility = HdClaudeRayVisibility(sceneDelegate, id);
+    entry.prototype.debugName = id.GetString();
+
+    // --- Points -------------------------------------------------------------
+    //
+    // A skinned mesh does not author its deformed points: UsdSkel arrives as an
+    // ExtComputation whose output *is* the points, and `Get(id, points)` on
+    // such a prim returns the rest pose or nothing at all. Reading the computed
+    // primvars first is what makes a deforming character deform instead of
+    // standing in its bind pose -- or, as happened here, vanishing entirely
+    // because the prim published no points and was dropped.
+    std::vector<float>& points = work->points;
+    bool havePoints = false;
+
+    const HdExtComputationPrimvarDescriptorVector computedPrimvars =
+        sceneDelegate->GetExtComputationPrimvarDescriptors(
+            id, HdInterpolationVertex);
+    if (!computedPrimvars.empty()) {
+        const HdExtComputationUtils::ValueStore computed =
+            HdExtComputationUtils::GetComputedPrimvarValues(computedPrimvars,
+                                                            sceneDelegate);
+        for (const HdExtComputationPrimvarDescriptor& descriptor :
+             computedPrimvars) {
+            if (descriptor.name != HdTokens->points) {
+                continue;
+            }
+            const auto found = computed.find(descriptor.name);
+            if (found != computed.end() &&
+                ExtractPoints(found->second, points) && !points.empty()) {
+                havePoints = true;
+            }
+            break;
+        }
+    }
+
+    if (!havePoints) {
+        havePoints =
+            ExtractPoints(sceneDelegate->Get(id, HdTokens->points), points) &&
+            !points.empty();
+    }
+
+    if (!havePoints) {
+        param->SceneStore()->RemoveMesh(id);
+        _published = 0;
+        *dirtyBits = HdChangeTracker::Clean;
+        return;
+    }
+
+    // Placed before refinement, because how finely this mesh is refined
+    // depends on how big it is on screen, and how big it is on screen
+    // depends on where its placements put it.
+    // --- Instancing ------------------------------------------------------------
+    // One prototype, many placements: the acceleration structure is built once
+    // and instanced, which is the whole reason geometry stays object-space.
+    if (!Placements(sceneDelegate, id, GetInstancerId(), param->StageStats(),
+                    &entry.transforms, &entry.instancingDepth)) {
+        // An instancer with no instances draws nothing. Publishing the prim
+        // at the origin instead would put a copy on screen that the stage
+        // does not contain.
+        param->SceneStore()->RemoveMesh(id);
+        _published = 0;
+        *dirtyBits = HdChangeTracker::Clean;
+        return;
+    }
+
+    // The texture coordinates, and how they are interpolated.
+    //
+    // Asking the prim rather than guessing from the array's length: a quad with
+    // four vertices and six face-varying coordinates is a real and common
+    // shape -- the StandardShaderBall's ground and every wall of its box are
+    // exactly that -- and a length test rejects it, which is how those
+    // surfaces ended up shaded from barycentrics.
+    //
+    // `st`, or `uv`, which is what some exporters call it. A mesh with neither
+    // takes the first texture-coordinate primvar its materials read by name:
+    // the tangent frame of a normal map laid out in `map1` has to follow
+    // `map1`, and it is the only parameterisation the mesh has said anything
+    // about.
+    const HdGeomSubsets& subsets = topology.GetGeomSubsets();
+    _subsetMaterials.clear();
+    for (const HdGeomSubset& subset : subsets) {
+        _subsetMaterials.push_back(subset.materialId);
+    }
+    _primvarReads = PrimvarsReadBy(
+        *param->SceneStore(),
+        entry.material.IsEmpty() ? HdClaudeDisplayColorMaterialPath()
+                                 : entry.material,
+        _subsetMaterials);
+
+    entry.primvarReads = _primvarReads;
+
+    VtVec2fArray& authoredUvs = work->authoredUvs;
+    HdInterpolation& uvInterpolation = work->uvInterpolation;
+    TfToken uvName;
+    bool& haveUvs = work->haveUvs;
+    const auto isUv = [](const HdPrimvarDescriptor& descriptor) {
+        static const TfToken st("st");
+        static const TfToken uv("uv");
+        return descriptor.name == st || descriptor.name == uv;
+    };
+    const auto isReadUv = [this](const HdPrimvarDescriptor& descriptor) {
+        return descriptor.role == HdPrimvarRoleTokens->textureCoordinate &&
+               std::find(_primvarReads.begin(), _primvarReads.end(),
+                         hdclaude::PrimvarRead{descriptor.name.GetString(),
+                                               {2, false}}) != _primvarReads.end();
+    };
+    const auto findUvs = [&](const auto& accepts) {
+        for (const HdInterpolation interpolation :
+             {HdInterpolationVertex, HdInterpolationVarying,
+              HdInterpolationFaceVarying, HdInterpolationUniform,
+              HdInterpolationConstant}) {
+            for (const HdPrimvarDescriptor& descriptor :
+                 GetPrimvarDescriptors(sceneDelegate, interpolation)) {
+                HdClaudePrimvarValues values;
+                if (!accepts(descriptor) ||
+                    !HdClaudeReadPrimvarValues(
+                        sceneDelegate->Get(id, descriptor.name), &values) ||
+                    values.kind != hdclaude::PrimvarKind{2, false} ||
+                    values.bits.empty()) {
+                    continue;
+                }
+                authoredUvs.resize(values.Count());
+                std::memcpy(authoredUvs.data(), values.bits.data(),
+                            values.bits.size() * sizeof(float));
+                uvInterpolation = interpolation;
+                uvName = descriptor.name;
+                return true;
+            }
+        }
+        return false;
+    };
+    haveUvs = findUvs(isUv) || findUvs(isReadUv);
+
+    // --- The other primvars its materials read --------------------------------
+    //
+    // Found by name, checked against the cage they are authored on, and refined
+    // with it below. The mesh's own coordinates are not among them.
+    std::vector<HdClaudePrimvar>& primvars = work->primvars;
+    {
+        std::vector<hdclaude::PrimvarRead> reads = _primvarReads;
+        if (haveUvs && uvName == TfToken("uv")) {
+            // The hit's coordinates are this primvar already.
+            reads.erase(std::remove(reads.begin(), reads.end(),
+                                    hdclaude::PrimvarRead{"uv", {2, false}}),
+                        reads.end());
+        }
+        primvars = HdClaudeFindPrimvars(sceneDelegate, id, GetInstancerId(), reads);
+    }
+    _hasInstancePrimvars = false;
+    for (std::size_t p = 0; p < primvars.size();) {
+        std::size_t expected = 1;
+        const char* per = "value";
+        switch (primvars[p].interpolation) {
+            case HdInterpolationUniform:
+                expected = static_cast<std::size_t>(topology.GetNumFaces());
+                per = "faces";
+                break;
+            case HdInterpolationVertex:
+            case HdInterpolationVarying:
+                expected = points.size() / 3;
+                per = "points";
+                break;
+            case HdInterpolationFaceVarying:
+                expected = topology.GetFaceVertexIndices().size();
+                per = "face vertices";
+                break;
+            case HdInterpolationInstance:
+                expected = entry.transforms.size();
+                per = "instances";
+                _hasInstancePrimvars = true;
+                break;
+            default:
+                break;
+        }
+        if (primvars[p].values.Count() != expected) {
+            HdClaudeReportPrimvar(
+                id, primvars[p].name,
+                "it has " + std::to_string(primvars[p].values.Count()) +
+                    " values for " + std::to_string(expected) + " " + per);
+            primvars.erase(primvars.begin() + static_cast<std::ptrdiff_t>(p));
+            continue;
+        }
+        ++p;
+    }
+
+    // The control cage's coordinates, read before refinement because
+    // refinement is what has to carry them: they are authored per control
+    // vertex, and the refined cage has different vertices. Only the
+    // vertex-interpolated ones refine; a face-varying set needs an OpenSubdiv
+    // channel of its own, which is recorded as remaining work rather than
+    // approximated by refining it as vertex data across its own seams.
+    std::vector<float>& coarseUvs = work->coarseUvs;
+    std::vector<float>& coarseFaceVaryingUvs = work->coarseFaceVaryingUvs;
+    if (haveUvs && uvInterpolation == HdInterpolationFaceVarying) {
+        coarseFaceVaryingUvs.resize(authoredUvs.size() * 2);
+        for (std::size_t i = 0; i < authoredUvs.size(); ++i) {
+            coarseFaceVaryingUvs[i * 2 + 0] = authoredUvs[i][0];
+            coarseFaceVaryingUvs[i * 2 + 1] = authoredUvs[i][1];
+        }
+    } else if (haveUvs &&
+               (uvInterpolation == HdInterpolationVertex ||
+                uvInterpolation == HdInterpolationVarying) &&
+               authoredUvs.size() == points.size() / 3) {
+        coarseUvs.resize(authoredUvs.size() * 2);
+        for (std::size_t i = 0; i < authoredUvs.size(); ++i) {
+            coarseUvs[i * 2 + 0] = authoredUvs[i][0];
+            coarseUvs[i * 2 + 1] = authoredUvs[i][1];
+        }
+    }
+
+    work->varyingUvs = haveUvs && uvInterpolation == HdInterpolationVarying &&
+                       !coarseUvs.empty();
+
+    // Which light links and shadow links include each placement.
+    entry.instanceCategories = HdClaudeRprimCategories(
+        sceneDelegate, id, GetInstancerId(), entry.transforms.size());
+
+    // --- displayColor and unbound geometry ------------------------------------
+    // Every placement carries the prim's displayColor. A mesh with no material
+    // binding is shaded by the one shared material that reads it, so it keeps
+    // looking like itself rather than uniformly grey -- without a material of
+    // its own: one per colour cost a MaterialX generation, a SPIR-V compile and
+    // a pipeline for every unbound mesh, serialised on the compiler's lock.
+    const GfVec3f color = DisplayColor(sceneDelegate, id);
+    std::copy(color.data(), color.data() + 3, entry.displayColor);
+    if (entry.material.IsEmpty()) {
+        entry.material = HdClaudeDisplayColorMaterialPath();
+    }
+
+    // --- How finely to refine ---------------------------------------------
+    //
+    // Uniformly, at the setting's level, unless adaptive refinement is on --
+    // and then at the level this mesh's own projected size earns, with the
+    // setting's level as a ceiling. Either way the face budget has the last
+    // word, because that one is about the machine rather than about a
+    // preference.
+    const HdClaudeTessellationSettings& tessellation = param->Tessellation();
+    const hdclaude::TessellationChoice choice = HdClaudeChooseMeshTessellation(
+        tessellation, param->TessellationCamera(), topology, points,
+        entry.transforms);
+    const int subdivisionLevel = choice.level;
+
+    if (choice.budgetClamped && !tessellation.perFace &&
+        HdClaudeWantsSubdivision(topology)) {
+        // The one clamp worth a warning: it is the machine refusing, it names
+        // a mesh, and it is actionable -- raise the budget, or accept that
+        // this mesh is as fine as it is going to get. Not for a mesh whose
+        // scheme is `none`: it is never refined, so nothing held it back. Nor
+        // where each face has a rate of its own, which has a budget of its own.
+        TF_WARN(
+            "hdClaude: mesh <%s> asked to be refined to level %d and was held "
+            "at %d by the face budget of %zu; its control cage has %zu faces",
+            id.GetText(), choice.requested, choice.level,
+            tessellation.maxRefinedFaces, HdClaudeCoarseFaceCount(topology));
+    } else if (tessellation.adaptive) {
+        HdClaudeTrace("mesh <%s>: refined to level %d (%s, wanted %d)",
+                      id.GetText(), choice.level,
+                      choice.offScreen ? "off-screen" : "in frustum",
+                      choice.requested);
+    }
+
+    // Per-face refinement replaces the per-mesh level rather than refining on
+    // top of it, so it is gated on the *setting* rather than on the level this
+    // mesh was given: a mesh whose projected size earned level 0 still has
+    // faces, and some of them may be near the camera even when the mesh as a
+    // whole is not. That is the case per-face exists for.
+    const bool wantsSubdivision = HdClaudeWantsSubdivision(topology);
+    const bool perFace = tessellation.perFace && wantsSubdivision &&
+                         tessellation.level > 0;
+    // Before the first view there is nothing to take rates from, and the first
+    // one brings every mesh back here. So nothing is made of a cage meanwhile
+    // that would only be thrown away, which for millions of faces is minutes.
+    const bool awaitsView = perFace && !param->TessellationCamera().valid;
+    _refinementFollowsPlacement =
+        wantsSubdivision && (tessellation.adaptive || perFace);
+
+    // --- Subdivision or triangulation ------------------------------------------
+    //
+    // A mesh whose scheme asks for subdivision is refined and the refined cage
+    // is traced. Both routes end in the same two things -- triangle indices and
+    // the coarse face behind each triangle -- so everything downstream, subsets
+    // included, is written once.
+    const bool refine =
+        !awaitsView && (perFace || (subdivisionLevel > 0 && wantsSubdivision));
+    const std::uint64_t inputs = wantsSubdivision ? work->Inputs() : 0;
+    if (refine) {
+        work->tessellation = tessellation;
+        work->view = param->TessellationCamera();
+        work->perFace = perFace;
+        work->subdivisionLevel = subdivisionLevel;
+        work->stats = param->StageStats();
+        // One that is drawn already, of the very same data, is only to be cut
+        // otherwise. It stays as it is while that is done (refinement_queue.h).
+        if (queue != nullptr && param->BackgroundRefinement() &&
+            _published == inputs) {
+            queue->Add(id, [work](const std::atomic<bool>& stop,
+                                  HdClaudeMeshEntry* made) {
+                if (!work->Refine(&stop) || stop || !work->Finish()) {
+                    return false;
+                }
+                *made = std::move(work->entry);
+                return true;
+            });
+            *dirtyBits = HdChangeTracker::Clean;
+            return;
+        }
+    }
+    const bool subdivided = refine && work->Refine();
+    // An invalid result means "render the control cage": a mesh that cannot be
+    // refined should still appear, and the reason is traced.
+
+    // --- Normals -------------------------------------------------------------
+    // Authored normals win, in whatever interpolation they were authored in;
+    // otherwise they are generated, because a mesh shaded from its triangle
+    // planes reads as a modelling error rather than as a missing primvar.
+    //
+    // USD spells authored normals two ways -- the `normals` attribute
+    // UsdGeomMesh declares, and a `primvars:normals` primvar -- and Hydra
+    // presents both as a primvar named `normals`. Asking the *descriptors* for
+    // it is therefore what finds either one, and it is also what says how the
+    // array is indexed. Asking `Get` for a vertex-length array instead, as this
+    // used to, silently dropped every face-varying and uniform set: those are
+    // how a hard edge is authored, since the two sides of a crease need
+    // different normals at the same vertex.
+    //
+    // Authored normals belong to the control cage. After refinement they
+    // describe a mesh that no longer exists -- and UsdGeomMesh gives a
+    // subdivision surface its normals from the limit surface regardless -- so
+    // they are not consulted then.
+    VtVec3fArray& authoredNormals = work->authoredNormals;
+    HdInterpolation& normalInterpolation = work->normalInterpolation;
+    bool& haveAuthoredNormals = work->haveAuthoredNormals;
+    if (!subdivided) {
+        for (const HdInterpolation interpolation :
+             {HdInterpolationVertex, HdInterpolationVarying,
+              HdInterpolationFaceVarying, HdInterpolationUniform,
+              HdInterpolationConstant}) {
+            for (const HdPrimvarDescriptor& descriptor :
+                 GetPrimvarDescriptors(sceneDelegate, interpolation)) {
+                if (descriptor.name != HdTokens->normals) {
+                    continue;
+                }
+                if (!ExtractVectors(sceneDelegate->Get(id, descriptor.name),
+                                    authoredNormals) ||
+                    authoredNormals.empty()) {
+                    continue;
+                }
+                normalInterpolation = interpolation;
+                haveAuthoredNormals = true;
+                break;
+            }
+            if (haveAuthoredNormals) {
+                break;
+            }
+        }
+    }
+
+    if (!work->Finish()) {
+        param->SceneStore()->RemoveMesh(id);
+        _published = 0;
+        *dirtyBits = HdChangeTracker::Clean;
+        return;
+    }
     param->SceneStore()->PublishMesh(id, std::move(entry));
+    _published = inputs;
     *dirtyBits = HdChangeTracker::Clean;
 }
 

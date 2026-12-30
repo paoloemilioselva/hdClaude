@@ -38,6 +38,7 @@ add_library(hdClaude MODULE
     render_settings_scene_index_plugin.cpp
     renderer_plugin.cpp
     scene_store.cpp
+    refinement_queue.cpp
     subdivision.cpp
     texture_loader.cpp
 )

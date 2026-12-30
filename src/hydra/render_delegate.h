@@ -21,6 +21,8 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+class HdClaudeRefinementQueue;
+
 /// Owns the renderer for the lifetime of one Hydra render index.
 ///
 /// The Vulkan device, the path tracer, the MaterialX compiler and the scene
@@ -116,6 +118,10 @@ class HDCLAUDE_API HdClaudeRenderDelegate final : public HdRenderDelegate {
     /// Where the render pass records what ingestion and publication cost. The
     /// adapters reach the same object through the render param.
     HdClaudeStageStats& StageStats() { return _stageStats; }
+    HdClaudeRefinementQueue* RefinementQueue() const
+    {
+        return _refinementQueue.get();
+    }
 
     /// Device memory as the frame log needs it: the high-water mark, what
     /// the driver says is left, and how much of what was asked for as
@@ -134,6 +140,8 @@ class HDCLAUDE_API HdClaudeRenderDelegate final : public HdRenderDelegate {
     std::unique_ptr<HdClaudeTexturePool> _texturePool;
     std::unique_ptr<HdClaudeMaterialCompiler> _materialCompiler;
     std::unique_ptr<HdClaudeRenderParam> _renderParam;
+    /// Works for the store and on the statistics, so it goes first.
+    std::unique_ptr<HdClaudeRefinementQueue> _refinementQueue;
     HdResourceRegistrySharedPtr _resourceRegistry;
 
     // Declaration order is destruction order reversed: the path tracer holds

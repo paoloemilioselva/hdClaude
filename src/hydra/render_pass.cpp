@@ -16,6 +16,7 @@
 #include "hdclaude/gpu/environment_distribution.h"
 #include "render_buffer.h"
 #include "render_delegate.h"
+#include "refinement_queue.h"
 #include "render_param.h"
 #include "scene_store.h"
 #include "texture_loader.h"
@@ -91,6 +92,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (subdivisionOffScreenLevel)
                          (subdivisionFaceBudget)
                          (subdivisionFollowsCamera)
+                         (backgroundRefinement)
                          (retessellate)
                          (sphereRadial)
                          (sphereAxial)
@@ -985,6 +987,10 @@ void HdClaudeRenderPass::_Execute(
 
         auto* param = static_cast<HdClaudeRenderParam*>(
             _renderDelegate->GetRenderParam());
+        if (param != nullptr) {
+            param->SetBackgroundRefinement(_renderDelegate->GetRenderSetting<bool>(
+                _tokens->backgroundRefinement, true));
+        }
         if (param != nullptr &&
             param->SetGeometrySettings(curveGeometry != "swept", curveSides,
                                        curveSegmentSamples, tessellation)) {
@@ -1261,6 +1267,12 @@ void HdClaudeRenderPass::_Execute(
     framing.currentFrame = _sceneReadsTime ? _currentFrame : 0.0;
     framing.width = width;
     framing.height = height;
+    // Meshes that were refined while the last frames were drawn, if all of them
+    // are, before the scene is looked at. Until then nothing is finished.
+    HdClaudeRefinementQueue* const refinementQueue =
+        _renderDelegate->RefinementQueue();
+    bool moreToRefine =
+        refinementQueue != nullptr && refinementQueue->Publish(store);
     framing.sceneRevision = store->Revision();
     framing.cullRevision = store->CullRevision();
     framing.settingsVersion = settingsVersion;
@@ -1336,6 +1348,8 @@ void HdClaudeRenderPass::_Execute(
 
     if (_resyncGeometry && GetRenderIndex() != nullptr) {
         _resyncGeometry = false;
+        // What comes of it is there after the next sync at the soonest.
+        moreToRefine = true;
         // Through hdClaude's own scene index where there is one, and only
         // through the change tracker where there is not. A render index driven
         // by scene indices refuses `MarkRprimDirty` outright, and that is the
@@ -1692,7 +1706,12 @@ void HdClaudeRenderPass::_Execute(
         if (_hasShown && _shown.width == width && _shown.height == height) {
             WriteFrame(bound, _shown, width, height, /*onlyEmpty=*/true);
         }
-        markConverged(true);
+        if (moreToRefine && refinementQueue != nullptr) {
+            // Nothing to trace meanwhile, and a host that renders until it is
+            // told to stop should not do so in a tight loop.
+            refinementQueue->Wait(std::chrono::milliseconds(20));
+        }
+        markConverged(!moreToRefine);
         return;
     }
 
@@ -2332,7 +2351,7 @@ void HdClaudeRenderPass::_Execute(
     // rebuilds the acceleration structure, recompiles the shaders, or starts
     // another process.
     const bool finished = _samplesCompleted >= _targetSamples;
-    if (finished) {
+    if (finished && !moreToRefine) {
         const int repeats = std::max(
             0, std::atoi(
                    hdclaude::EnvironmentValue("HDCLAUDE_REPEAT_RENDERS").c_str()));
@@ -2383,7 +2402,7 @@ void HdClaudeRenderPass::_Execute(
         }
     }
 
-    markConverged(finished);
+    markConverged(finished && !moreToRefine);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -53,7 +53,7 @@ FOLDERS = [
     ("Geometry", ["subdivisionLevel", "adaptiveSubdivision", "perFaceSubdivision",
                   "subdivisionEdgePixels", "subdivisionOffScreenLevel",
                   "subdivisionFaceBudget", "subdivisionFollowsCamera",
-                  "retessellate", "curveGeometry", "curveSides",
+                  "backgroundRefinement", "retessellate", "curveGeometry", "curveSides",
                   "curveSegmentSamples", "sphereRadial", "sphereAxial",
                   "splatTransport", "cullVolumes", "cameraNearClip",
                   "cameraFarClip",
