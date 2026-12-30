@@ -10179,3 +10179,35 @@ From the first picture to the refined one, in seconds, without materials:
 **Found besides.** On Windows a host's `TfSetenv` reaches the settings hdClaude
 reads with `TfGetenvInt` and not those it reads with `EnvironmentFlag`, which is
 `getenv`. Set from outside the process both work. `_putenv_s` reaches both.
+
+---
+
+## 2026-12-30 — MaterialX makes its index of the whole library anew for every node
+
+**Expected.** A material of a hundred nodes takes hardly longer to translate than one
+of ten.
+
+**Actually true.** The bark and needles of a tree, four materials, took 72 s on every
+start, with all their SPIR-V cached. `HdMtlxCreateMtlxDocumentFromHdNetwork` copies
+the libraries it is given into a document and adds the nodes to that. A MaterialX
+document looks definitions up in an index which any change throws away, and hdMtlx
+does both for each node, so all of the standard library was indexed for each: a
+quarter of a second. One material at a time, so a plain grey one waited too.
+
+**Changed.** `DocumentFromNetwork` gives hdMtlx only what it looks at, which is the
+definitions the network's nodes name and what implements them, and puts the rest of the
+libraries in afterwards, in the order they would have had: where several definitions
+fit, the first is taken. A network with a node that the libraries do not have, or
+with a graph of its own named as one of theirs, goes the old way. The documents are the
+same, and so are the shaders of seven scenes, to the byte.
+
+| Scene | before | after |
+|---|---|---|
+| A tree, 4 materials | 72 s | 8 s |
+| `openpbr_playground`, 53 | 12.6 s | 3.7 s |
+
+**And in publishing a displaced scene** most of the time was three loops on one thread:
+the arrays' hashes, and the normals before and after the displacement. An array is
+hashed by the megabyte on all cores, and each thread adds up the normals of its own
+range of vertices over all triangles in order, so that the sums are the same to the
+last bit. 25 million vertices took 14 s and take 8.

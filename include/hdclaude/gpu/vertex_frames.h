@@ -78,7 +78,10 @@ struct VertexFrames {
 /// **Each triangle's contribution is weighted by twice its area**, which is
 /// the length of the cross product that already has to be computed, so a
 /// sliver does not pull a vertex it barely touches.
-VertexFrames ComputeVertexFrames(const MeshPrototype& prototype);
+///
+/// With `normalsOnly` the rest stays empty.
+VertexFrames ComputeVertexFrames(const MeshPrototype& prototype,
+                                 bool normalsOnly = false);
 
 }  // namespace hdclaude
 

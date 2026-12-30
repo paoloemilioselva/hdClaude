@@ -71,6 +71,11 @@ class Sha256Builder {
 std::uint64_t Fnv1a64(const void* data, std::size_t size,
                       std::uint64_t seed = 0xcbf29ce484222325ULL);
 
+/// A fingerprint of an array of any size, for memory only: `Fnv1a64` up to a
+/// megabyte, and past it that of its megabytes' own, which are made on every
+/// core. It does not depend on how many there are.
+std::uint64_t HashArray(const void* data, std::size_t size);
+
 /// Combine a hash into an accumulator. Not a cryptographic construction.
 inline std::uint64_t HashCombine(std::uint64_t accumulator, std::uint64_t value)
 {

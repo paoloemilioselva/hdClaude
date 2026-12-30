@@ -2303,6 +2303,32 @@ void TestSharedVectorHashFollowsContent()
     CHECK(SharedVector<float>().ContentHash() == SharedVector<float>(std::vector<float>{}).ContentHash());
 }
 
+/// A large array is hashed in parts, on many threads: always to the same value,
+/// and to another one for a change in any of the parts, the short last one
+/// included, for two parts exchanged, and for another length.
+void TestALargeArrayIsHashedWhole()
+{
+    constexpr std::size_t kPart = std::size_t{1} << 20;
+    std::vector<unsigned char> bytes(3 * kPart + 5);
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<unsigned char>((i * 2654435761u) >> 13);
+    }
+    const std::uint64_t whole = HashArray(bytes.data(), bytes.size());
+    for (int again = 0; again < 20; ++again) {
+        CHECK(HashArray(bytes.data(), bytes.size()) == whole);
+    }
+    for (const std::size_t at : {std::size_t{0}, kPart - 1, kPart, 2 * kPart + 7,
+                                 3 * kPart, bytes.size() - 1}) {
+        bytes[at] ^= 1;
+        CHECK(HashArray(bytes.data(), bytes.size()) != whole);
+        bytes[at] ^= 1;
+    }
+    CHECK(HashArray(bytes.data(), bytes.size() - 1) != whole);
+    std::swap_ranges(bytes.begin(), bytes.begin() + kPart, bytes.begin() + kPart);
+    CHECK(HashArray(bytes.data(), bytes.size()) != whole);
+    CHECK(HashArray(bytes.data(), 100) == Fnv1a64(bytes.data(), 100));
+}
+
 }  // namespace
 
 /// The signed area of a tessellation, and whether any of it is degenerate.
@@ -3941,6 +3967,7 @@ int main()
     TestShaderCacheMissesOnEveryKeyComponent();
     TestSharedVectorCopiesOnWrite();
     TestSharedVectorHashFollowsContent();
+    TestALargeArrayIsHashedWhole();
     TestWavelengthSamplingIsConsistent();
     TestWavelengthDensityIntegratesToOne();
     TestWavelengthSupportMatchesVisibleRange();

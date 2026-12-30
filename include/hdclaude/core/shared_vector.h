@@ -95,7 +95,7 @@ class SharedVector {
     const_iterator cend() const { return Get().end(); }
     size_type capacity() const { return _data ? _data->values.capacity() : 0; }
 
-    /// FNV-1a over the array's bytes, kept with the array once computed; a
+    /// `HashArray` of the array's bytes, kept with the array once computed; a
     /// fixed value for an empty one.
     std::uint64_t ContentHash() const
     {
@@ -104,7 +104,7 @@ class SharedVector {
         }
         std::uint64_t hash = _data->hash.load(std::memory_order_acquire);
         if (hash == 0) {
-            hash = Fnv1a64(_data->values.data(), _data->values.size() * sizeof(T));
+            hash = HashArray(_data->values.data(), _data->values.size() * sizeof(T));
             hash = hash == 0 ? 1 : hash;
             _data->hash.store(hash, std::memory_order_release);
         }

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
+
+#include "hdclaude/core/parallel.h"
 
 namespace hdclaude {
 namespace {
@@ -196,6 +199,20 @@ std::uint64_t Fnv1a64(const void* data, std::size_t size, std::uint64_t seed)
         hash *= 0x100000001b3ULL;
     }
     return hash;
+}
+
+std::uint64_t HashArray(const void* data, std::size_t size)
+{
+    constexpr std::size_t kPart = std::size_t{1} << 20;
+    if (size <= kPart) {
+        return Fnv1a64(data, size);
+    }
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    std::vector<std::uint64_t> parts((size + kPart - 1) / kPart);
+    ParallelFor(parts.size(), [&](std::size_t i) {
+        parts[i] = Fnv1a64(bytes + i * kPart, std::min(kPart, size - i * kPart));
+    });
+    return Fnv1a64(parts.data(), parts.size() * sizeof(parts[0]), Fnv1a64(&size, sizeof(size)));
 }
 
 }  // namespace hdclaude

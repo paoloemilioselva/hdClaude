@@ -2203,7 +2203,7 @@ const Scene& PathTracer::ApplyDisplacement(
             }
             prototype.normals.clear();
             prototype.normalsPerCorner = false;
-            VertexFrames moved = ComputeVertexFrames(prototype);
+            VertexFrames moved = ComputeVertexFrames(prototype, true);
             prototype.normals = std::move(moved.normals);
         };
 

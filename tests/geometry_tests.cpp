@@ -544,6 +544,82 @@ bool NearlyEqual(const std::array<float, 3>& value,
            std::fabs(value[2] - expected[2]) <= tolerance;
 }
 
+/// A large mesh's frames are made in parts, on many threads. Each vertex must
+/// have, to the last bit, what it has in a mesh of nothing but its own triangles,
+/// which is too small for more than one part.
+void TestALargeMeshHasTheFramesOfItsParts()
+{
+    constexpr std::uint32_t kSide = 500;
+    MeshPrototype grid;
+    std::vector<float> positions, uvs;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+        for (std::uint32_t x = 0; x < kSide; ++x) {
+            const float u = static_cast<float>(x) / kSide;
+            const float v = static_cast<float>(y) / kSide;
+            positions.insert(positions.end(),
+                             {u, v, 0.1f * std::sin(31.0f * u) * std::cos(17.0f * v)});
+            uvs.insert(uvs.end(), {u * u + 0.1f * v, v});
+        }
+    }
+    // Strewn, so that a vertex's triangles are far apart in the list.
+    const std::uint32_t cells = (kSide - 1) * (kSide - 1);
+    for (std::uint32_t c = 0; c < cells; ++c) {
+        const std::uint32_t cell =
+            static_cast<std::uint32_t>((std::uint64_t{c} * 7919u) % cells);
+        const std::uint32_t at = cell / (kSide - 1) * kSide + cell % (kSide - 1);
+        indices.insert(indices.end(), {at, at + 1, at + kSide, at + 1,
+                                       at + kSide + 1, at + kSide});
+    }
+    grid.positions = positions;
+    grid.indices = indices;
+    grid.uvs = uvs;
+    const VertexFrames whole = ComputeVertexFrames(grid);
+    const VertexFrames normals = ComputeVertexFrames(grid, true);
+    CHECK(normals.normals == whole.normals);
+    CHECK(normals.dpdu.empty() && normals.dpdv.empty() && normals.uvs.empty());
+
+    std::vector<std::vector<std::uint32_t>> around(kSide * kSide);
+    for (std::size_t i = 0; i < indices.size(); ++i) {
+        around[indices[i]].push_back(static_cast<std::uint32_t>(i / 3));
+    }
+    std::size_t different = 0;
+    for (std::uint32_t vertex = 0; vertex < kSide * kSide; vertex += 13) {
+        MeshPrototype small;
+        std::vector<float> p, t;
+        std::vector<std::uint32_t> list;
+        std::size_t own = 0;
+        for (const std::uint32_t triangle : around[vertex]) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::uint32_t from = indices[triangle * 3 + c];
+                // Its own corners are one vertex, the others each their own.
+                if (from == vertex && !list.empty() && own != 0) {
+                    list.push_back(static_cast<std::uint32_t>(own - 1));
+                    continue;
+                }
+                list.push_back(static_cast<std::uint32_t>(p.size() / 3));
+                p.insert(p.end(), positions.begin() + from * 3,
+                         positions.begin() + from * 3 + 3);
+                t.insert(t.end(), uvs.begin() + from * 2, uvs.begin() + from * 2 + 2);
+                if (from == vertex) {
+                    own = p.size() / 3;
+                }
+            }
+        }
+        small.positions = p;
+        small.uvs = t;
+        small.indices = list;
+        const VertexFrames frames = ComputeVertexFrames(small);
+        for (std::size_t c = 0; c < 3; ++c) {
+            different += frames.normals[(own - 1) * 3 + c] != whole.normals[vertex * 3 + c];
+            different += frames.dpdu[(own - 1) * 3 + c] != whole.dpdu[vertex * 3 + c];
+            different += frames.dpdv[(own - 1) * 3 + c] != whole.dpdv[vertex * 3 + c];
+        }
+        different += frames.uvs[(own - 1) * 2] != whole.uvs[vertex * 2];
+    }
+    CHECK(different == 0);
+}
+
 /// The frame at a vertex is the surface around it, not the surface of one of
 /// its triangles.
 ///
@@ -676,6 +752,7 @@ int main()
     TestAMapsSkyIsItsSkyWhicheverRowIsFirst();
     TestOpacityClassIsPartOfIdentity();
     TestVertexFramesAreTheSurfaceAtEachVertex();
+    TestALargeMeshHasTheFramesOfItsParts();
     TestInstanceMaskHidesEachKindOfRay();
 
     std::unique_ptr<VulkanContext> context;

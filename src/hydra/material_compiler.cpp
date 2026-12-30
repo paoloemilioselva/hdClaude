@@ -904,6 +904,103 @@ bool SameTupleUnderUsdSpelling(const mx::NodePtr& node, const std::string& input
            declared == "color4" && authored == "vector4";
 }
 
+/// What of the libraries hdMtlx looks at for a network: the definitions of its
+/// nodes and what those are made of, but not what that is made of in turn. Null
+/// when one of the nodes is not in there.
+mx::DocumentPtr LibraryOf(const HdMaterialNetwork2& network,
+                          const mx::DocumentPtr& libraries)
+{
+    std::set<std::string> kept;
+    for (const auto& [path, node] : network.nodes) {
+        mx::NodeDefPtr definition = libraries->getNodeDef(node.nodeTypeId.GetString());
+        if (!definition && node.nodeTypeId == "ND_normalmap") {
+            // Its name before MaterialX 1.39, which hdMtlx knows too.
+            definition = libraries->getNodeDef("ND_normalmap_float");
+        }
+        if (!definition) {
+            return nullptr;
+        }
+        for (mx::ElementPtr from = definition; from; from = from->getInheritsFrom()) {
+            if (!kept.insert(from->getName()).second) {
+                break;
+            }
+        }
+        for (const mx::InterfaceElementPtr& made :
+             libraries->getMatchingImplementations(definition->getName())) {
+            kept.insert(made->getName());
+        }
+    }
+
+    mx::DocumentPtr part = mx::createDocument();
+    for (const std::string& attribute : libraries->getAttributeNames()) {
+        part->setAttribute(attribute, libraries->getAttribute(attribute));
+    }
+    for (const mx::ElementPtr& child : libraries->getChildren()) {
+        // An implementation that names a graph is found as that graph.
+        const mx::ImplementationPtr made = child->asA<mx::Implementation>();
+        if ((!made && !child->isA<mx::NodeDef>() && !child->isA<mx::NodeGraph>()) ||
+            kept.count(child->getName()) != 0 ||
+            (made && kept.count(made->getNodeDefString()) != 0)) {
+            part->addChildOfCategory(child->getCategory(), child->getName())
+                ->copyContentFrom(child);
+        }
+    }
+    return part;
+}
+
+/// The MaterialX document of a network, with all of the libraries in it.
+///
+/// hdMtlx copies the libraries it is given into a document, adds the nodes to
+/// that one at a time, and looks something up for each. MaterialX looks up in an
+/// index of the whole document, made anew after any change: with all of the
+/// libraries that was a quarter of a second a node, and four materials of some
+/// tens of nodes took over a minute. So it is given what it looks at, and the
+/// document gets the rest after that, in the order it would have had: where
+/// several definitions would do, the first is taken.
+mx::DocumentPtr DocumentFromNetwork(const HdMaterialNetwork2& network,
+                                    const HdMaterialNode2& terminal,
+                                    const SdfPath& terminalPath,
+                                    const SdfPath& materialPath,
+                                    const mx::DocumentPtr& libraries,
+                                    HdMtlxTexturePrimvarData* data)
+{
+    if (const mx::DocumentPtr part = LibraryOf(network, libraries)) {
+        const mx::DocumentPtr document = HdMtlxCreateMtlxDocumentFromHdNetwork(
+            network, terminal, terminalPath, materialPath, part, data);
+        if (document) {
+            std::vector<std::string> own;
+            bool clash = false;
+            for (const mx::ElementPtr& child : document->getChildren()) {
+                if (!part->getChild(child->getName())) {
+                    own.push_back(child->getName());
+                    // The libraries have something else by that name, which
+                    // would then be missing.
+                    clash = clash || libraries->getChild(child->getName());
+                }
+            }
+            if (!clash) {
+                document->importLibrary(libraries);
+                const auto last = static_cast<int>(document->getChildren().size()) - 1;
+                for (const std::string& name : own) {
+                    document->setChildIndex(name, last);
+                }
+                // From the last on, so that what is before each is all there.
+                const std::vector<mx::ElementPtr>& all = libraries->getChildren();
+                for (std::size_t i = all.size(); i-- > 0;) {
+                    if (part->getChild(all[i]->getName())) {
+                        document->setChildIndex(all[i]->getName(),
+                                                static_cast<int>(i));
+                    }
+                }
+                return document;
+            }
+        }
+        *data = HdMtlxTexturePrimvarData();
+    }
+    return HdMtlxCreateMtlxDocumentFromHdNetwork(network, terminal, terminalPath,
+                                                 materialPath, libraries, data);
+}
+
 /// Drop inputs the node's declaration does not have.
 ///
 /// A stage authored against a newer MaterialX than the one hdClaude links
@@ -2127,7 +2224,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
         } else {
             try {
                 HdMtlxTexturePrimvarData mxHdData;
-                mx::DocumentPtr document = HdMtlxCreateMtlxDocumentFromHdNetwork(
+                mx::DocumentPtr document = DocumentFromNetwork(
                     translated, volumeNode->second, volume->second.upstreamNode,
                     path, _libraries, &mxHdData);
                 if (!document) {
@@ -2239,7 +2336,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
     try {
         HdMtlxTexturePrimvarData mxHdData;
         const auto translatedTerminal = translated.nodes.find(terminalPath);
-        document = HdMtlxCreateMtlxDocumentFromHdNetwork(
+        document = DocumentFromNetwork(
             translated, translatedTerminal->second, terminalPath, path,
             _libraries, &mxHdData);
         resolvedTextures = ResolvedTexturePaths(translated, mxHdData);
@@ -2329,7 +2426,7 @@ HdClaudeMaterialCompiler::Result HdClaudeMaterialCompiler::CompileUncached(
             try {
                 HdMtlxTexturePrimvarData displaceHdData;
                 mx::DocumentPtr displaceDocument =
-                    HdMtlxCreateMtlxDocumentFromHdNetwork(
+                    DocumentFromNetwork(
                         translated, displacementNode->second, displacementPath,
                         path, _libraries, &displaceHdData);
                 if (!displaceDocument) {
