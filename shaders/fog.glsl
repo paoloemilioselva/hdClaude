@@ -189,9 +189,9 @@ HdclaudeMedium hdclaude_fog_medium(uint fog, vec3 position)
 #ifdef HDCLAUDE_READS_PRIMVARS
     // A primvar with one value for the mesh, or for this placement, is the
     // medium's too; one that varies over the surface is not defined inside it.
-    hdclaude_primvars = PrimvarSite(
+    hdclaude_set_primvars(PrimvarSite(
         geometry.primvars, geometry.primvarCount, HDCLAUDE_PRIMVAR_NONE,
-        uvec3(0u), uvec3(0u), vec3(1.0, 0.0, 0.0), volume.instance);
+        uvec3(0u), uvec3(0u), vec3(1.0, 0.0, 0.0), volume.instance));
 #endif
     // A point in a medium has a position and nothing else; the frame is any
     // orthonormal one, so a graph that reads a normal gets a unit vector

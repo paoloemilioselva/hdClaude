@@ -6,7 +6,7 @@
 // affair, so the kernels know none of them: the generated material asks for a
 // value by the hash of its name and its type (`hdclaude_primvar`,
 // shaders/primvars.glsl), and each prototype carries a table of the ones it
-// has. A material compiled once therefore reads whatever mesh it lands on, and
+// has, in PrimvarOrder. A material compiled once therefore reads whatever mesh it lands on, and
 // a mesh without the primvar gives the node's own default.
 //
 // Everything both sides have to agree on is here: the hash, the type code, the
@@ -100,6 +100,13 @@ constexpr std::uint32_t PrimvarNameHash(std::string_view name)
     return hash;
 }
 
+/// The order a material's reads and a prototype's table are both in, so that the
+/// kernels find every read in one pass over the two.
+constexpr std::uint64_t PrimvarOrder(std::uint32_t nameHash, std::uint32_t kindCode)
+{
+    return (static_cast<std::uint64_t>(nameHash) << 4) | (kindCode & 15u);
+}
+
 /// One row of a prototype's primvar table as the kernels read it. Mirrors
 /// PrimvarEntry in shaders/primvars.glsl, scalar layout.
 struct PrimvarEntry {
@@ -119,6 +126,7 @@ struct PrimvarEntry {
     {
         return kind.Code() | (static_cast<std::uint32_t>(interpolation) << 4);
     }
+    constexpr std::uint64_t Order() const { return PrimvarOrder(name, format); }
 };
 static_assert(sizeof(PrimvarEntry) == 24,
               "PrimvarEntry must be 24 bytes with no implicit padding; "

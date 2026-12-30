@@ -1,15 +1,17 @@
 // Primvars, read by name.
 //
-// A generated material asks for a value with `hdclaude_primvar`, giving the
-// hash of the primvar's name, its type and what to use where the geometry has
-// none (include/hdclaude/core/primvar.h). The generated module declares these
-// two functions and defines HDCLAUDE_READS_PRIMVARS; this file defines them,
-// and costs a program that reads no primvar nothing.
+// A generated module lists what its material reads -- the hash of each name and
+// its type (include/hdclaude/core/primvar.h) -- in hdclaude_primvar_names and
+// hdclaude_primvar_kinds, and defines HDCLAUDE_READS_PRIMVARS as how many. The
+// material asks for one by its place in that list, with what to use where the
+// geometry has none. This file costs a program that reads no primvar nothing.
 //
-// What they read is a global, `hdclaude_primvars`, because the call is made
-// from deep inside generated code that has no idea which triangle it is on.
-// hdclaude_reconstruct sets it for a surface, the fog walk for a point in a
-// medium, and the displace kernel for a vertex.
+// The kernel says where the material is evaluated with hdclaude_set_primvars,
+// which reads all of the list: hdclaude_reconstruct for a surface, the fog walk
+// for a point in a medium, and the displace kernel for a vertex. It reads them
+// there and not where the material asks, because a kernel evaluates a material
+// several times at one point and the driver copies whatever it calls into each
+// of those: forty lookups made one program take four minutes to compile.
 
 #ifndef HDCLAUDE_PRIMVARS_GLSL
 #define HDCLAUDE_PRIMVARS_GLSL
@@ -56,57 +58,10 @@ struct PrimvarSite {
     uint placement;
 };
 
-PrimvarSite hdclaude_primvars =
-    PrimvarSite(0ul, 0u, HDCLAUDE_PRIMVAR_NONE, uvec3(0u), uvec3(0u),
-                vec3(1.0, 0.0, 0.0), HDCLAUDE_PRIMVAR_NONE);
-
-/// Find `name` with type `kind` where the material is being evaluated: the
-/// three elements to blend, or false when the geometry has no such primvar.
-/// One element, repeated, for an interpolation that does not vary here.
-bool hdclaude_find_primvar(uint name, uint kind, out uint64_t values,
-                           out uvec3 elements, out bool varies)
-{
-    values = 0ul;
-    elements = uvec3(0u);
-    varies = false;
-    // A handful at most: a mesh carries only the primvars its materials read.
-    for (uint i = 0u; i < hdclaude_primvars.count; ++i)
-    {
-        PrimvarEntry entry = PrimvarTable(hdclaude_primvars.table).values[i];
-        if (entry.name != name || (entry.format & 15u) != kind)
-        {
-            continue;
-        }
-        values = entry.values;
-        uint interpolation = entry.format >> 4;
-        if (interpolation == HDCLAUDE_PRIMVAR_CONSTANT)
-        {
-            return true;
-        }
-        if (interpolation == HDCLAUDE_PRIMVAR_INSTANCE)
-        {
-            elements = uvec3(hdclaude_primvars.placement - entry.firstPlacement);
-            return hdclaude_primvars.placement != HDCLAUDE_PRIMVAR_NONE;
-        }
-        // The rest belong to a surface, which a point inside a medium has not
-        // got: the material's default stands there.
-        if (hdclaude_primvars.primitive == HDCLAUDE_PRIMVAR_NONE)
-        {
-            return false;
-        }
-        if (interpolation == HDCLAUDE_PRIMVAR_PRIMITIVE)
-        {
-            elements = uvec3(hdclaude_primvars.primitive);
-            return true;
-        }
-        elements = interpolation == HDCLAUDE_PRIMVAR_VERTEX
-                       ? hdclaude_primvars.vertices
-                       : hdclaude_primvars.corners;
-        varies = true;
-        return true;
-    }
-    return false;
-}
+/// What was read: the bits of up to four components, and whether the geometry
+/// has it at all.
+uvec4 hdclaude_primvar_values[HDCLAUDE_READS_PRIMVARS];
+bool hdclaude_primvar_found[HDCLAUDE_READS_PRIMVARS];
 
 vec4 hdclaude_primvar_element(uint64_t values, uint components, uint element)
 {
@@ -119,51 +74,120 @@ vec4 hdclaude_primvar_element(uint64_t values, uint components, uint element)
     return value;
 }
 
-/// A float primvar of `components` components, in the first of the result.
-vec4 hdclaude_primvar(uint name, uint components, vec4 fallback)
+/// One row of the table at `site`. False when it has no value there.
+bool hdclaude_read_primvar(PrimvarSite site, PrimvarEntry entry, out uvec4 bits)
 {
-    uint64_t values;
-    uvec3 elements;
-    bool varies;
-    if (!hdclaude_find_primvar(name, components, values, elements, varies))
+    bits = uvec4(0u);
+    uint interpolation = entry.format >> 4;
+    uvec3 elements = uvec3(0u);
+    bool varies = false;
+    if (interpolation == HDCLAUDE_PRIMVAR_INSTANCE)
     {
-        return fallback;
+        if (site.placement == HDCLAUDE_PRIMVAR_NONE)
+        {
+            return false;
+        }
+        elements = uvec3(site.placement - entry.firstPlacement);
     }
-    vec4 value = hdclaude_primvar_element(values, components, elements.x);
+    else if (interpolation != HDCLAUDE_PRIMVAR_CONSTANT)
+    {
+        // The rest belong to a surface, which a point inside a medium has not
+        // got: the material's default stands there.
+        if (site.primitive == HDCLAUDE_PRIMVAR_NONE)
+        {
+            return false;
+        }
+        varies = interpolation != HDCLAUDE_PRIMVAR_PRIMITIVE;
+        elements = !varies ? uvec3(site.primitive)
+                           : (interpolation == HDCLAUDE_PRIMVAR_VERTEX
+                                  ? site.vertices
+                                  : site.corners);
+    }
+
+    uint components = entry.format & 7u;
+    if ((entry.format & 8u) != 0u)
+    {
+        // An integer is a name rather than a quantity -- an id, a choice -- so
+        // between vertices that differ it is the nearest one's, never a number
+        // neither of them has.
+        uint element = elements.x;
+        if (varies)
+        {
+            vec3 w = site.weights;
+            element = w.x >= w.y && w.x >= w.z
+                          ? elements.x
+                          : (w.y >= w.z ? elements.y : elements.z);
+        }
+        bits.x = PrimvarValues(entry.values).values[element * components];
+        return true;
+    }
+
+    vec4 value = hdclaude_primvar_element(entry.values, components, elements.x);
     if (varies)
     {
-        value = hdclaude_primvars.weights.x * value +
-                hdclaude_primvars.weights.y *
-                    hdclaude_primvar_element(values, components, elements.y);
-        if (hdclaude_primvars.weights.z != 0.0)
+        value = site.weights.x * value +
+                site.weights.y *
+                    hdclaude_primvar_element(entry.values, components, elements.y);
+        if (site.weights.z != 0.0)
         {
-            value += hdclaude_primvars.weights.z *
-                     hdclaude_primvar_element(values, components, elements.z);
+            value += site.weights.z *
+                     hdclaude_primvar_element(entry.values, components, elements.z);
         }
     }
-    return value;
+    bits = floatBitsToUint(value);
+    return true;
 }
 
-/// An integer primvar. An integer is a name rather than a quantity -- an id, a
-/// choice -- so between vertices that differ it is the nearest one's, never a
-/// number neither of them has.
-int hdclaude_primvar_int(uint name, int fallback)
+/// Read all that the module's materials ask for at `site`.
+///
+/// The list and the geometry's table are both sorted (PrimvarOrder), so one
+/// pass over the two finds everything. Of two rows with one name and type the
+/// first counts, which is the nearest to the geometry.
+void hdclaude_set_primvars(PrimvarSite site)
 {
-    uint64_t values;
-    uvec3 elements;
-    bool varies;
-    if (!hdclaude_find_primvar(name, 1u | 8u, values, elements, varies))
+    for (uint i = 0u; i < HDCLAUDE_READS_PRIMVARS; ++i)
     {
-        return fallback;
+        hdclaude_primvar_found[i] = false;
     }
-    uint element = elements.x;
-    if (varies)
+    uint read = 0u;
+    uint row = 0u;
+    while (row < site.count && read < HDCLAUDE_READS_PRIMVARS)
     {
-        vec3 w = hdclaude_primvars.weights;
-        element = w.x >= w.y && w.x >= w.z ? elements.x
-                                           : (w.y >= w.z ? elements.y : elements.z);
+        PrimvarEntry entry = PrimvarTable(site.table).values[row];
+        uint name = hdclaude_primvar_names[read];
+        uint kind = hdclaude_primvar_kinds[read];
+        uint has = entry.format & 15u;
+        if (name == entry.name && kind == has)
+        {
+            uvec4 bits;
+            hdclaude_primvar_found[read] = hdclaude_read_primvar(site, entry, bits);
+            hdclaude_primvar_values[read] = bits;
+            ++read;
+            ++row;
+        }
+        else if (name < entry.name || (name == entry.name && kind < has))
+        {
+            ++read;
+        }
+        else
+        {
+            ++row;
+        }
     }
-    return int(PrimvarValues(values).values[element]);
+}
+
+/// A float primvar, its components in the first of the result.
+vec4 hdclaude_primvar(uint read, vec4 fallback)
+{
+    return hdclaude_primvar_found[read]
+               ? uintBitsToFloat(hdclaude_primvar_values[read])
+               : fallback;
+}
+
+int hdclaude_primvar_int(uint read, int fallback)
+{
+    return hdclaude_primvar_found[read] ? int(hdclaude_primvar_values[read].x)
+                                        : fallback;
 }
 
 #endif  // HDCLAUDE_READS_PRIMVARS

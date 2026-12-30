@@ -334,17 +334,23 @@ colour.
 ### Primvars
 
 A material reads geometry data it names, and hdClaude does not know the names
-beforehand. What is emitted for each such node is a lookup:
+beforehand. What is emitted is a list of all it reads, and for each such node a
+call that says which of them it wants:
 
 ```glsl
-vec4 hdclaude_primvar(uint name, uint components, vec4 fallback);
-int  hdclaude_primvar_int(uint name, int fallback);
+#define HDCLAUDE_READS_PRIMVARS 2
+const uint hdclaude_primvar_names[2] = uint[](...);
+const uint hdclaude_primvar_kinds[2] = uint[](...);
+vec4 hdclaude_primvar(uint read, vec4 fallback);
+int  hdclaude_primvar_int(uint read, int fallback);
 ```
 
-`name` is the FNV-1a hash of the primvar's name, and `fallback` the node's own
-`default`. Each prototype carries a table of the primvars it has, and the kernel
-sets which prototype, primitive and point on it the lookup is for before it calls
-the material (`shaders/primvars.glsl`, `include/hdclaude/core/primvar.h`). So a
+A name is the FNV-1a hash of the primvar's, a kind its type, `read` a place in the
+list, and `fallback` the node's own `default`. Each prototype carries a table of the
+primvars it has. The kernel says once which prototype, primitive and point on it a
+material is about to be evaluated for, with `hdclaude_set_primvars`, and that reads
+the whole list (`shaders/primvars.glsl`, `include/hdclaude/core/primvar.h`). List and
+table are in one order, so it is one pass over both. A
 program depends on its material alone and is compiled once, whatever it lands on.
 
 | Node | Reads |

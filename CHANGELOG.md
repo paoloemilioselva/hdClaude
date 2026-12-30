@@ -11,6 +11,10 @@ version that is not here.
 
 ## Unreleased
 
+### Changed
+- Materials that read many primvars compile and render much faster: one that
+  reads forty starts in 53 s and not 240, and takes 298 ms a pass and not 475.
+
 ## 1.13.0 — 2026-12-30
 
 ### Added

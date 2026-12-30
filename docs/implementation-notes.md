@@ -10240,3 +10240,21 @@ meanwhile. Refining takes milliseconds in a test, so `HDCLAUDE_REFINEMENT_HOLD_M
 holds it back; without that the test passed whether or not anything was in the
 background. What one engine is told of a setting is the default of the next in the
 same process, which is how that was found.
+
+## 2026-12-30 -- Primvars are read once at a hit
+
+**Expected.** Values that differ between assets are best as primvars, so that all of
+them share one compiled material. A generated rock has about forty.
+
+**Actually true.** Its program took 240 s to compile, against 38 s with the same
+values written into it. Each read was a search through the prototype's table, made
+where the material asks. A kernel evaluates a material several times at one hit, and
+the driver copies everything it calls into each of those, forty searches included.
+
+**Changed.** A module lists what it reads, and `hdclaude_set_primvars` reads all of it
+when the kernel says where the hit is. What the material then calls is an array
+element. The same rock compiles in 53 s, and a pass takes 298 ms and not 475. The
+pictures have the same statistics of luminance.
+
+The list and a prototype's table are both sorted by `PrimvarOrder`, on the host. If a
+table is not, primvars are missed without a word and the defaults are used.

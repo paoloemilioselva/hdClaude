@@ -1,5 +1,6 @@
 #include "hdclaude/gpu/displacement.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace hdclaude {
@@ -208,6 +209,10 @@ std::vector<float> DisplacementPass::Displace(
         }
     }
     VulkanBuffer primvars;
+    // As the kernel goes through them.
+    std::stable_sort(primvarTable.begin(), primvarTable.end(), [](const PrimvarEntry& a, const PrimvarEntry& b) {
+        return a.Order() < b.Order();
+    });
     if (!primvarTable.empty()) {
         primvars = UploadBuffer(allocator, primvarTable.data(),
                                 primvarTable.size() * sizeof(PrimvarEntry),

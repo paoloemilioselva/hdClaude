@@ -296,6 +296,10 @@ class PathTracerShaderGenerator : public mx::VkShaderGenerator {
     /// ReadsTexcoord.
     const std::set<PrimvarRead>& PrimvarReads() const { return _primvarReads; }
 
+    /// Where `read` is among them in PrimvarOrder, which is what the generated
+    /// code calls it by.
+    std::size_t PrimvarIndex(const PrimvarRead& read) const;
+
     /// Whether the last generated program reads the mesh's own texture
     /// coordinates, through a `texcoord` node or a geomprop named `st`.
     bool ReadsTexcoord() const { return _readsTexcoord; }

@@ -525,16 +525,17 @@ const PathTracerShaderGenerator& PathTracer(GenContext& context)
 
 /// The expression that reads primvar `name` as `kind`, with `fallback` -- a
 /// GLSL expression of the same type -- where the geometry has none.
-string PrimvarCall(const string& name, PrimvarKind kind, const string& fallback)
+string PrimvarCall(const PathTracerShaderGenerator& generator,
+                   const string& name, PrimvarKind kind, const string& fallback)
 {
-    // The name beside its hash, for whoever reads the generated code. A primvar
+    // The name beside its index, for whoever reads the generated code. A primvar
     // name is an identifier with colons in it, so it cannot close the comment;
     // one that is not an identifier is left out rather than trusted.
     const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) {
         return std::isalnum(c) || c == '_' || c == ':';
     });
     const string id = (plain ? "/*" + name + "*/ " : EMPTY_STRING) +
-                      std::to_string(PrimvarNameHash(name)) + "u";
+                      std::to_string(generator.PrimvarIndex({name, kind})) + "u";
     if (kind.integer) {
         return "hdclaude_primvar_int(" + id + ", " + fallback + ")";
     }
@@ -545,9 +546,8 @@ string PrimvarCall(const string& name, PrimvarKind kind, const string& fallback)
         kind.components == 4
             ? fallback
             : "vec4(" + fallback + kPadding[kind.components] + ")";
-    return "hdclaude_primvar(" + id + ", " +
-           std::to_string(static_cast<int>(kind.components)) + "u, " + padded +
-           ")" + kSwizzle[kind.components];
+    return "hdclaude_primvar(" + id + ", " + padded + ")" +
+           kSwizzle[kind.components];
 }
 
 /// Emit `<output> = <expression>;`.
@@ -615,7 +615,7 @@ class PathTracerGeomPropValueNode : public HwGeomPropValueNode {
         }
         if (source == Source::HitOrPrimvar) {
             EmitAssignment(node,
-                           PrimvarCall(LookedUp(name), *kind,
+                           PrimvarCall(PathTracer(context), LookedUp(name), *kind,
                                        HitMember(HW::T_IN_GEOMPROP + "_" + name,
                                                  context, stage)),
                            context, stage);
@@ -627,7 +627,7 @@ class PathTracerGeomPropValueNode : public HwGeomPropValueNode {
         const bool boolean = node.getOutput()->getType() == Type::BOOLEAN;
         const ShaderGenerator& generator = context.getShaderGenerator();
         const ShaderInput* fallback = node.getInput("default");
-        const string call = PrimvarCall(name, *kind, "\x01");
+        const string call = PrimvarCall(PathTracer(context), name, *kind, "\x01");
         const std::size_t hole = call.find('\x01');
         generator.emitLineBegin(stage);
         generator.emitOutput(node.getOutput(), true, false, context, stage);
@@ -736,7 +736,8 @@ class PathTracerTexCoordNode : public HwTexCoordNode {
             index == "0" ? HitMember(HW::T_TEXCOORD + "_" + index, context, stage)
                          : context.getShaderGenerator().getSyntax().getDefaultValue(type);
         EmitAssignment(node,
-                       PrimvarCall(Name(index), *PrimvarKindOf(type), fallback),
+                       PrimvarCall(PathTracer(context), Name(index),
+                                   *PrimvarKindOf(type), fallback),
                        context, stage);
     }
 
@@ -773,10 +774,12 @@ class PathTracerGeomColorNode : public HwGeomColorNode {
             return;
         }
         const TypeDesc type = node.getOutput()->getType();
-        string value = PrimvarCall(Color(node), PrimvarKind{3, false}, "vec3(0.0)");
+        string value = PrimvarCall(PathTracer(context), Color(node),
+                                   PrimvarKind{3, false}, "vec3(0.0)");
         if (type == Type::COLOR4) {
             value = "vec4(" + value + ", " +
-                    PrimvarCall(Opacity(node), PrimvarKind{1, false}, "1.0") + ")";
+                    PrimvarCall(PathTracer(context), Opacity(node),
+                                PrimvarKind{1, false}, "1.0") + ")";
         } else if (type == Type::FLOAT) {
             value += ".x";
         }
@@ -1166,18 +1169,44 @@ void PathTracerShaderGenerator::emitUniforms(GenContext& context,
     }
 }
 
+std::size_t PathTracerShaderGenerator::PrimvarIndex(const PrimvarRead& read) const
+{
+    const auto order = [](const PrimvarRead& of) {
+        return PrimvarOrder(PrimvarNameHash(of.name), of.kind.Code());
+    };
+    const std::uint64_t own = order(read);
+    return static_cast<std::size_t>(
+        std::count_if(_primvarReads.begin(), _primvarReads.end(),
+                      [&](const PrimvarRead& other) { return order(other) < own; }));
+}
+
 void PathTracerShaderGenerator::emitInputs(GenContext& context,
                                            ShaderStage& stage) const
 {
     DEFINE_SHADER_STAGE(stage, Stage::PIXEL)
     {
         if (!_primvarReads.empty()) {
-            // Defined by the kernel, from the primvars of whatever was hit;
-            // see shaders/primvars.glsl.
-            emitLine("#define HDCLAUDE_READS_PRIMVARS 1", stage, false);
-            emitLine("vec4 hdclaude_primvar(uint name, uint components, vec4 fallback)",
-                     stage);
-            emitLine("int hdclaude_primvar_int(uint name, int fallback)", stage);
+            // What the kernel is to read before it calls the material, and the
+            // two functions that hand it over; see shaders/primvars.glsl.
+            std::vector<const PrimvarRead*> reads(_primvarReads.size());
+            for (const PrimvarRead& read : _primvarReads) {
+                reads[PrimvarIndex(read)] = &read;
+            }
+            string names;
+            string kinds;
+            for (const PrimvarRead* read : reads) {
+                const string separator = names.empty() ? "" : ", ";
+                names += separator + std::to_string(PrimvarNameHash(read->name)) + "u";
+                kinds += separator + std::to_string(read->kind.Code()) + "u";
+            }
+            const string count = std::to_string(reads.size());
+            emitLine("#define HDCLAUDE_READS_PRIMVARS " + count, stage, false);
+            emitLine("const uint hdclaude_primvar_names[" + count + "] = uint[](" +
+                         names + ")", stage);
+            emitLine("const uint hdclaude_primvar_kinds[" + count + "] = uint[](" +
+                         kinds + ")", stage);
+            emitLine("vec4 hdclaude_primvar(uint read, vec4 fallback)", stage);
+            emitLine("int hdclaude_primvar_int(uint read, int fallback)", stage);
             emitLineBreak(stage);
         }
 

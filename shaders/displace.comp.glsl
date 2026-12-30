@@ -145,9 +145,9 @@ void main()
     // object and world keeps the identity it is declared with, and one to or
     // from camera space does too, since no camera exists at publication.
 #ifdef HDCLAUDE_READS_PRIMVARS
-    hdclaude_primvars = PrimvarSite(
+    hdclaude_set_primvars(PrimvarSite(
         displaceParams.primvars, displaceParams.primvarCount, 0u, uvec3(vertex),
-        uvec3(0u), vec3(1.0, 0.0, 0.0), HDCLAUDE_PRIMVAR_NONE);
+        uvec3(0u), vec3(1.0, 0.0, 0.0), HDCLAUDE_PRIMVAR_NONE));
 #endif
     hdclaude_set_surface_hit(P, N, T, B, P, N, T, B, uv, vec3(0.5), -N);
     hdclaude_material_displace();

@@ -162,10 +162,10 @@ SurfacePoint hdclaude_reconstruct(ivec4 record, vec3 rayDirection, vec3 hitPosit
 
 #ifdef HDCLAUDE_READS_PRIMVARS
         uint firstEnd = uint(record.y) * 2u;
-        hdclaude_primvars = PrimvarSite(
+        hdclaude_set_primvars(PrimvarSite(
             geometry.primvars, geometry.primvarCount, uint(record.y), uvec3(0u),
             uvec3(firstEnd, firstEnd + 1u, firstEnd + 1u),
-            vec3(1.0 - along, along, 0.0), uint(record.x));
+            vec3(1.0 - along, along, 0.0), uint(record.x)));
 #endif
 
         point.objectPosition = objectPoint;
@@ -209,10 +209,10 @@ SurfacePoint hdclaude_reconstruct(ivec4 record, vec3 rayDirection, vec3 hitPosit
     point.position = hitPosition;
 
 #ifdef HDCLAUDE_READS_PRIMVARS
-    hdclaude_primvars = PrimvarSite(
+    hdclaude_set_primvars(PrimvarSite(
         geometry.primvars, geometry.primvarCount, uint(record.y),
         uvec3(i0, i1, i2), uint(record.y) * 3u + uvec3(0u, 1u, 2u),
-        vec3(w, u, v), uint(record.x));
+        vec3(w, u, v), uint(record.x)));
 #endif
 
     // Object-space geometric normal, then to world through the inverse

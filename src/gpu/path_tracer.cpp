@@ -12,6 +12,7 @@
 #include "hdclaude/core/spectrum.h"
 #include "hdclaude/core/texture_compression.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -2468,6 +2469,14 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> PathTracer::UploadPrimvars(
             table[row].values =
                 _primvarPool.DeviceAddress() + offset * sizeof(std::uint32_t);
         }
+    }
+    // Each run as the kernels go through it. Once the addresses are in, since
+    // `inPool` names rows by where they were made.
+    for (const auto& [first, count] : runs) {
+        std::stable_sort(table.begin() + first, table.begin() + first + count,
+                         [](const PrimvarEntry& a, const PrimvarEntry& b) {
+                             return a.Order() < b.Order();
+                         });
     }
     if (!table.empty()) {
         _primvarTable = UploadStorage(_context, _allocator, table.data(),
