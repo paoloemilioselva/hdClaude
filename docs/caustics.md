@@ -119,9 +119,12 @@ they are found in.
   picture has pixels, so the 262,144 of a sample are sixteen passes at 128 by 128
   and one from about 512 by 512 up. A lit slab of a scattering medium at 128 pixels
   took 6 s without them and more than five minutes with. Send fewer there.
-- **The grid that aims photons spans the whole scene**, 256 cells across. Next to a
-  ground plane many kilometres wide, a pool is less than one cell, most photons miss
-  it, and its caustics take longer to settle.
+- **The grid that aims photons spans the whole scene**, 256 cells across. In one that
+  goes on far beyond what is looked at, such as a sea out to the horizon, a sun's
+  cells are small where the camera is and grow with the distance from there. That
+  goes by how far the camera is from the scene's middle, so a pool at the far end of
+  a large ground plane still has large cells and takes longer to settle. So has a
+  lamp's, whose cells are even over the directions it shines in.
 - **When none are stored** in a call, photons are not sent for the next fifteen, so
   that a scene with a sun and nothing smooth does not pay for them. The answer is
   good for the picture it was given in: a reference render asks again whenever its

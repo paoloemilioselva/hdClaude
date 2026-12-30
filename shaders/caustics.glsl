@@ -134,6 +134,48 @@ vec2 hdclaude_caustic_cap(Light light)
     return vec2(reach, sin(0.5 * widest));
 }
 
+// A sun's cells are even across a scene that is about as large as what is looked at.
+// Across one that goes on to a horizon they would be tens of metres each, and next to
+// no photon would come down where the camera is. There they grow with the distance
+// from `frame.causticFocus`, as a pixel does.
+
+/// The focus in the plane facing the light, -1 to 1 across the scene.
+vec2 hdclaude_caustic_focus(vec3 t, vec3 b)
+{
+    vec3 offset = (frame.causticFocus.xyz - frame.causticScene.xyz) /
+                  frame.causticScene.w;
+    return clamp(vec2(dot(offset, t), dot(offset, b)), vec2(-0.9), vec2(0.9));
+}
+
+/// Where a place in that plane is on the grid, -1 to 1 too.
+vec2 hdclaude_caustic_squeeze(vec2 at, vec2 focus)
+{
+    float k = frame.causticFocus.w;
+    if (!(k > 0.0))
+    {
+        return at;
+    }
+    vec2 off = at - focus;
+    vec2 room = vec2(1.0) - focus * sign(off);
+    return sign(off) * log(vec2(1.0) + k * abs(off) / room) / log(1.0 + k);
+}
+
+/// The other way round. `area` is how much larger the plane is there than the grid.
+vec2 hdclaude_caustic_spread(vec2 grid, vec2 focus, out float area)
+{
+    float k = frame.causticFocus.w;
+    area = 1.0;
+    if (!(k > 0.0))
+    {
+        return grid;
+    }
+    vec2 room = vec2(1.0) - focus * sign(grid);
+    float rate = log(1.0 + k);
+    vec2 grown = exp(abs(grid) * rate);
+    area = room.x * room.y * grown.x * grown.y * rate * rate / (k * k);
+    return focus + sign(grid) * room * (grown - 1.0) / k;
+}
+
 /// The cell of `slot`'s grid whose light would pass through `position` if
 /// nothing bent it, or HDCLAUDE_CAUSTIC_NONE outside the grid.
 uint hdclaude_caustic_cell(uint slot, vec3 position)
@@ -145,7 +187,8 @@ uint hdclaude_caustic_cell(uint slot, vec3 position)
     {
         hdclaude_light_basis(normalize(-light.direction), t, b);
         vec3 offset = (position - frame.causticScene.xyz) / frame.causticScene.w;
-        at = vec2(dot(offset, t), dot(offset, b));
+        at = hdclaude_caustic_squeeze(vec2(dot(offset, t), dot(offset, b)),
+                                      hdclaude_caustic_focus(t, b));
     }
     else
     {

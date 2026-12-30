@@ -788,6 +788,7 @@ struct FrameBlock {
     float causticRadius[2];
     std::uint32_t causticLights[kCausticLights];
     float causticScene[4];
+    float causticFocus[4];
     /// Where the far plane is along the view axis, or 1e30. See
     /// RenderCamera::farDistance.
     float cameraFar;
@@ -3137,6 +3138,7 @@ void PathTracer::SetScene(const Scene& publishedScene,
     }
     if (!_causticLights.empty()) {
         SceneSphere(scene, _causticScene);
+        _causticFocus[3] = -1.0f;
         if (!(_causticScene[3] > 0.0f)) {
             _causticLights.clear();
             _causticDistantLights = 0;
@@ -3604,6 +3606,33 @@ void PathTracer::EnsureCaustics(std::uint32_t photons)
     }
     _causticCapacity = capacity;
     ++_resourceGeneration;
+}
+
+void PathTracer::FocusCaustics(const float* eye)
+{
+    // How far the camera is from the scene's middle says how large what it looks
+    // at is. With a scene no more than five times that, even cells do, and a
+    // moving camera has nothing to ask again.
+    const auto apart = [&](const float* from) {
+        return std::hypot(eye[0] - from[0], eye[1] - from[1], eye[2] - from[2]);
+    };
+    const float extent = _causticScene[3];
+    const float away = std::max(apart(_causticScene), 1.0e-3f * extent);
+    const float finer = away > 0.2f * extent ? 0.0f : 2.0f * extent / away - 2.0f;
+    float& now = _causticFocus[3];
+    if (now == 0.0f && finer == 0.0f) {
+        return;
+    }
+    if (now > 0.0f && finer > 0.0f) {
+        const float ratio = finer / now;
+        if (apart(_causticFocus) < 0.5f * extent / now && ratio > 0.5f && ratio < 2.0f) {
+            return;
+        }
+    }
+    std::copy(eye, eye + 3, _causticFocus);
+    now = finer;
+    // What was asked for were cells of another grid.
+    _causticGuided = false;
 }
 
 void PathTracer::WriteDescriptors(VkDescriptorSet set,
@@ -4738,6 +4767,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         } else {
             causticPhotons = settings.causticPhotons;
             EnsureCaustics(photonCapacity);
+            FocusCaustics(camera.cameraToWorld + 12);
         }
     }
     _lastSlot = static_cast<std::size_t>(_frameIndex % kFrameSlots);
@@ -4935,6 +4965,7 @@ std::vector<float> PathTracer::Trace(std::uint32_t width, std::uint32_t height,
         std::copy(_causticLights.begin(), _causticLights.begin() + causticLightCount,
                   block.causticLights);
         std::memcpy(block.causticScene, _causticScene, sizeof(block.causticScene));
+        std::memcpy(block.causticFocus, _causticFocus, sizeof(block.causticFocus));
         // A pixel's size: per unit of distance for a perspective camera, and
         // the same everywhere for an orthographic one.
         const float pixels = settings.causticRadius * 2.0f / float(height);

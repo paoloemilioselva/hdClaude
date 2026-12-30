@@ -12,6 +12,8 @@ version that is not here.
 ## Unreleased
 
 ### Changed
+- Sunlight in water that goes on to the horizon settles many times sooner: photons
+  are aimed at what is near the camera, and not evenly at the whole sea.
 - Materials that read many primvars compile and render much faster: one that
   reads forty starts in 53 s and not 240, and takes 298 ms a pass and not 475.
 

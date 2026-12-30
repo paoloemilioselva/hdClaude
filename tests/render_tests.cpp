@@ -8048,6 +8048,7 @@ int main()
             }
             // The floor at z = 0, the water from -1 to 1, the sun `tilt` off
             // the vertical and delivering `pi` across its own beam.
+            float horizon = 0.0f;
             const auto pool = [&](const CompiledMaterial& medium, double tilt,
                                   float angularRadius) {
                 Scene scene;
@@ -8057,6 +8058,11 @@ int main()
                     {0, Transform(5.0f, 5.0f, 1.0f, 0.0f, 0.0f, 0.0f), 0, true});
                 scene.instances.push_back(
                     {1, Transform(6.0f, 6.0f, 1.0f, 0.0f, 0.0f, 0.0f), 1, true});
+                if (horizon > 0.0f) {
+                    scene.instances.push_back(
+                        {0, Transform(horizon, horizon, 1.0f, 0.0f, 0.0f, -3.0f), 0,
+                         true});
+                }
                 Light sun;
                 sun.type = static_cast<std::uint32_t>(LightType::Distant);
                 sun.direction[0] = static_cast<float>(-std::sin(tilt));
@@ -8135,6 +8141,28 @@ int main()
                     CHECK(tracer.CausticPhotonsStored() > 0u);
                     CHECK_NEAR(ratio, 1.0, 0.02);
                 }
+            }
+
+            // The same pool on ground that goes on to the horizon. A grid spread
+            // evenly over that would have the whole pool in one cell, and send it
+            // a hundredth of the photons.
+            {
+                const std::uint32_t before = tracer.CausticPhotonsStored();
+                horizon = 3000.0f;
+                for (const double tilt : {0.0, 0.7}) {
+                    const auto expected = [&](double view) {
+                        return 0.5 * std::cos(tilt) * through(std::sin(tilt)) *
+                               through(view) / (1.33 * 1.33);
+                    };
+                    pool(clear, tilt, 0.005f);
+                    const double ratio = mean(render("caustic-horizon"), expected);
+                    std::printf("  caustics with a horizon, the sun %.1f off vertical: "
+                                "%.4f of expected (%u photons, %u without it)\n",
+                                tilt, ratio, tracer.CausticPhotonsStored(), before);
+                    CHECK(tracer.CausticPhotonsStored() > before / 3);
+                    CHECK_NEAR(ratio, 1.0, 0.02);
+                }
+                horizon = 0.0f;
             }
 
             // Everything else has no closed form, but a wide enough sun can be

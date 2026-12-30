@@ -1315,6 +1315,9 @@ class PathTracer {
     std::uint32_t _causticLightCount = 0;
     /// A sphere around everything in the scene.
     float _causticScene[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    /// Where the distant lights' grids are finest, and how much: see
+    /// `causticFocus` in path_state.glsl.
+    float _causticFocus[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     /// Whether the guide holds requests from this scene.
     bool _causticGuided = false;
     /// Calls still to go without photons, after one in which none was stored.
@@ -1327,6 +1330,9 @@ class PathTracer {
     bool _causticAsked = false;
     std::uint32_t _lastCausticPhotons = 0;
     void EnsureCaustics(std::uint32_t photons);
+    /// Put the fine cells of the grids of distant lights where the camera is, in
+    /// a scene many times as large as the camera is from its middle.
+    void FocusCaustics(const float* eye);
 
     /// Which light-linking categories each instance belongs to: `_linkWords`
     /// 32-bit words an instance, one bit a category, indexed by the custom

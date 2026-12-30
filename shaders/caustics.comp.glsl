@@ -208,13 +208,17 @@ void main()
                 // A point on the plane through the scene's centre facing the light,
                 // backed off along the ray's own direction to outside the scene.
                 float extent = frame.causticScene.w;
-                vec2 plane = square * extent;
+                float larger;
+                vec2 plane = hdclaude_caustic_spread(
+                                 square, hdclaude_caustic_focus(t, b), larger) *
+                             extent;
                 origin = frame.causticScene.xyz + t * plane.x + b * plane.y +
                          toLight.direction * (2.0 * extent);
                 direction = -toLight.direction;
 
                 float cellSide = 2.0 * extent / float(HDCLAUDE_CAUSTIC_GRID);
-                float perArea = causticGuide.density[cell] / (cellSide * cellSide);
+                float perArea =
+                    causticGuide.density[cell] / (cellSide * cellSide * larger);
                 if (perArea > 0.0 && toLight.pdf > 0.0)
                 {
                     flux = vec4(dot(toLight.direction, axis) /
