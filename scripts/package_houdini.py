@@ -80,6 +80,14 @@ def project_version() -> str:
     return match.group(1)
 
 
+def check_changelog(version: str) -> None:
+    """The version's section of CHANGELOG.md is what its users are told."""
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    if not re.search(rf"^## {re.escape(version)} ", text, re.MULTILINE):
+        sys.exit(f"CHANGELOG.md has no section for {version}. Give the one under "
+                 f"\"Unreleased\" that number and today's date.")
+
+
 def houdini_build(houdini_root: pathlib.Path) -> str:
     header = houdini_root / "toolkit/include/SYS/SYS_Version.h"
     match = re.search(r'#define SYS_VERSION_FULL "([^"]+)"',
@@ -103,6 +111,7 @@ def main() -> None:
         sys.exit(f"No CMakeCache.txt in {build}; build the Houdini preset first.")
     houdini_root = pathlib.Path(cache_value(cache, "HDCLAUDE_HOUDINI_ROOT"))
     version = project_version()
+    check_changelog(version)
     houdini = houdini_build(houdini_root)
 
     with tempfile.TemporaryDirectory() as temporary:

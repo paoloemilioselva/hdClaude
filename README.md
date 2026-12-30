@@ -74,6 +74,7 @@ The architecture is written down before it is built, and updated as it is.
 | [Lessons from hdCodex](docs/lessons-from-hdcodex.md) | defects inherited from the predecessor as rules |
 | [Implementation notes](docs/implementation-notes.md) | running log of findings that corrected the design |
 | [Building](docs/building.md) | dependencies, environment, toolchain |
+| [Changelog](CHANGELOG.md) | what changed in each packaged version |
 | [Gallery](gallery.md) | versioned baselines, settings, and the machine record |
 
 hdClaude is a second implementation. Its predecessor,

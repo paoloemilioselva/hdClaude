@@ -292,7 +292,8 @@ does not load there.
   this machine's package file is a separate component, so packaging never
   touches it. The plugin reads Houdini's MaterialX libraries from the path
   it was built against, so the README asks for that exact Houdini build at
-  its default location.
+  its default location. It refuses a version without a section in
+  [CHANGELOG.md](../CHANGELOG.md).
 
 Another Houdini version is a copy of the preset with a different
 `HDCLAUDE_HOUDINI_VERSION`.
