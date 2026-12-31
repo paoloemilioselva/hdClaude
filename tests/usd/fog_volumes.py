@@ -167,7 +167,7 @@ def fog_material(stage, path, absorption=(0, 0, 0), scattering=(0, 0, 0),
     return material
 
 
-def build(path, fog=None, boxes=1, frame=FRAME):
+def build(path, fog=None, boxes=1, frame=FRAME, deep=1.0):
     stage = new_stage(path)
     camera = UsdGeom.Camera.Define(stage, "/camera")
     camera.CreateProjectionAttr(UsdGeom.Tokens.orthographic)
@@ -187,7 +187,8 @@ def build(path, fog=None, boxes=1, frame=FRAME):
         mesh.CreateFaceVertexIndicesAttr(BOX_INDICES)
         mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
         # Each inside the last.
-        mesh.AddScaleOp().Set(Gf.Vec3f(LENGTH * (1.0 - 0.1 * box)))
+        size = LENGTH * (1.0 - 0.1 * box)
+        mesh.AddScaleOp().Set(Gf.Vec3f(size, size, size * deep))
         material = fog_material(stage, "/World/Looks/Fog", **fog)
         UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(material)
     stage.GetRootLayer().Save()
@@ -259,12 +260,15 @@ def main():
         "furnace_falloff": {"scattering": grey(3.0), "falloff": 3.0},
         "glow": {"emission": grey(0.25)},
         "glow_absorb": {"absorption": grey(0.5), "emission": grey(0.25)},
+        # Two boundaries 0.02 mm apart, ten units off: as near its edge a volume
+        # that thins out to nothing has them. Missing one fills the ray with fog.
+        "thin": {"absorption": grey(0.5)},
     }
     failures = 0
     images = {}
     for name, fog in stages.items():
         stage_path = os.path.join(out, f"{name}.usda")
-        build(stage_path, fog)
+        build(stage_path, fog, deep=1.0e-5 if name == "thin" else 1.0)
         images[name] = os.path.join(out, f"{name}.0001.exr")
         if os.path.exists(images[name]):
             os.remove(images[name])
@@ -299,6 +303,8 @@ def main():
     checks = [
         # (label, stage, height, expected RGB ratio to the sky, tolerance)
         ("an empty volume is invisible", "empty", 0.0, grey(1.0), 0.01),
+        ("a volume with next to no thickness absorbs nothing", "thin", 0.0,
+         grey(1.0), 0.01),
         ("absorption attenuates by exp(-sigma L)", "absorb", 0.0, grey(e), 0.015),
         ("per channel", "absorb_colour", 0.0,
          tuple(math.exp(-s * LENGTH) for s in (0.1, 0.4, 0.8)), 0.04),

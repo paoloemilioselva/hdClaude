@@ -20,6 +20,8 @@ version that is not here.
 ### Fixed
 - A thin film on a surface that also lets light through, such as a soap bubble,
   gave back up to 13% more light than it got.
+- A fog volume that thins out to nothing at its edge drew white or dark streaks
+  there and all along the rays past it.
 
 ## 1.13.0 — 2026-12-30
 

@@ -588,6 +588,9 @@ BottomLevelStructure::BottomLevelStructure(const VulkanContext& context,
         boxes.stride = sizeof(VkAabbPositionsKHR);
     } else {
         geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+        // The fog walk counts every boundary along a ray (fog.glsl), so none
+        // may be reported twice.
+        geometry.flags |= VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
         VkAccelerationStructureGeometryTrianglesDataKHR& triangles =
             geometry.geometry.triangles;
         triangles.sType =

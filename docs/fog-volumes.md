@@ -94,12 +94,21 @@ material and the object-space bounds. Such a placement gets TLAS mask
 - the fog walk alone asks for 0x10.
 
 **Which volumes contain a point is decided by parity.** `hdclaude_fog_crossings`
-finds every boundary crossing along the ray *to infinity*, one closest-hit
-query per crossing, up to eight (a ray that crosses more is counted, section 3). A volume crossed an odd number of times
-contains the origin. This gives the right answer for a closed mesh whichever
+finds every boundary crossing along the ray *to infinity*, in one traversal that
+commits nothing and so is shown every triangle (built with
+`NO_DUPLICATE_ANY_HIT`, so none twice). A volume crossed an odd number of times
+contains the origin, and all crossings count for that. The nearest eight are kept
+for the walk (a ray that goes on past those is counted, section 3).
+
+This gives the right answer for a closed mesh whichever
 way its faces wind. The path carries no record of which fog it is in: the
 interior media's record cannot nest, and fog overlaps itself and contains
 glass, foliage and cameras routinely.
+
+It was one closest-hit query per crossing, each begun a step past the last. Two
+boundaries nearer than that step, 10 µm or 1e-5 of the distance, were then one,
+the parity turned over, and the whole ray was in fog: streaks along every edge
+at which a volume thins out to nothing.
 
 A path inside an interior medium (glass, skin) does not walk fog. A fog is
 outside every closed surface it contains.

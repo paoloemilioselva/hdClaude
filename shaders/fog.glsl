@@ -119,58 +119,73 @@ vec3 hdclaude_fog_sample_phase(vec4 g, vec4 w, vec3 forward, vec3 u)
     return hdclaude_sample_phase(forward, lobe, u.xy);
 }
 
-/// Every crossing of a fog boundary along the ray from `origin`, nearest
-/// first, and which volume each belongs to. Traced to infinity, not to the
-/// ray's end, because the crossings beyond the end are what say which volumes
-/// the origin is inside.
-int hdclaude_fog_crossings(vec3 origin, vec3 direction,
+/// The crossings of fog boundaries along the ray from `origin`, nearest
+/// first, and which volume each belongs to; and in `inside`, a bit for each
+/// volume that contains the origin.
+///
+/// One traversal that commits nothing, so every boundary is a candidate and is
+/// reported once (the geometry is built with NO_DUPLICATE_ANY_HIT). Going from
+/// one closest hit to the next instead needs a step past each, and a boundary
+/// nearer than that step is missed: a volume that thins out to nothing at its
+/// edge has such a pair all along it, and one missed crossing turns the parity
+/// over, which fills the whole ray with fog.
+///
+/// To infinity, not to the ray's end, because the crossings beyond the end say
+/// which volumes the origin is inside. They count for that however many there
+/// are; only the nearest eight are kept, and it is said when the ray goes on
+/// past those.
+int hdclaude_fog_crossings(vec3 origin, vec3 direction, float tEnd,
                            out float crossings[HDCLAUDE_FOG_MAX_CROSSINGS],
-                           out uint volumes[HDCLAUDE_FOG_MAX_CROSSINGS])
+                           out uint volumes[HDCLAUDE_FOG_MAX_CROSSINGS],
+                           out uint inside)
 {
-    // Stepped past each crossing by an amount that stays meaningful at any
-    // scene scale, as hdclaude_offset_ray's is.
-    float scale = max(1.0, max(abs(origin.x), max(abs(origin.y), abs(origin.z))));
     int count = 0;
-    float t = 0.0;
-    for (int k = 0; k <= HDCLAUDE_FOG_MAX_CROSSINGS; ++k)
+    inside = 0u;
+    float left = 1.0e30;  // The nearest crossing there was no room for.
+    for (uint chunk = 0u; chunk < instances.chunkCount; ++chunk)
     {
-        // The nearest boundary across every top-level chunk, each asked only
-        // for a hit nearer than the nearest so far.
-        float hit = 1.0e30;
-        int instance = -1;
-        for (uint chunk = 0u; chunk < instances.chunkCount; ++chunk)
+        rayQueryEXT query;
+        rayQueryInitializeEXT(query, hdclaude_chunk(chunk), gl_RayFlagsNoOpaqueEXT,
+                              HDCLAUDE_MASK_FOG, origin, 0.0, direction, 1.0e30);
+        while (rayQueryProceedEXT(query))
         {
-            rayQueryEXT query;
-            rayQueryInitializeEXT(query, hdclaude_chunk(chunk), gl_RayFlagsOpaqueEXT,
-                                  HDCLAUDE_MASK_FOG, origin, t, direction, hit);
-            while (rayQueryProceedEXT(query))
+            if (rayQueryGetIntersectionTypeEXT(query, false) !=
+                gl_RayQueryCandidateIntersectionTriangleEXT)
             {
+                continue;
             }
-            if (rayQueryGetIntersectionTypeEXT(query, true) !=
-                gl_RayQueryCommittedIntersectionNoneEXT)
+            int volume = hdclaude_fog_of(
+                hdclaude_chunk_base(chunk) +
+                rayQueryGetIntersectionInstanceIdEXT(query, false));
+            if (volume < 0)
             {
-                hit = rayQueryGetIntersectionTEXT(query, true);
-                instance = hdclaude_chunk_base(chunk) +
-                           rayQueryGetIntersectionInstanceIdEXT(query, true);
+                continue;
             }
+            float hit = rayQueryGetIntersectionTEXT(query, false);
+            inside ^= 1u << uint(volume);
+            if (count == HDCLAUDE_FOG_MAX_CROSSINGS)
+            {
+                if (hit >= crossings[count - 1])
+                {
+                    left = min(left, hit);
+                    continue;
+                }
+                left = min(left, crossings[count - 1]);
+                --count;
+            }
+            int at = count++;
+            for (; at > 0 && crossings[at - 1] > hit; --at)
+            {
+                crossings[at] = crossings[at - 1];
+                volumes[at] = volumes[at - 1];
+            }
+            crossings[at] = hit;
+            volumes[at] = uint(volume);
         }
-        if (instance < 0)
-        {
-            break;
-        }
-        int volume = hdclaude_fog_of(instance);
-        if (count == HDCLAUDE_FOG_MAX_CROSSINGS)
-        {
-            atomicAdd(counters.fogCrossingsCut, 1u);
-            break;
-        }
-        if (volume >= 0)
-        {
-            crossings[count] = hit;
-            volumes[count] = uint(volume);
-            ++count;
-        }
-        t = hit + 1.0e-5 * max(scale, hit);
+    }
+    if (left < tEnd)
+    {
+        atomicAdd(counters.fogCrossingsCut, 1u);
     }
     return count;
 }
@@ -310,16 +325,13 @@ int hdclaude_fog_walk(vec3 origin, vec3 direction, float tEnd, vec4 lambda,
 
     float crossings[HDCLAUDE_FOG_MAX_CROSSINGS];
     uint volumes[HDCLAUDE_FOG_MAX_CROSSINGS];
-    int count = hdclaude_fog_crossings(origin, direction, crossings, volumes);
+    // The volumes crossed an odd number of times contain the origin.
+    uint inside;
+    int count = hdclaude_fog_crossings(origin, direction, tEnd, crossings, volumes,
+                                       inside);
     if (count == 0)
     {
         return 0;
-    }
-    // The volumes crossed an odd number of times contain the origin.
-    uint inside = 0u;
-    for (int i = 0; i < count; ++i)
-    {
-        inside ^= 1u << volumes[i];
     }
 
     float begin = 0.0;
@@ -423,15 +435,13 @@ vec4 hdclaude_fog_transmittance(vec3 origin, vec3 direction, float tMin,
 {
     float crossings[HDCLAUDE_FOG_MAX_CROSSINGS];
     uint volumes[HDCLAUDE_FOG_MAX_CROSSINGS];
-    int count = hdclaude_fog_crossings(origin, direction, crossings, volumes);
+    // The volumes crossed an odd number of times contain the origin.
+    uint inside;
+    int count = hdclaude_fog_crossings(origin, direction, tMax, crossings, volumes,
+                                       inside);
     if (count == 0)
     {
         return vec4(1.0);
-    }
-    uint inside = 0u;
-    for (int i = 0; i < count; ++i)
-    {
-        inside ^= 1u << volumes[i];
     }
 
     vec4 transmittance = vec4(1.0);
