@@ -137,7 +137,11 @@ void hdclaude_generalized_schlick_bsdf(ClosureData closureData, float weight, ve
 
     vec3 Fv = mx_compute_fresnel(NdotV, fd);
     vec3 compV = mx_ggx_energy_compensation(NdotV, avgAlpha, Fv);
-    vec3 dirAlbedoV = mx_ggx_dir_albedo(NdotV, avgAlpha, safeColor0, safeColor90) * compV;
+    // With a film the energy split is read from the film's own reflectance, as in
+    // the dielectric.
+    vec3 dirAlbedoV =
+        (fd.airy ? mx_ggx_dir_albedo(NdotV, avgAlpha, 1.0, 1.0) * Fv
+                 : mx_ggx_dir_albedo(NdotV, avgAlpha, safeColor0, safeColor90)) * compV;
     float avgDirAlbedo = dot(dirAlbedoV, vec3(1.0 / 3.0));
     bsdf.throughput = vec3(1.0 - avgDirAlbedo * weight);
 

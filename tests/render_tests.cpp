@@ -4374,6 +4374,31 @@ int main()
                      {{"thin_film_weight", 1.0f},
                       {"thin_film_thickness", 1.0e-3f}},
                      true},
+                    // A soap film: water with air on both sides, so the index
+                    // behind it is one. Unfilmed, that interface reflects
+                    // nothing, so an energy split read from anything but the
+                    // film's own reflectance hands the sheet all of the light
+                    // *and* reflects some. A tenth of a micrometre has next to
+                    // no colour.
+                    {"soap film in air",
+                     {{"thin_film_weight", 1.0f},
+                      {"thin_film_thickness", 0.1f},
+                      {"thin_film_ior", 1.333f},
+                      {"specular_ior", 1.0f},
+                      {"specular_roughness", 0.0f},
+                      {"transmission_weight", 1.0f}},
+                     true},
+                    // As thick as that it is coloured. What it reflects and what
+                    // it lets through are two colours that add up to white, and
+                    // two spectra that need not: recorded.
+                    {"coloured soap film in air",
+                     {{"thin_film_weight", 1.0f},
+                      {"thin_film_thickness", 0.3f},
+                      {"thin_film_ior", 1.333f},
+                      {"specular_ior", 1.0f},
+                      {"specular_roughness", 0.0f},
+                      {"transmission_weight", 1.0f}},
+                     false},
                     // Transmission on its own, which is what separates the film
                     // from the transmission when the pair of them does not read
                     // one. Without this entry a failure of the pair has two
@@ -4449,7 +4474,13 @@ int main()
                                         entry.name, bounces, furnace,
                                         entry.asserted ? "" : " (recorded, not "
                                                               "asserted)");
-                            if (entry.asserted) {
+                            // A solid of index one is recorded: its smooth
+                            // refraction has no half vector, and it is black.
+                            // Nor are three bounces enough to be out of a ball
+                            // that reflects inside.
+                            if (entry.asserted &&
+                                (std::strcmp(entry.name, "soap film in air") != 0 ||
+                                 (thinWalled && bounces > 3))) {
                                 CHECK_NEAR(furnace, 1.0, 0.03);
                             }
                         }

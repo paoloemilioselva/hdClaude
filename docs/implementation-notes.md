@@ -10258,3 +10258,25 @@ pictures have the same statistics of luminance.
 
 The list and a prototype's table are both sorted by `PrimvarOrder`, on the host. If a
 table is not, primvars are missed without a word and the defaults are used.
+
+## 2026-12-31 -- What a film leaves for the layer under it is the film's to say
+
+**Expected.** A soap bubble in OpenPBR is thin-walled, with a film of water and air
+behind it: `thin_film_ior` 1.333 and `specular_ior` 1. The film reflects and the sheet
+passes the rest on.
+
+**Actually true.** It gave back 1.13 of the light of a furnace. The dielectric told
+`layer` how much it reflects from the index behind the film alone. With air there that
+is nothing, so the sheet got all of the light and the film's reflection came on top.
+With `specular_ior` 1.333 nothing was wrong, and nothing was seen of the film either:
+two equal indices have no interference, however thick it is.
+
+**Changed.** With a film, that share is the lobe's energy times the film's own Fresnel,
+as it was already for a path inside glass. `generalized_schlick` had the same. A neutral
+film of 0.1 um now reads 1.008. A coloured one, of 0.3 um, reads 1.033: what it reflects
+and what it passes are two colours that add up to white, but each becomes a spectrum of
+its own and those do not add up to one at every wavelength. That is recorded in the test
+and not asserted.
+
+**Still open.** A *solid* of index exactly 1, with a smooth surface, renders black (0.07):
+its refraction goes straight on, so there is no half vector to evaluate.

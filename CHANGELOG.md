@@ -17,6 +17,10 @@ version that is not here.
 - Materials that read many primvars compile and render much faster: one that
   reads forty starts in 53 s and not 240, and takes 298 ms a pass and not 475.
 
+### Fixed
+- A thin film on a surface that also lets light through, such as a soap bubble,
+  gave back up to 13% more light than it got.
+
 ## 1.13.0 — 2026-12-30
 
 ### Added

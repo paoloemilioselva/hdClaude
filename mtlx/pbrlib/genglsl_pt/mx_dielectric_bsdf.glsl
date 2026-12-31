@@ -366,8 +366,12 @@ void hdclaude_dielectric_bsdf(ClosureData closureData, float weight, vec3 tint, 
     // in force. `mx_ggx_dir_albedo(NdotV, alpha, 1.0, 1.0)` is that lobe energy
     // -- the library's own `Ess` -- and for a smooth surface it is one, which
     // makes this exactly the reflectance and the split exactly right.
+    //
+    // A film is the same case from both sides: what it reflects follows its
+    // thickness and not the index behind it. Water with air behind it reflects
+    // up to a tenth head on, where that index alone, one, says nothing at all.
     vec3 dirAlbedoV =
-        insideDenseMedium
+        insideDenseMedium || fd.airy
             ? mx_ggx_dir_albedo(NdotV, avgAlpha, 1.0, 1.0) * Fv * compV
             : vec3(mx_ggx_dir_albedo(NdotV, avgAlpha, F0, 1.0)) * compV;
 
