@@ -139,10 +139,12 @@ struct MeshPrototype {
     /// an animated colour, a painted mask -- rebuilds nothing.
     std::vector<MeshPrimvar> primvars;
 
-    /// How far each vertex goes from the shutter's opening to its closing, xyz
-    /// each, or empty for a mesh that keeps its shape. Read by PoseScene, and by
-    /// nothing on the GPU, so it is in no fingerprint.
+    /// How far each vertex is from its place in `positions` at `motionKeys`
+    /// evenly spaced times of the shutter, xyz each, every vertex at the first
+    /// and then every one at the second. Empty for a mesh that keeps its shape.
+    /// Read by PoseScene, and by nothing on the GPU, so it is in no fingerprint.
     SharedVector<float> motion;
+    std::uint32_t motionKeys = 0;
 
     OpacityClass opacity = OpacityClass::Opaque;
     std::string debugName;
@@ -848,9 +850,6 @@ struct Scene {
 
     /// The instances that move while the shutter is open (PoseScene).
     std::vector<InstanceMotion> instanceMotions;
-    /// Where in the shutter the frame itself is, 0 as it opens and 1 as it
-    /// closes, and outside that when the shutter does not span it.
-    float shutterNow = 0.0f;
     /// That this is the last published scene a moment later in one shutter, and
     /// not another scene: what was found out about it still holds.
     bool anotherPose = false;

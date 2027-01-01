@@ -5,6 +5,24 @@
 
 namespace hdclaude {
 
+namespace {
+
+/// Between which two of a motion's keys a moment of the shutter is, and how far
+/// from the first of them.
+struct Between {
+    std::uint32_t key;
+    float t;
+};
+
+Between BetweenKeys(float u, std::uint32_t keys)
+{
+    const float position = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(keys - 1);
+    const std::uint32_t key = std::min(static_cast<std::uint32_t>(position), keys - 2u);
+    return {key, position - static_cast<float>(key)};
+}
+
+}  // namespace
+
 std::uint32_t ShutterPose(std::uint32_t pose, std::uint32_t poses)
 {
     // The rank of each pose's radical inverse in base two, which for a number of
@@ -42,16 +60,18 @@ void PoseScene(const Scene& base, float u, Scene* posed)
 {
     for (std::size_t p = 0; p < base.prototypes.size(); ++p) {
         const MeshPrototype& from = base.prototypes[p];
-        if (from.motion.size() != from.positions.size() || from.motion.empty()) {
+        const std::size_t count = from.positions.size();
+        if (from.motionKeys < 2 || count == 0 ||
+            from.motion.size() != count * from.motionKeys) {
             continue;
         }
-        // `positions` is where they are at the frame itself.
-        const float along = u - base.shutterNow;
-        std::vector<float> positions(from.positions.size());
+        const Between between = BetweenKeys(u, from.motionKeys);
+        std::vector<float> positions(count);
         const float* at = from.positions.data();
-        const float* gone = from.motion.data();
-        for (std::size_t i = 0; i < positions.size(); ++i) {
-            positions[i] = at[i] + along * gone[i];
+        const float* a = from.motion.data() + count * between.key;
+        const float* b = a + count;
+        for (std::size_t i = 0; i < count; ++i) {
+            positions[i] = at[i] + (a[i] + between.t * (b[i] - a[i]));
         }
         posed->prototypes[p].positions = std::move(positions);
     }
@@ -59,11 +79,7 @@ void PoseScene(const Scene& base, float u, Scene* posed)
         if (!motion.transforms || motion.keys < 2) {
             continue;
         }
-        const float position = std::clamp(u, 0.0f, 1.0f) *
-                               static_cast<float>(motion.keys - 1);
-        const std::uint32_t key =
-            std::min(static_cast<std::uint32_t>(position), motion.keys - 2u);
-        const float t = position - static_cast<float>(key);
+        const auto [key, t] = BetweenKeys(u, motion.keys);
         const Transform3x4* a =
             motion.transforms + std::size_t(key) * motion.count;
         const Transform3x4* b = a + motion.count;

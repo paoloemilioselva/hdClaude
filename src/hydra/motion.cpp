@@ -115,6 +115,33 @@ bool PointsAt(const HdSampledDataSourceHandle& source, float offset,
                                              : false;
 }
 
+/// Whether the points are, half way from each key to the next, where a straight
+/// line has them: to a two hundredth of the farthest any of them goes in the
+/// whole shutter, which is as far as its blur is long.
+bool StraightPoints(const std::vector<std::vector<float>>& keys,
+                    const std::vector<std::vector<float>>& middles,
+                    const std::vector<float>& frame)
+{
+    constexpr float kTolerance = 5.0e-3f;
+    float gone = 0.0f;
+    for (const std::vector<float>& key : keys) {
+        for (std::size_t i = 0; i < key.size(); ++i) {
+            gone = std::max(gone, std::fabs(key[i] - keys.front()[i]));
+        }
+    }
+    for (std::size_t s = 0; s < middles.size(); ++s) {
+        for (std::size_t i = 0; i < frame.size(); ++i) {
+            const float error = std::fabs(
+                0.5f * (keys[s][i] + keys[s + 1][i]) - middles[s][i]);
+            // The last is what single precision leaves of a position.
+            if (error > kTolerance * gone + 4.0e-7f * std::fabs(frame[i])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 HdContainerDataSourceHandle HdClaudePrimDataSource(HdSceneDelegate* delegate,
@@ -234,10 +261,9 @@ HdClaudePlacementMotionPtr HdClaudeMotionOfPlacements(
     return motion;
 }
 
-std::vector<float> HdClaudeMotionOfPoints(HdSceneDelegate* delegate,
-                                          const SdfPath& id,
-                                          const HdClaudeShutter& shutter,
-                                          std::size_t count)
+std::vector<std::vector<float>> HdClaudeMotionOfPoints(
+    HdSceneDelegate* delegate, const SdfPath& id, const HdClaudeShutter& shutter,
+    std::size_t count)
 {
     if (!shutter.Blurs()) {
         return {};
@@ -247,29 +273,62 @@ std::vector<float> HdClaudeMotionOfPoints(HdSceneDelegate* delegate,
     if (!HdClaudeMoves(source, shutter)) {
         return {};
     }
-    std::vector<float> opened;
-    std::vector<float> closed;
-    if (!PointsAt(source, shutter.At(0.0), &opened) ||
-        !PointsAt(source, shutter.At(1.0), &closed)) {
+    std::vector<float> frame;
+    if (!PointsAt(source, 0.0f, &frame) || frame.size() != count * 3) {
         return {};
     }
-    if (opened.size() != count * 3 || closed.size() != count * 3) {
+    // Where they are at `u`, from where the frame has them.
+    const auto at = [&](double u, std::vector<float>* out) {
+        if (!PointsAt(source, shutter.At(u), out) || out->size() != frame.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < frame.size(); ++i) {
+            (*out)[i] -= frame[i];
+        }
+        return true;
+    };
+    std::vector<std::vector<float>> keys(2);
+    if (!at(0.0, &keys[0]) || !at(1.0, &keys[1])) {
         TF_WARN("hdClaude: <%s> has another number of points when the shutter opens "
                 "or closes than it has at the frame, so it is not blurred. A mesh "
                 "whose points change in number needs `velocities`.",
                 id.GetText());
         return {};
     }
-    bool moved = false;
-    for (std::size_t i = 0; i < closed.size(); ++i) {
-        closed[i] -= opened[i];
-        moved = moved || closed[i] != 0.0f;
+    // Halved until every half is straight.
+    while (keys.size() < kMostKeys) {
+        const std::size_t spans = keys.size() - 1;
+        std::vector<std::vector<float>> middles(spans);
+        for (std::size_t s = 0; s < spans; ++s) {
+            if (!at((static_cast<double>(s) + 0.5) / static_cast<double>(spans),
+                    &middles[s])) {
+                TF_WARN("hdClaude: <%s> has another number of points within the "
+                        "shutter than it has at the frame, so it is not blurred.",
+                        id.GetText());
+                return {};
+            }
+        }
+        if (StraightPoints(keys, middles, frame)) {
+            break;
+        }
+        std::vector<std::vector<float>> finer;
+        finer.reserve(spans * 2 + 1);
+        for (std::size_t s = 0; s < spans; ++s) {
+            finer.push_back(std::move(keys[s]));
+            finer.push_back(std::move(middles[s]));
+        }
+        finer.push_back(std::move(keys[spans]));
+        keys = std::move(finer);
     }
+    const bool moved = std::any_of(keys.begin(), keys.end(), [](const auto& key) {
+        return std::any_of(key.begin(), key.end(), [](float v) { return v != 0.0f; });
+    });
     if (!moved) {
         return {};
     }
-    HdClaudeTrace("motion <%s>: %zu points", id.GetText(), count);
-    return closed;
+    HdClaudeTrace("motion <%s>: %zu points at %zu times of the shutter", id.GetText(),
+                  count, keys.size());
+    return keys;
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

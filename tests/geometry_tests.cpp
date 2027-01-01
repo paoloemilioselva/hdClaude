@@ -203,9 +203,11 @@ void TestTheShutterIsSpannedAndTheScenePosed()
     hdclaude::Scene base;
     base.prototypes.resize(1);
     base.prototypes[0].positions = std::vector<float>{1.0f, 2.0f, 3.0f};
-    base.prototypes[0].motion = std::vector<float>{4.0f, 0.0f, -8.0f};
+    // A point that turns back: 2 behind where the frame has it, there, and 1 behind.
+    base.prototypes[0].motion = std::vector<float>{-2.0f, 0.0f, 4.0f, 0.0f, 0.0f,
+                                                   0.0f,  -1.0f, 0.0f, 0.0f};
+    base.prototypes[0].motionKeys = 3;
     base.instances.resize(2);
-    base.shutterNow = 0.5f;
     CHECK(hdclaude::SceneMoves(base));
     // The second instance goes 0, 1, 4 along x at three times.
     std::vector<hdclaude::Transform3x4> keys(3);
@@ -214,10 +216,13 @@ void TestTheShutterIsSpannedAndTheScenePosed()
     base.instanceMotions.push_back({1, 1, 3, keys.data(), nullptr});
     hdclaude::Scene posed = base;
     hdclaude::PoseScene(base, 0.75f, &posed);
-    CHECK_NEAR(posed.prototypes[0].positions.data()[0], 2.0, 1.0e-6);
-    CHECK_NEAR(posed.prototypes[0].positions.data()[2], 1.0, 1.0e-6);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[0], 0.5, 1.0e-6);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[2], 3.0, 1.0e-6);
     CHECK_NEAR(posed.instances[1].transform.m[3], 2.5, 1.0e-6);
     CHECK_NEAR(posed.instances[0].transform.m[3], 0.0, 1.0e-6);
+    hdclaude::PoseScene(base, 0.25f, &posed);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[0], 0.0, 1.0e-6);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[2], 5.0, 1.0e-6);
     // From where it is now and not from the last pose.
     hdclaude::PoseScene(base, 0.5f, &posed);
     CHECK_NEAR(posed.prototypes[0].positions.data()[0], 1.0, 1.0e-6);

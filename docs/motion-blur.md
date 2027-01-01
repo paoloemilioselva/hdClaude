@@ -46,9 +46,16 @@ Not blurred:
 - Anything, with a reconstruction backend, which makes each frame of one moment. That
   is reported.
 
-A point goes from where it is when the shutter opens to where it is when it closes in a
-straight line. A transform that turns is followed by up to 33 places of it, as many as
-it needs for the straight lines between them to be within a thousandth.
+What does not go straight is followed by up to 33 places of it in the shutter, as many
+as it needs for the straight lines between them to be close to its path: within a
+thousandth for a transform, and for a mesh's points within a two hundredth of the
+farthest any of them goes, which is as long as their blur is.
+
+So a mesh that turns or swirls by moving its points blurs in arcs when its `points` have
+time samples within the shutter, and not only at its ends. A simulation whose points
+change in number from frame to frame can have them too: one file for each frame, with
+that frame's mesh a little earlier and later along its own flow. `accelerations` beside
+`velocities` bend the path as well, by a parabola.
 
 ## How it works
 
@@ -79,7 +86,8 @@ The depth, id and guide buffers are of one moment and not averaged, as an id can
 
 `tests/usd/motion_blur.py` renders a black card before an even sky. How dark a pixel is
 then says for how long the card was over it, which is worked out without the renderer
-and compared: for the card carried by each of the things above, turned by 125 degrees,
+and compared: for the card carried by each of the things above, turned by 125 degrees by its
+transform and by its points, thrown by an acceleration,
 stretched, refined while it is stretched, and seen by a camera that moves past it or
 with it. A closed shutter, the setting off and a card that stays give the same picture,
 bit for bit.

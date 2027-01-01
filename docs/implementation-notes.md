@@ -10302,3 +10302,13 @@ samples to 8. An error that is the same everywhere is not in what differs.
 `EnvironmentFlag` answers with what the last renderer in the process was told before it
 looks at the environment. A setting's default is read with `TfGetenvBool`, or a second
 renderer cannot be given another one.
+
+**Two ends are not a path.** A mesh's points were read where the shutter opens and where
+it closes, and went straight between: water about a propeller blurred in lines beside
+blades that blurred in arcs, though its points had nine time samples. They are read in
+between now as well, halved until they are straight, as transforms were (`MeshPrototype::motionKeys`).
+
+**The first test of it was wrong too.** The shutter was open from the frame on and the
+samples were about the frame, so half the time nothing was there to be read. Solving for
+how long the card had been at each part of its turn said so at once: none of the first
+half, and half of all of it at the end.

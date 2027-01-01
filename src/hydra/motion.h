@@ -72,10 +72,12 @@ HdClaudePlacementMotionPtr HdClaudeMotionOfPlacements(
     HdSceneDelegate* delegate, const SdfPath& id, const SdfPath& instancerId,
     const HdClaudeShutter& shutter, std::size_t placements);
 
-/// How far each of `count` points goes from the shutter's opening to its
-/// closing, or empty when they do not move. Points whose number changes within
-/// the shutter have no motion, and that is said.
-std::vector<float> HdClaudeMotionOfPoints(HdSceneDelegate* delegate,
+/// How far each of `count` points is from where the frame has it, xyz each, at
+/// evenly spaced times of the shutter, one entry for each time; or empty when
+/// they do not move. Two times for what goes straight, more for what does not.
+/// Points whose number changes within the shutter have no motion, and that is
+/// said.
+std::vector<std::vector<float>> HdClaudeMotionOfPoints(HdSceneDelegate* delegate,
                                           const SdfPath& id,
                                           const HdClaudeShutter& shutter,
                                           std::size_t count);

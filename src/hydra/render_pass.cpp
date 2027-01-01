@@ -1616,9 +1616,6 @@ void HdClaudeRenderPass::_Execute(
             if (framing.shutter.Blurs() && hdclaude::SceneMoves(scene)) {
                 _moving = std::make_unique<MovingScene>();
                 _moving->base = scene;
-                _moving->base.shutterNow = static_cast<float>(
-                    -framing.shutter.open /
-                    (framing.shutter.close - framing.shutter.open));
                 _moving->posed = _moving->base;
                 _moving->posed.anotherPose = true;
                 _moving->materials = materials;

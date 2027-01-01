@@ -1091,6 +1091,7 @@ bool MeshWork::Finish()
 
     // --- Primvars -------------------------------------------------------------
     // Each laid out over the triangles as they are now (PrimvarInterpolation).
+    std::vector<float> motion;
     for (std::size_t p = 0; p < primvars.size(); ++p) {
         HdClaudePrimvar& primvar = primvars[p];
         hdclaude::PrimvarInterpolation layout =
@@ -1139,7 +1140,9 @@ bool MeshWork::Finish()
             laidOut.kind = primvar.values.kind;
             laidOut.bits = std::move(values);
             if (laidOut.bits.size() == vertexCount * 3) {
-                entry.prototype.motion = laidOut.Floats();
+                const std::vector<float> key = laidOut.Floats();
+                motion.insert(motion.end(), key.begin(), key.end());
+                ++entry.prototype.motionKeys;
             }
             continue;
         }
@@ -1162,6 +1165,8 @@ bool MeshWork::Finish()
         entry.prototype.primvars.push_back(
             HdClaudeMakePrimvar(primvar, layout, std::move(values)));
     }
+
+    entry.prototype.motion = std::move(motion);
 
     entry.prototype.opacity = hdclaude::OpacityClass::Opaque;
 
@@ -1572,9 +1577,9 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
     }
     // What the points do while the shutter is open goes with them, as a primvar
     // does: refined on the same surface, so that it fits whatever they become.
-    if (std::vector<float> motion = HdClaudeMotionOfPoints(
-            sceneDelegate, id, param->Shutter(), points.size() / 3);
-        !motion.empty()) {
+    // One for each time it is given at, in their order.
+    for (const std::vector<float>& motion : HdClaudeMotionOfPoints(
+             sceneDelegate, id, param->Shutter(), points.size() / 3)) {
         HdClaudePrimvar primvar;
         primvar.name = kMotionPrimvar;
         primvar.interpolation = HdInterpolationVertex;

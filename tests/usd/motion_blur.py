@@ -200,6 +200,17 @@ def main():
         check(out, name, stage, stretched, half)
     os.environ.pop("HDCLAUDE_SUBDIVISION_LEVEL")
 
+    # Points that go round, as the card does above: each on its own arc.
+    stage = make_stage(half)
+    points = card(stage, "/Card").GetPointsAttr()
+    for step in range(0, 33):
+        t = step / 64.0
+        a = math.radians(250.0 * t)
+        points.Set([(x * math.cos(a) - y * math.sin(a),
+                     x * math.sin(a) + y * math.cos(a), 0) for x, y, _ in CARD],
+                   FRAME + t)
+    check(out, "points that turn by 125 degrees", stage, turned, half)
+
     # A velocity is a distance a second, and a frame is a 24th of one.
     speed = Gf.Vec3f(*move) * 24.0
     stage = make_stage(half)
@@ -207,6 +218,47 @@ def main():
     mesh.GetPointsAttr().Set(CARD, FRAME)
     mesh.CreateVelocitiesAttr().Set([speed] * 4, FRAME)
     check(out, "velocities of points", stage, slide(*move[:2]), half)
+
+    # Half of an acceleration times the time squared, so there and back.
+    def thrown(x, y, t):
+        return on_card(x - 2.0 * t, y - 6.0 * t * t)
+    stage = make_stage(half)
+    mesh = card(stage, "/Card")
+    mesh.GetPointsAttr().Set(CARD, FRAME)
+    mesh.CreateVelocitiesAttr().Set([Gf.Vec3f(2.0 * 24.0, 0, 0)] * 4, FRAME)
+    mesh.CreateAccelerationsAttr().Set([Gf.Vec3f(0, 12.0 * 24.0 * 24.0, 0)] * 4, FRAME)
+    check(out, "accelerations of points", stage, thrown, half)
+
+    # A mesh that is another one at every frame, with other points and faces: what it
+    # does in the shutter is told by its own points, or by how fast they go.
+    strips = {FRAME - 1: 1, FRAME: 3, FRAME + 1: 2}
+    for name in ("another mesh each frame, points", "another mesh each frame, speeds"):
+        stage = make_stage(half)
+        mesh = card(stage, "/Card")
+        for attribute in (mesh.GetPointsAttr(), mesh.GetFaceVertexCountsAttr(),
+                          mesh.GetFaceVertexIndicesAttr()):
+            attribute.Clear()
+        for frame, count in strips.items():
+            # The card in `count` strips; before and after the frame it is elsewhere.
+            away = (frame - FRAME) * 3.0
+            edge = [LEFT + away + (RIGHT - LEFT) * k / count for k in range(count + 1)]
+            mesh.GetFaceVertexCountsAttr().Set([4] * count, frame)
+            mesh.GetFaceVertexIndicesAttr().Set(
+                [v for k in range(count) for v in (2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1)],
+                frame)
+            own = [(x, y, 0) for x in edge for y in (LOW, HIGH)]
+            if name.endswith("speeds"):
+                mesh.GetPointsAttr().Set(own, frame)
+                mesh.CreateVelocitiesAttr().Set([speed] * len(own), frame)
+                continue
+            for step in range(0, 9):
+                a = math.radians(250.0 * step / 16.0)
+                mesh.GetPointsAttr().Set(
+                    [(x * math.cos(a) - y * math.sin(a),
+                      x * math.sin(a) + y * math.cos(a), 0) for x, y, _ in own],
+                    frame + step / 16.0)
+        check(out, name, stage,
+              slide(*move[:2]) if name.endswith("speeds") else turned, half)
 
     stage = make_stage(half)
     swarm = UsdGeom.PointInstancer.Define(stage, "/Swarm")

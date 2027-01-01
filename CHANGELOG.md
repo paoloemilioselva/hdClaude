@@ -15,6 +15,7 @@ version that is not here.
 - Motion blur: what moves while the camera's shutter is open is blurred, for objects,
   instances, meshes that change shape, authored velocities and the camera itself. A
   camera with `shutter:open` and `shutter:close` set, as Houdini's are, now blurs;
+  what turns or is thrown, by its transform or by its points, blurs along its curve;
   `Motion blur` turns it off. See [docs/motion-blur.md](docs/motion-blur.md).
 
 ### Changed
