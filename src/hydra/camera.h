@@ -13,6 +13,11 @@ class HdClaudeCamera final : public HdCamera {
   public:
     explicit HdClaudeCamera(const SdfPath& id);
     ~HdClaudeCamera() override;
+
+    /// HdCamera's, and then says when its shutter is open to the prims synced
+    /// after it (HdClaudeRenderParam::SuggestShutter).
+    void Sync(HdSceneDelegate* sceneDelegate, HdRenderParam* renderParam,
+              HdDirtyBits* dirtyBits) override;
 };
 
 /// Build a render camera from the matrices a render pass is given.

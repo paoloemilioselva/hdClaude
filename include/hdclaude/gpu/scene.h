@@ -139,6 +139,11 @@ struct MeshPrototype {
     /// an animated colour, a painted mask -- rebuilds nothing.
     std::vector<MeshPrimvar> primvars;
 
+    /// How far each vertex goes from the shutter's opening to its closing, xyz
+    /// each, or empty for a mesh that keeps its shape. Read by PoseScene, and by
+    /// nothing on the GPU, so it is in no fingerprint.
+    SharedVector<float> motion;
+
     OpacityClass opacity = OpacityClass::Opaque;
     std::string debugName;
 
@@ -826,9 +831,29 @@ struct TextureImage {
 /// The revision is what the frame description carries, so a single comparison
 /// decides whether acceleration structures need rebuilding
 /// (docs/architecture.md 4).
+/// Where a run of a scene's instances is at `keys` evenly spaced times of the
+/// shutter: every one of them at the first time, then every one at the second.
+struct InstanceMotion {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+    std::uint32_t keys = 0;
+    const Transform3x4* transforms = nullptr;
+    /// What keeps them.
+    std::shared_ptr<const void> owner;
+};
+
 struct Scene {
     std::vector<MeshPrototype> prototypes;
     std::vector<MeshInstance> instances;
+
+    /// The instances that move while the shutter is open (PoseScene).
+    std::vector<InstanceMotion> instanceMotions;
+    /// Where in the shutter the frame itself is, 0 as it opens and 1 as it
+    /// closes, and outside that when the shutter does not span it.
+    float shutterNow = 0.0f;
+    /// That this is the last published scene a moment later in one shutter, and
+    /// not another scene: what was found out about it still holds.
+    bool anotherPose = false;
     std::vector<Light> lights;
 
     /// The tabulated emission spectra the lights refer to, one record each:
@@ -958,6 +983,20 @@ struct Scene {
     /// included, which is what the scene costs rather than what it stores.
     std::size_t TotalSplats() const;
 };
+
+/// Whether anything in `scene` moves while the shutter is open.
+bool SceneMoves(const Scene& scene);
+
+/// `posed`, which is a copy of `base`, moved to where `base`'s motion has it at
+/// `u` of the shutter, 0 as it opens and 1 as it closes. What does not move is
+/// not touched, so one copy is posed over and over.
+void PoseScene(const Scene& base, float u, Scene* posed);
+
+/// Which of `poses` evenly spaced moments of the shutter is taken `pose`-th.
+///
+/// Each once, and any run of the first ones spread over the whole shutter, so
+/// that a film stopped early is blurred all the same.
+std::uint32_t ShutterPose(std::uint32_t pose, std::uint32_t poses);
 
 }  // namespace hdclaude
 

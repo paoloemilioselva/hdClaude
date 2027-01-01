@@ -41,6 +41,9 @@ IF "%~1"=="" (
   ECHO                                  the first samples after a change trace one
   ECHO                                  pixel in this many each way. Not used here
   ECHO   HDCLAUDE_PREVIEW_SAMPLES       default 4     how many samples that lasts
+  ECHO   HDCLAUDE_MOTION_BLUR           default on; blurs what moves while the
+  ECHO                                  camera's shutter is open. Needs --frames
+  ECHO   HDCLAUDE_MOTION_SAMPLES        default 32; moments of the shutter
   ECHO   HDCLAUDE_SUBDIVISION_LEVEL     0-10, default 0, 0 disables refinement
   ECHO   HDCLAUDE_ADAPTIVE_SUBDIVISION  default off; the level per mesh from its
   ECHO                                  projected size, the above as a ceiling

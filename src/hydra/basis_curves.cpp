@@ -18,6 +18,7 @@
 #include "pxr/imaging/hdMtlx/hdMtlx.h"
 
 #include "instancer.h"
+#include "motion.h"
 
 #include <algorithm>
 #include <cstring>
@@ -480,6 +481,12 @@ void HdClaudeBasisCurves::Sync(HdSceneDelegate* sceneDelegate,
             return;
         }
     }
+
+    // Where they are carried while the shutter is open. What their points do in
+    // it is not read yet (docs/motion-blur.md).
+    entry.motion = HdClaudeMotionOfPlacements(sceneDelegate, id, GetInstancerId(),
+                                              param->Shutter(),
+                                              entry.transforms.size());
 
     // --- Primvars -------------------------------------------------------------
     //

@@ -1,5 +1,6 @@
 #include "instancer.h"
 
+#include "motion.h"
 #include "stage_stats.h"
 #include "trace.h"
 
@@ -17,6 +18,7 @@
 #include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/sceneDelegate.h"
 #include "pxr/imaging/hd/tokens.h"
+#include "pxr/imaging/hd/xformSchema.h"
 
 #include <algorithm>
 #include <chrono>
@@ -207,8 +209,34 @@ bool RotationAt(const VtValue& value, std::size_t index, GfQuatd* out)
 
 }  // namespace
 
+bool HdClaudeInstancer::Moves(const HdClaudeShutter& shutter)
+{
+    HdSceneDelegate* delegate = GetDelegate();
+    const HdContainerDataSourceHandle prim =
+        HdClaudePrimDataSource(delegate, GetId());
+    if (prim) {
+        const HdXformSchema xform = HdXformSchema::GetFromParent(prim);
+        if (xform && HdClaudeMoves(xform.GetMatrix(), shutter)) {
+            return true;
+        }
+        for (const TfToken& name :
+             {HdInstancerTokens->instanceTranslations,
+              HdInstancerTokens->instanceRotations, HdInstancerTokens->instanceScales,
+              HdInstancerTokens->instanceTransforms}) {
+            if (HdClaudeMoves(HdClaudePrimvarSource(prim, name), shutter)) {
+                return true;
+            }
+        }
+    }
+    auto* parent = GetParentId().IsEmpty()
+                       ? nullptr
+                       : dynamic_cast<HdClaudeInstancer*>(
+                             delegate->GetRenderIndex().GetInstancer(GetParentId()));
+    return parent != nullptr && parent->Moves(shutter);
+}
+
 VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
-    const SdfPath& prototypeId)
+    const SdfPath& prototypeId, const float* shutterOffset)
 {
     // Hidden, this instancer places nothing; and a nested one whose parent is
     // hidden composes with no parent placements, so it places nothing either.
@@ -219,31 +247,57 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
     HdSceneDelegate* delegate = GetDelegate();
     const SdfPath& id = GetId();
 
-    const GfMatrix4d instancerTransform = delegate->GetInstancerTransform(id);
+    GfMatrix4d instancerTransform = delegate->GetInstancerTransform(id);
     const VtIntArray indices = delegate->GetInstanceIndices(id, prototypeId);
+
+    // At another time the same primvars, as far as they have a value there.
+    TfHashMap<TfToken, VtValue, TfToken::HashFunctor> then;
+    if (shutterOffset != nullptr) {
+        then = _primvars;
+        if (const HdContainerDataSourceHandle prim =
+                HdClaudePrimDataSource(delegate, id)) {
+            HdClaudeTransformAt(prim, *shutterOffset, &instancerTransform);
+            for (const TfToken& name :
+                 {HdInstancerTokens->instanceTranslations,
+                  HdInstancerTokens->instanceRotations,
+                  HdInstancerTokens->instanceScales,
+                  HdInstancerTokens->instanceTransforms}) {
+                const auto now = then.find(name);
+                const HdSampledDataSourceHandle source =
+                    now == then.end() ? nullptr : HdClaudePrimvarSource(prim, name);
+                if (source) {
+                    VtValue value = Readable(name, source->GetValue(*shutterOffset));
+                    if (!value.IsEmpty()) {
+                        now->second = std::move(value);
+                    }
+                }
+            }
+        }
+    }
+    const auto& primvars = shutterOffset != nullptr ? then : _primvars;
 
     VtMatrix4dArray transforms;
     transforms.reserve(indices.size());
 
     // Looked up once: a stage can have millions of instances.
-    const auto translate = _primvars.find(HdInstancerTokens->instanceTranslations);
-    const auto rotate = _primvars.find(HdInstancerTokens->instanceRotations);
-    const auto scale = _primvars.find(HdInstancerTokens->instanceScales);
-    const auto instanced = _primvars.find(HdInstancerTokens->instanceTransforms);
+    const auto translate = primvars.find(HdInstancerTokens->instanceTranslations);
+    const auto rotate = primvars.find(HdInstancerTokens->instanceRotations);
+    const auto scale = primvars.find(HdInstancerTokens->instanceScales);
+    const auto instanced = primvars.find(HdInstancerTokens->instanceTransforms);
 
     for (const int index : indices) {
         const auto at = static_cast<std::size_t>(index);
         GfMatrix4d transform = instancerTransform;
 
         GfVec3d vector;
-        if (translate != _primvars.end() &&
+        if (translate != primvars.end() &&
             VectorAt(translate->second, at, &vector)) {
             GfMatrix4d step(1.0);
             step.SetTranslate(vector);
             transform = step * transform;
         }
 
-        if (rotate != _primvars.end()) {
+        if (rotate != primvars.end()) {
             GfQuatd rotation;
             if (RotationAt(rotate->second, at, &rotation)) {
                 GfMatrix4d step(1.0);
@@ -252,13 +306,13 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
             }
         }
 
-        if (scale != _primvars.end() && VectorAt(scale->second, at, &vector)) {
+        if (scale != primvars.end() && VectorAt(scale->second, at, &vector)) {
             GfMatrix4d step(1.0);
             step.SetScale(vector);
             transform = step * transform;
         }
 
-        if (instanced != _primvars.end() &&
+        if (instanced != primvars.end() &&
             instanced->second.IsHolding<VtMatrix4dArray>()) {
             const VtMatrix4dArray& values =
                 instanced->second.UncheckedGet<VtMatrix4dArray>();
@@ -284,7 +338,7 @@ VtMatrix4dArray HdClaudeInstancer::ComputeInstanceTransforms(
     }
 
     const VtMatrix4dArray parentTransforms =
-        claudeParent->ComputeInstanceTransforms(id);
+        claudeParent->ComputeInstanceTransforms(id, shutterOffset);
 
     VtMatrix4dArray composed;
     composed.reserve(parentTransforms.size() * transforms.size());

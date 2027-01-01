@@ -35,6 +35,7 @@
 #include "pxr/imaging/hd/renderPassState.h"
 #include "pxr/imaging/hd/sceneGlobalsSchema.h"
 #include "pxr/imaging/hd/tokens.h"
+#include "pxr/imaging/hd/xformSchema.h"
 
 #include <algorithm>
 #include <fstream>
@@ -78,6 +79,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (causticRadius)
                          (previewDownsample)
                          (previewSamples)
+                         (motionBlur)
+                         (motionSamples)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -612,9 +615,52 @@ void HdClaudeRenderPass::ResolvePreview(bool reconstructing)
     }
 }
 
+HdClaudeShutter HdClaudeRenderPass::ResolveShutter(
+    const HdRenderPassStateSharedPtr& state, bool reconstructing)
+{
+    const int samples =
+        _renderDelegate->GetRenderSetting<int>(_tokens->motionSamples, 32);
+    _motionSamples = static_cast<std::uint32_t>(
+        std::clamp(samples, 1, kMostMotionSamples));
+    std::string report;
+    if (samples != static_cast<int>(_motionSamples)) {
+        report = TfStringPrintf("%d motion samples is not between 1 and %d, so %u "
+                                "are used",
+                                samples, kMostMotionSamples, _motionSamples);
+    }
+    HdClaudeShutter shutter;
+    if (_renderDelegate->GetRenderSetting<bool>(_tokens->motionBlur, true)) {
+        if (const HdCamera* camera = state->GetCamera()) {
+            shutter.open = camera->GetShutterOpen();
+            shutter.close = camera->GetShutterClose();
+        }
+    }
+    if (!std::isfinite(shutter.open) || !std::isfinite(shutter.close) ||
+        shutter.close < shutter.open) {
+        report += std::string(report.empty() ? "" : "; ") +
+                  TfStringPrintf("a shutter that opens at %g and closes at %g is not "
+                                 "open at any time, so nothing is blurred",
+                                 shutter.open, shutter.close);
+        shutter = {};
+    }
+    if (shutter.Blurs() && reconstructing) {
+        report += std::string(report.empty() ? "" : "; ") +
+                  std::string("Reconstruction makes each frame of one moment, so "
+                              "nothing is blurred; set Reconstruction to off");
+        shutter = {};
+    }
+    if (report != _reportedShutter) {
+        _reportedShutter = report;
+        if (!report.empty()) {
+            TF_WARN("hdClaude: %s.", report.c_str());
+        }
+    }
+    return shutter;
+}
+
 bool HdClaudeRenderPass::Framing::operator==(const Framing& other) const
 {
-    return width == other.width && height == other.height &&
+    return shutter == other.shutter && width == other.width && height == other.height &&
            sceneRevision == other.sceneRevision &&
            cullRevision == other.cullRevision &&
            settingsVersion == other.settingsVersion &&
@@ -1264,6 +1310,16 @@ void HdClaudeRenderPass::_Execute(
 
     Framing framing;
     framing.camera = cameraResult.camera;
+    framing.shutter = ResolveShutter(renderPassState, reconstruction.on);
+    if (auto* param = static_cast<HdClaudeRenderParam*>(
+            _renderDelegate->GetRenderParam())) {
+        param->SetMotionBlur(
+            _renderDelegate->GetRenderSetting<bool>(_tokens->motionBlur, true));
+        if (param->SetShutter(framing.shutter)) {
+            // What moves, and how far, was read over another one.
+            _resyncGeometry = true;
+        }
+    }
     framing.currentFrame = _sceneReadsTime ? _currentFrame : 0.0;
     framing.width = width;
     framing.height = height;
@@ -1555,6 +1611,19 @@ void HdClaudeRenderPass::_Execute(
             }
             tracer->SetSceneTime(_currentFrame, _timeCodesPerSecond);
             tracer->SetScene(scene, materials, traversal);
+            _posedAt = -1.0f;
+            _moving.reset();
+            if (framing.shutter.Blurs() && hdclaude::SceneMoves(scene)) {
+                _moving = std::make_unique<MovingScene>();
+                _moving->base = scene;
+                _moving->base.shutterNow = static_cast<float>(
+                    -framing.shutter.open /
+                    (framing.shutter.close - framing.shutter.open));
+                _moving->posed = _moving->base;
+                _moving->posed.anotherPose = true;
+                _moving->materials = materials;
+                _moving->traversal = traversal;
+            }
             _cameraMediumNames.clear();
             for (const hdclaude::CompiledMaterial& material : materials) {
                 _cameraMediumNames.push_back(material.debugName);
@@ -1794,6 +1863,80 @@ void HdClaudeRenderPass::_Execute(
         // Too few of them to be worth denoising, and gone at the next frame.
         denoise.on = false;
     }
+    // --- The moment of the shutter this frame is of ---------------------------
+    //
+    // A film's samples are shared out over moments evenly spaced in the shutter,
+    // and the scene and the camera are moved to each before it is traced. Every
+    // moment is gone to once, in an order that any part of spreads over the whole
+    // shutter, and holds as many samples as the next: so the film is the average
+    // over the time the shutter is open, as it is over a pixel.
+    bool cameraMoves = false;
+    if (framing.shutter.Blurs()) {
+        const HdCamera* const passCamera = renderPassState->GetCamera();
+        HdContainerDataSourceHandle cameraPrim;
+        if (const HdSceneIndexBaseRefPtr terminal =
+                GetRenderIndex()->GetTerminalSceneIndex();
+            terminal && passCamera != nullptr) {
+            cameraPrim = terminal->GetPrim(passCamera->GetId()).dataSource;
+        }
+        const HdXformSchema xform = HdXformSchema::GetFromParent(cameraPrim);
+        cameraMoves = xform && HdClaudeMoves(xform.GetMatrix(), framing.shutter);
+        if (_moving != nullptr || cameraMoves) {
+            const std::uint32_t frames =
+                (_targetSamples + samplesPerFrame - 1) / samplesPerFrame;
+            const std::uint32_t poses =
+                std::max(1u, std::min(_motionSamples, frames));
+            const std::uint32_t done = previewing ? 0 : _samplesCompleted;
+            const auto pose = static_cast<std::uint32_t>(
+                std::uint64_t(done) * poses / std::max(1u, _targetSamples));
+            if (!previewing) {
+                // None across two of them.
+                const auto next = static_cast<std::uint32_t>(
+                    (std::uint64_t(pose + 1) * _targetSamples + poses - 1) / poses);
+                settings.samplesPerPixel =
+                    std::min(settings.samplesPerPixel, std::max(1u, next - done));
+            }
+            const float u =
+                (static_cast<float>(hdclaude::ShutterPose(pose, poses)) + 0.5f) /
+                static_cast<float>(poses);
+            if (_moving != nullptr && u != _posedAt) {
+                const auto poseStart = std::chrono::steady_clock::now();
+                try {
+                    hdclaude::PoseScene(_moving->base, u, &_moving->posed);
+                    tracer->SetScene(_moving->posed, _moving->materials,
+                                     _moving->traversal);
+                } catch (const std::exception& error) {
+                    TF_RUNTIME_ERROR("hdClaude: moving the scene within the shutter "
+                                     "failed: %s",
+                                     error.what());
+                    _hasUploaded = false;
+                    markConverged(noteFailure());
+                    return;
+                }
+                _posedAt = u;
+                HdClaudeTrace(
+                    "shutter: moment %u of %u, at %.3f of it, in %.0f ms", pose + 1,
+                    poses, static_cast<double>(u),
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - poseStart)
+                        .count());
+            }
+            GfMatrix4d now;
+            GfMatrix4d then;
+            if (cameraMoves && HdClaudeTransformAt(cameraPrim, 0.0f, &now) &&
+                HdClaudeTransformAt(cameraPrim, framing.shutter.At(u), &then)) {
+                // The view the host asked for, carried as far as the prim goes:
+                // the pass's matrices are the authority on where it is.
+                const GfMatrix4d viewToWorld =
+                    renderPassState->GetWorldToViewMatrix().GetInverse() *
+                    now.GetInverse() * then;
+                const float farDistance = cameraResult.camera.farDistance;
+                cameraResult = HdClaudeMakeRenderCamera(
+                    viewToWorld.GetInverse(), renderPassState->GetProjectionMatrix());
+                cameraResult.camera.farDistance = farDistance;
+            }
+        }
+    }
     // A restart clears the film; a continuation adds to it. The two are decided
     // by the same comparison that decided whether to reset the sample count, so
     // they cannot disagree.
@@ -1865,7 +2008,8 @@ void HdClaudeRenderPass::_Execute(
     hdclaude::FrameDescription description;
     description.width = width;
     description.height = height;
-    description.camera = framing.camera;
+    description.camera = cameraResult.camera;
+    description.cameraWithinShutter = cameraMoves && settings.firstSample > 0;
     description.settings = settings;
     description.downsample = downsample;
     description.sceneRevision = framing.sceneRevision;

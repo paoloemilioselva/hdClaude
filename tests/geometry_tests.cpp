@@ -20,6 +20,7 @@
 #include "hdclaude/gpu/vulkan_context.h"
 #include "hdclaude/gpu/vulkan_resources.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -180,6 +181,47 @@ const Hit& At(const std::vector<Hit>& hits, float u, float v)
     const auto x = static_cast<std::uint32_t>(u * (kWidth - 1));
     const auto y = static_cast<std::uint32_t>(v * (kHeight - 1));
     return hits[y * kWidth + x];
+}
+
+/// Every moment of the shutter is taken once, whatever their number, and the first
+/// few are spread over all of it; and a posed scene is where its motion has it.
+void TestTheShutterIsSpannedAndTheScenePosed()
+{
+    for (std::uint32_t poses = 1; poses <= 40; ++poses) {
+        std::vector<int> taken(poses, 0);
+        for (std::uint32_t pose = 0; pose < poses; ++pose) {
+            const std::uint32_t moment = hdclaude::ShutterPose(pose, poses);
+            CHECK(moment < poses);
+            ++taken[moment < poses ? moment : 0];
+        }
+        CHECK(std::all_of(taken.begin(), taken.end(), [](int n) { return n == 1; }));
+    }
+    CHECK_EQ(hdclaude::ShutterPose(0, 32), std::uint32_t(0));
+    CHECK_EQ(hdclaude::ShutterPose(1, 32), std::uint32_t(16));
+    CHECK_EQ(hdclaude::ShutterPose(2, 32), std::uint32_t(8));
+
+    hdclaude::Scene base;
+    base.prototypes.resize(1);
+    base.prototypes[0].positions = std::vector<float>{1.0f, 2.0f, 3.0f};
+    base.prototypes[0].motion = std::vector<float>{4.0f, 0.0f, -8.0f};
+    base.instances.resize(2);
+    base.shutterNow = 0.5f;
+    CHECK(hdclaude::SceneMoves(base));
+    // The second instance goes 0, 1, 4 along x at three times.
+    std::vector<hdclaude::Transform3x4> keys(3);
+    keys[1].m[3] = 1.0f;
+    keys[2].m[3] = 4.0f;
+    base.instanceMotions.push_back({1, 1, 3, keys.data(), nullptr});
+    hdclaude::Scene posed = base;
+    hdclaude::PoseScene(base, 0.75f, &posed);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[0], 2.0, 1.0e-6);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[2], 1.0, 1.0e-6);
+    CHECK_NEAR(posed.instances[1].transform.m[3], 2.5, 1.0e-6);
+    CHECK_NEAR(posed.instances[0].transform.m[3], 0.0, 1.0e-6);
+    // From where it is now and not from the last pose.
+    hdclaude::PoseScene(base, 0.5f, &posed);
+    CHECK_NEAR(posed.prototypes[0].positions.data()[0], 1.0, 1.0e-6);
+    CHECK_NEAR(posed.instances[1].transform.m[3], 1.0, 1.0e-6);
 }
 
 void TestSingleQuadIsHitEverywhere(Tracer& tracer, const VulkanContext& context,
@@ -754,6 +796,7 @@ int main()
     TestVertexFramesAreTheSurfaceAtEachVertex();
     TestALargeMeshHasTheFramesOfItsParts();
     TestInstanceMaskHidesEachKindOfRay();
+    TestTheShutterIsSpannedAndTheScenePosed();
 
     std::unique_ptr<VulkanContext> context;
     try {

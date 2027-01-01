@@ -612,6 +612,10 @@ struct FrameDescription {
     /// cannot continue its accumulation, and saying so here is what stops the
     /// caller having to remember.
     std::uint64_t sceneRevision = 0;
+
+    /// That the camera differs from the last frame's because it moves while the
+    /// shutter is open, and so belongs to the same film.
+    bool cameraWithinShutter = false;
 };
 
 /// A frame in progress. Returned by BeginFrame and consumed by EndFrame.

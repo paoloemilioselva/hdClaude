@@ -18,6 +18,7 @@ Related documents:
 - [Cull volumes](cull-volumes.md) -- culling geometry per ray kind inside a region, by clipping rays rather than the BVH.
 - [Fog volumes](fog-volumes.md) -- a volume-only MaterialX material on a mesh, walked through during traversal.
 - [A camera inside a medium](camera-medium.md) -- how a camera under water starts in the water, and what a closed water mesh (a tiled ocean included) has to look like.
+- [Motion blur](motion-blur.md) -- the scene moved through the shutter while the film accumulates, what is blurred and what is not.
 - [Caustics](caustics.md) -- light through and off water, glass and mirrors, traced from the sun or the lamp it comes from, and what it does not cover.
 - [Lessons from hdCodex](lessons-from-hdcodex.md) — defects inherited as rules.
 - [Debugging a render](debugging-a-render.md) — how a reported image is turned into a measurement.
@@ -261,6 +262,12 @@ all it shows is previews. A downsample of 1 has none.
   defaults, and what it saves is still the finished frame.
 - There is none with a reconstruction backend, which chooses its own extents.
   That is not reported, because the preview is a default and not a request.
+
+**The shutter, in the reference contract.** A film is of as many moments of the
+camera's shutter as `motionSamples` says, and the scene is published again, moved, for
+each, under the same scene revision. So what invalidates a film does not see it, and a
+camera that moves in the shutter says so in its `FrameDescription`. See
+[motion-blur.md](motion-blur.md).
 
 ## 6. Resource rules
 

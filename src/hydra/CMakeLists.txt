@@ -25,6 +25,7 @@ add_library(hdClaude MODULE
     material_compiler.cpp
     basis_curves.cpp
     mesh.cpp
+    motion.cpp
     nurbs_scene_index_plugin.cpp
     particle_field.cpp
     primvars.cpp
@@ -41,6 +42,7 @@ add_library(hdClaude MODULE
     refinement_queue.cpp
     subdivision.cpp
     texture_loader.cpp
+    velocity_motion_scene_index_plugin.cpp
 )
 
 target_include_directories(hdClaude PRIVATE

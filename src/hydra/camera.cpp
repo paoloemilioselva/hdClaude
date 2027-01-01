@@ -1,11 +1,22 @@
 #include "camera.h"
 
+#include "render_param.h"
+
 #include <cmath>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
 HdClaudeCamera::HdClaudeCamera(const SdfPath& id) : HdCamera(id) {}
 HdClaudeCamera::~HdClaudeCamera() = default;
+
+void HdClaudeCamera::Sync(HdSceneDelegate* sceneDelegate,
+                          HdRenderParam* renderParam, HdDirtyBits* dirtyBits)
+{
+    HdCamera::Sync(sceneDelegate, renderParam, dirtyBits);
+    if (auto* param = static_cast<HdClaudeRenderParam*>(renderParam)) {
+        param->SuggestShutter({GetShutterOpen(), GetShutterClose()});
+    }
+}
 
 HdClaudeCameraResult HdClaudeMakeRenderCamera(const GfMatrix4d& worldToView,
                                               const GfMatrix4d& projection)

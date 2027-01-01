@@ -5,6 +5,7 @@
 // Hydra hands this to every prim, so it is the one channel by which an adapter
 // reaches the scene store and the material compiler without a global.
 
+#include "motion.h"
 #include "scene_store.h"
 #include "texture_loader.h"
 
@@ -249,6 +250,30 @@ class HdClaudeRenderParam final : public HdRenderParam {
         return changed;
     }
 
+    /// When the shutter is open, which a prim's motion is read over.
+    ///
+    /// The render pass's camera decides, and no prim's Sync knows which that is:
+    /// so the pass sets it, and has the geometry synced again when it changes.
+    /// Until a pass has said, a camera that is synced says what its own is, and
+    /// in a stage whose cameras agree that is right the first time.
+    const HdClaudeShutter& Shutter() const { return _shutter; }
+    /// Returns true when it changed.
+    bool SetShutter(const HdClaudeShutter& shutter)
+    {
+        const bool changed = shutter != _shutter;
+        _shutter = shutter;
+        _shutterKnown = true;
+        return changed;
+    }
+    void SuggestShutter(const HdClaudeShutter& shutter)
+    {
+        if (!_shutterKnown && _motionBlur) {
+            _shutter = shutter;
+        }
+    }
+    /// The `motionBlur` setting, for what a camera says before a pass does.
+    void SetMotionBlur(bool on) { _motionBlur = on; }
+
     /// How many faces a swept curve's cross-section has.
     ///
     /// The same kind of number as the subdivision level and read at the same
@@ -297,6 +322,9 @@ class HdClaudeRenderParam final : public HdRenderParam {
         hdclaude::EnvironmentFlag("HDCLAUDE_BACKGROUND_REFINEMENT", true);
     HdClaudeTessellationSettings _tessellation;
     hdclaude::TessellationView _view;
+    HdClaudeShutter _shutter;
+    bool _shutterKnown = false;
+    bool _motionBlur = TfGetenvBool("HDCLAUDE_MOTION_BLUR", true);
     int _curveSides = 6;
     int _curveSegmentSamples = 1;
     bool _implicitCurves = true;

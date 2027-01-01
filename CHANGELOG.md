@@ -11,6 +11,12 @@ version that is not here.
 
 ## Unreleased
 
+### Added
+- Motion blur: what moves while the camera's shutter is open is blurred, for objects,
+  instances, meshes that change shape, authored velocities and the camera itself. A
+  camera with `shutter:open` and `shutter:close` set, as Houdini's are, now blurs;
+  `Motion blur` turns it off. See [docs/motion-blur.md](docs/motion-blur.md).
+
 ### Changed
 - Sunlight in water that goes on to the horizon settles many times sooner: photons
   are aimed at what is near the camera, and not evenly at the whole sea.

@@ -20,6 +20,8 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+struct HdClaudeShutter;
+
 class HdClaudeInstancer : public HdInstancer {
   public:
     HdClaudeInstancer(HdSceneDelegate* delegate, const SdfPath& id);
@@ -34,7 +36,14 @@ class HdClaudeInstancer : public HdInstancer {
     /// translate, rotate and scale from the instancer's primvars, then the
     /// per-instance `instanceTransform` matrix. Nested instancers multiply,
     /// so a prototype under two levels of instancing appears once per pair.
-    VtMatrix4dArray ComputeInstanceTransforms(const SdfPath& prototypeId);
+    ///
+    /// With `shutterOffset`, where they are that many frames from now.
+    VtMatrix4dArray ComputeInstanceTransforms(const SdfPath& prototypeId,
+                                              const float* shutterOffset = nullptr);
+
+    /// Whether any of its placements, or of its parents', moves while `shutter`
+    /// is open.
+    bool Moves(const HdClaudeShutter& shutter);
 
     /// The instance-rate primvar `name` as `prototypeId`'s placements see it:
     /// the authored array, and which of its elements each placement has, in the

@@ -62,6 +62,26 @@
         parmtag { "usdvaluetype" "int" }
     }
     parm {
+        name    "motionBlur"
+        label   "Motion blur"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+    parm {
+        name    "motionSamples"
+        label   "Motion samples"
+        type    int
+        size    1
+        default { 32 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+    }
+    parm {
         name    "exposure"
         label   "Exposure"
         type    float

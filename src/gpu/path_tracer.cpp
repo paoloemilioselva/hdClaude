@@ -3105,9 +3105,12 @@ void PathTracer::SetScene(const Scene& publishedScene,
     _causticLights.clear();
     _causticDistantLights = 0;
     _causticLightCount = 0;
-    _causticGuided = false;
-    _causticIdleCalls = 0;
-    _causticFoundNone = false;
+    // What the paths asked for is still asked for a moment later in the shutter.
+    if (!scene.anotherPose) {
+        _causticGuided = false;
+        _causticIdleCalls = 0;
+        _causticFoundNone = false;
+    }
     std::vector<std::pair<float, std::uint32_t>> lamps;
     for (std::size_t i = 0; i < scene.lights.size(); ++i) {
         const Light& light = scene.lights[i];
@@ -3803,7 +3806,8 @@ bool PathTracer::InvalidateFor(const FrameDescription& description,
     // and forgets to ask for a reset was the one case the asymmetry this
     // function exists for did not actually cover.
     const bool cameraMoved =
-        _hasPreviousFrame && description.camera != _previousCamera;
+        _hasPreviousFrame && !description.cameraWithinShutter &&
+        description.camera != _previousCamera;
 
     // The resize is the only one with work attached. The others invalidate an
     // accumulation that is about to be cleared anyway, so they need no more

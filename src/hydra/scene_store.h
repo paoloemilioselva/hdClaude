@@ -15,6 +15,8 @@
 #include "hdclaude/gpu/path_tracer.h"
 #include "hdclaude/gpu/scene.h"
 
+#include "motion.h"
+
 #include "pxr/base/tf/token.h"
 #include "pxr/imaging/hd/material.h"
 #include "pxr/imaging/hd/sceneIndex.h"
@@ -36,6 +38,8 @@ struct HdClaudeMeshEntry {
     hdclaude::MeshPrototype prototype;
     /// One entry per instance. A non-instanced mesh publishes exactly one.
     std::vector<hdclaude::Transform3x4> transforms;
+    /// Where they are while the shutter is open, if they move.
+    HdClaudePlacementMotionPtr motion;
     SdfPath material;
     bool visible = true;
 
@@ -313,7 +317,7 @@ class HdClaudeSceneStore {
     /// False, changing nothing, when no entry is held for `id`.
     bool UpdateMeshPlacement(const SdfPath& id,
                              std::vector<hdclaude::Transform3x4> transforms,
-                             bool visible, SdfPath material,
+                             HdClaudePlacementMotionPtr motion, bool visible, SdfPath material,
                              std::vector<std::vector<TfToken>> instanceCategories,
                              int primId, std::uint32_t instancingDepth);
 

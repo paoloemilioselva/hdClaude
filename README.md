@@ -127,6 +127,8 @@ set HDCLAUDE_SAMPLES_PER_PIXEL=1024   :: samples in the image
 set HDCLAUDE_SAMPLES_PER_FRAME=32     :: samples per progressive update
 set HDCLAUDE_MAX_BOUNCES=8            :: path length
 set HDCLAUDE_PREVIEW_DOWNSAMPLE=1     :: 1: no coarse first look in a viewport; default 4
+set HDCLAUDE_MOTION_BLUR=0           :: no blur, whatever the camera's shutter; default 1
+set HDCLAUDE_MOTION_SAMPLES=64       :: moments of the shutter a frame is made of; default 32
 set HDCLAUDE_SUBDIVISION_LEVEL=2      :: 0 to 10; default 0, the control cage
 set HDCLAUDE_EXPOSURE=0               :: stops, applied after the film resolves
 set HDCLAUDE_FALLBACK_LIGHTING=sunSky :: a stage with no lights; default facingRatio
@@ -134,6 +136,10 @@ set HDCLAUDE_FALLBACK_BACKGROUND=0    :: its background grey; default 0.18
 set HDCLAUDE_WORKING_COLOR_SPACE=acescg :: the output's RGB; default lin_rec709
 set HDCLAUDE_DEVICE=5060              :: substring of the GPU to select
 ```
+
+**Motion blur.** What moves while the camera's `shutter:open` to `shutter:close` is
+blurred: transforms, instances, points, authored velocities and the camera. See
+[motion-blur.md](docs/motion-blur.md).
 
 **Primvars.** A material reads any primvar of its geometry by name, through
 `geompropvalue`, `UsdPrimvarReader`, `geomcolor` or `texcoord`: constant, per

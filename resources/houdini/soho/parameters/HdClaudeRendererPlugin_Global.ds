@@ -122,6 +122,50 @@
         disablewhen "{ previewSamples_control == block } { previewSamples_control == none }"
     }
     parm {
+        name    "motionBlur_control"
+        label   "Motion blur"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "motionBlur"
+        label   "Motion blur"
+        type    toggle
+        size    1
+        default { 1 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ motionBlur_control == block } { motionBlur_control == none }"
+    }
+    parm {
+        name    "motionSamples_control"
+        label   "Motion samples"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "motionSamples"
+        label   "Motion samples"
+        type    int
+        size    1
+        default { 32 }
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ motionSamples_control == block } { motionSamples_control == none }"
+    }
+    parm {
         name    "exposure_control"
         label   "Exposure"
         type    string

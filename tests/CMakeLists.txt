@@ -153,6 +153,7 @@ if(HDCLAUDE_ENABLE_MATERIALX)
         hydra_tests.cpp
         ${CMAKE_SOURCE_DIR}/src/hydra/dds_image.cpp
         ${CMAKE_SOURCE_DIR}/src/hydra/instancer.cpp
+        ${CMAKE_SOURCE_DIR}/src/hydra/motion.cpp
         ${CMAKE_SOURCE_DIR}/src/hydra/render_buffer.cpp)
     target_include_directories(hdClaudeHydraTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
@@ -209,6 +210,7 @@ if(HDCLAUDE_ENABLE_MATERIALX)
             "usd_material_edits|material_edits"
             "usd_material_programs|material_programs"
             "usd_material_time|material_time"
+            "usd_motion_blur|motion_blur"
             "usd_primvars|primvars"
             "usd_displaced_subdivision|displaced_subdivision"
             "usd_background_refinement|background_refinement"

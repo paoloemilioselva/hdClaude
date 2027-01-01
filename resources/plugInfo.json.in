@@ -37,6 +37,12 @@
             "loadWithRenderer": "Claude GPU Path Tracer",
             "priority": 0,
             "displayName": "Marks the active UsdRenderSettings prim, for its renderingColorSpace"
+          },
+          "HdClaude_VelocityMotionSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "loadWithRenderer": "Claude GPU Path Tracer",
+            "priority": 0,
+            "displayName": "Turns authored velocities into motion while the shutter is open"
           }
         }
       },

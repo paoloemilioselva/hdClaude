@@ -66,6 +66,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
                          (causticRadius)
                          (previewDownsample)
                          (previewSamples)
+                         (motionBlur)
+                         (motionSamples)
                          (cullVolumes)
                          (hostInstanceData)
                          (tlasChunkSize)
@@ -127,6 +129,8 @@ const std::vector<std::pair<TfToken, std::string>>& HdClaudeEnvironmentSettings(
         {_tokens->maxBounces, "HDCLAUDE_MAX_BOUNCES"},
         {_tokens->previewDownsample, "HDCLAUDE_PREVIEW_DOWNSAMPLE"},
         {_tokens->previewSamples, "HDCLAUDE_PREVIEW_SAMPLES"},
+        {_tokens->motionBlur, "HDCLAUDE_MOTION_BLUR"},
+        {_tokens->motionSamples, "HDCLAUDE_MOTION_SAMPLES"},
         {_tokens->exposure, "HDCLAUDE_EXPOSURE"},
         {_tokens->environmentIntensity, "HDCLAUDE_ENVIRONMENT_INTENSITY"},
         {_tokens->sunIntensity, "HDCLAUDE_SUN_INTENSITY"},
@@ -1010,6 +1014,17 @@ HdClaudeRenderDelegate::GetRenderSettingDescriptors() const
          VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_DOWNSAMPLE", 4))},
         {"Preview samples", _tokens->previewSamples,
          VtValue(TfGetenvInt("HDCLAUDE_PREVIEW_SAMPLES", 4))},
+
+        // Whether what moves while the camera's shutter is open is blurred.
+        // The shutter is the camera prim's `shutter:open` and `shutter:close`,
+        // which USD leaves both at zero: a camera that says nothing blurs
+        // nothing. The samples of a pixel are shared out over this many moments
+        // of it, as far as there are frames of `Samples per frame` to give one
+        // each, and the scene is moved between them (docs/motion-blur.md).
+        {"Motion blur", _tokens->motionBlur,
+         VtValue(TfGetenvBool("HDCLAUDE_MOTION_BLUR", true))},
+        {"Motion samples", _tokens->motionSamples,
+         VtValue(TfGetenvInt("HDCLAUDE_MOTION_SAMPLES", 32))},
 
         // What a stage with no lights of its own -- no UsdLux light, no dome --
         // renders with. Emissive geometry does not count as a light.

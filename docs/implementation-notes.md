@@ -10280,3 +10280,25 @@ and not asserted.
 
 **Still open.** A *solid* of index exactly 1, with a smooth surface, renders black (0.07):
 its refraction goes straight on, so there is no half vector to evaluate.
+
+## 2027-01-01 -- Motion blur is the same film of a scene that moves
+
+**Expected.** Blur needs a time for each ray, and so structures that hold motion.
+
+**Actually true.** The film does not care what it accumulates. `SetScene` already moves
+the top level and refits a mesh in place when nothing but positions changed, and what
+clears the film is the frame's identity, which it is not part of. So the same revision
+published at 32 moments of the shutter is a blurred picture with no kernel changed.
+
+Two things took a moved scene for another one. The caustic photons forgot where they had
+been wanted, at every moment, and a camera that moves cleared the film. Each now says
+that it is the same shutter (`Scene::anotherPose`,
+`FrameDescription::cameraWithinShutter`).
+
+**The test was wrong before the blur was.** Sixteen cases were all off by 0.31, and the
+one that does not move as much as the rest: importing another test's helper had set the
+samples to 8. An error that is the same everywhere is not in what differs.
+
+`EnvironmentFlag` answers with what the last renderer in the process was told before it
+looks at the environment. A setting's default is read with `TfGetenvBool`, or a second
+renderer cannot be given another one.

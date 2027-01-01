@@ -3,6 +3,9 @@
 #include "api.h"
 
 #include "hdclaude/gpu/path_tracer.h"
+#include "hdclaude/gpu/scene.h"
+
+#include "motion.h"
 
 #include "hdclaude/denoise/denoiser.h"
 #include "pxr/imaging/hd/renderPass.h"
@@ -73,6 +76,8 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
         /// frame is a new picture with nothing republished, and otherwise it
         /// changes nothing this renderer draws.
         double currentFrame = 0.0;
+        /// When the shutter is open: what moves is averaged over it.
+        HdClaudeShutter shutter;
 
         bool operator==(const Framing& other) const;
         bool operator!=(const Framing& other) const { return !(*this == other); }
@@ -124,6 +129,28 @@ class HDCLAUDE_API HdClaudeRenderPass final : public HdRenderPass {
     /// noticed: the camera a refinement level is derived against is only known
     /// then, and resyncing first would refine the whole stage twice.
     bool _resyncGeometry = false;
+
+    // --- Motion blur (docs/motion-blur.md) -------------------------------------
+
+    /// When the shutter is open for this frame: the pass's camera's, or never
+    /// where the setting, a reconstruction backend or the camera has none.
+    HdClaudeShutter ResolveShutter(const HdRenderPassStateSharedPtr& state,
+                                   bool reconstructing);
+    std::string _reportedShutter;
+    static constexpr int kMostMotionSamples = 1024;
+    std::uint32_t _motionSamples = 32;
+    /// What the tracer holds, if anything in it moves: the scene at the frame,
+    /// the copy of it that is moved from moment to moment, and what else a scene
+    /// is published with.
+    struct MovingScene {
+        hdclaude::Scene base;
+        hdclaude::Scene posed;
+        std::vector<hdclaude::CompiledMaterial> materials;
+        hdclaude::TraversalPrograms traversal;
+    };
+    std::unique_ptr<MovingScene> _moving;
+    /// Where in the shutter the tracer's scene is, or below zero at the frame.
+    float _posedAt = -1.0f;
     bool _hasFraming = false;
     std::uint32_t _samplesCompleted = 0;
     /// The samples of the current frame traced at a part of its resolution,

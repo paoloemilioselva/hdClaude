@@ -1,6 +1,7 @@
 #include "mesh.h"
 
 #include "instancer.h"
+#include "motion.h"
 
 #include "material_compiler.h"
 #include "ray_visibility.h"
@@ -591,6 +592,12 @@ struct MeshWork {
     std::vector<std::vector<float>> refinedPrimvars;
 };
 
+namespace {
+/// What the motion is called among the primvars while it is refined with them: a
+/// property no prim can have.
+constexpr const char* kMotionPrimvar = "__hdClaude.motion";
+}  // namespace
+
 bool MeshWork::Refine(const std::atomic<bool>* stop)
 {
     // Timed here rather than inside the refiner, because what a caller
@@ -1127,6 +1134,15 @@ bool MeshWork::Finish()
                 break;
             }
         }
+        if (primvar.name == kMotionPrimvar) {
+            HdClaudePrimvarValues laidOut;
+            laidOut.kind = primvar.values.kind;
+            laidOut.bits = std::move(values);
+            if (laidOut.bits.size() == vertexCount * 3) {
+                entry.prototype.motion = laidOut.Floats();
+            }
+            continue;
+        }
         const std::size_t width = primvar.values.kind.components;
         const std::size_t expected =
             layout == hdclaude::PrimvarInterpolation::Vertex ? vertexCount
@@ -1308,11 +1324,14 @@ bool HdClaudeMesh::_SyncPlacementOnly(HdSceneDelegate* sceneDelegate,
     std::vector<std::vector<TfToken>> categories = HdClaudeRprimCategories(
         sceneDelegate, id, GetInstancerId(), transforms.size());
     const std::size_t instances = transforms.size();
+    HdClaudePlacementMotionPtr motion = HdClaudeMotionOfPlacements(
+        sceneDelegate, id, GetInstancerId(), param->Shutter(), instances);
     // Nothing held -- the mesh was dropped as empty, or its instancer had
     // placed it nowhere -- means there is no prototype to keep, and the full
     // sync is what makes one.
     if (!param->SceneStore()->UpdateMeshPlacement(
-            id, std::move(transforms), sceneDelegate->GetVisible(id),
+            id, std::move(transforms), std::move(motion),
+            sceneDelegate->GetVisible(id),
             std::move(material), std::move(categories), GetPrimId(), depth)) {
         return false;
     }
@@ -1464,6 +1483,10 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
         return;
     }
 
+    entry.motion = HdClaudeMotionOfPlacements(
+        sceneDelegate, id, GetInstancerId(), param->Shutter(),
+        entry.transforms.size());
+
     // The texture coordinates, and how they are interpolated.
     //
     // Asking the prim rather than guessing from the array's length: a quad with
@@ -1546,6 +1569,18 @@ void HdClaudeMesh::Sync(HdSceneDelegate* sceneDelegate,
                         reads.end());
         }
         primvars = HdClaudeFindPrimvars(sceneDelegate, id, GetInstancerId(), reads);
+    }
+    // What the points do while the shutter is open goes with them, as a primvar
+    // does: refined on the same surface, so that it fits whatever they become.
+    if (std::vector<float> motion = HdClaudeMotionOfPoints(
+            sceneDelegate, id, param->Shutter(), points.size() / 3);
+        !motion.empty()) {
+        HdClaudePrimvar primvar;
+        primvar.name = kMotionPrimvar;
+        primvar.interpolation = HdInterpolationVertex;
+        primvar.values.kind = {3, false};
+        primvar.values.SetFloats(motion);
+        primvars.push_back(std::move(primvar));
     }
     _hasInstancePrimvars = false;
     for (std::size_t p = 0; p < primvars.size();) {

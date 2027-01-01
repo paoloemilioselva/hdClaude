@@ -79,7 +79,7 @@ void HdClaudeSceneStore::PublishMesh(const SdfPath& id, HdClaudeMeshEntry entry)
 
 bool HdClaudeSceneStore::UpdateMeshPlacement(
     const SdfPath& id, std::vector<hdclaude::Transform3x4> transforms,
-    bool visible, SdfPath material,
+    HdClaudePlacementMotionPtr motion, bool visible, SdfPath material,
     std::vector<std::vector<TfToken>> instanceCategories, int primId,
     std::uint32_t instancingDepth)
 {
@@ -90,6 +90,7 @@ bool HdClaudeSceneStore::UpdateMeshPlacement(
     }
     HdClaudeMeshEntry& entry = found->second;
     entry.transforms = std::move(transforms);
+    entry.motion = std::move(motion);
     entry.visible = visible;
     entry.material = std::move(material);
     entry.instanceCategories = std::move(instanceCategories);
@@ -664,6 +665,14 @@ hdclaude::Scene HdClaudeSceneStore::Snapshot(
                              previous->second.size() == mesh.transforms.size();
 
         noteInstancing(path, mesh.instancingDepth, mesh.transforms.size());
+        if (mesh.motion != nullptr && !mesh.transforms.empty() &&
+            mesh.motion->transforms.size() ==
+                mesh.transforms.size() * mesh.motion->keys) {
+            scene.instanceMotions.push_back(
+                {static_cast<std::uint32_t>(scene.instances.size()),
+                 static_cast<std::uint32_t>(mesh.transforms.size()),
+                 mesh.motion->keys, mesh.motion->transforms.data(), mesh.motion});
+        }
         const std::uint32_t meshCullLinks = cullLinksOf(path);
         for (std::size_t i = 0; i < mesh.transforms.size(); ++i) {
             hdclaude::MeshInstance instance;
