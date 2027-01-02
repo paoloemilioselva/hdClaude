@@ -11,6 +11,8 @@ version that is not here.
 
 ## Unreleased
 
+## 1.14.0 — 2027-01-02
+
 ### Added
 - Motion blur: what moves while the camera's shutter is open is blurred, for objects,
   instances, meshes that change shape, authored velocities and the camera itself. A
